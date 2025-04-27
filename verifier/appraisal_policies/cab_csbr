@@ -1,0 +1,49 @@
+# Attest Tool CA/B Forum Code Signing Baseline Requirements Appcaisal Policy
+
+The policy that implements the following requirement from [https://cabforum.org/uploads/Baseline-Requirements-for-the-Issuance-and-Management-of-Code-Signing.v3.9.pdf]:
+
+
+```
+6.2.7.4 Subscriber Private Key protection and verification
+6.2.7.4.1 Subscriber Private Key protection
+
+...
+
+Effective June 1, 2023, Subscriber Private Keys for Code Signing Certificates SHALL be protected
+per the following requirements. The CA MUST obtain a contractual representation from the
+Subscriber that the Subscriber will use one of the following options to generate and protect their
+Code Signing Certificate Private Keys in a Hardware Crypto Module with a unit design form factor
+certified as conforming to at least FIPS 140‐2 Level 2 or Common Criteria EAL 4+:
+7. Subscriber uses a Hardware Crypto Module meeting the specified requirement;
+8. Subscriber uses a cloud‐base key generation and protection solution with the following
+requirements:
+1. Key creation, storage, and usage of Private Key must remain within the security
+boundaries of the cloud solution’s Hardware Crypto Module that conforms to the
+specified requirements;
+2. Subscription at the level that manages the Private Key must be configured to log all
+access, operations, and configuration changes on the resources securing the Private Key.
+9. Subscriber uses a Signing Service which meets the requirements of Section 6.2.7.3.
+6.2.7.4.2 Subscriber Private Key verification
+CAs SHALL ensure that the Subscriber’s Private Key is generated, stored, and used in a suitable
+Hardware Crypto Module that meets or exceeds the requirements specified in Section 6.2.7.4.1. One
+of the following methods MUST be employed to satisfy this requirement:
+1. The CA ships a suitable Hardware Crypto Module, with one or more pre‐generated Key Pairs
+that the CA has generated using the Hardware Crypto Module;
+2. The Subscriber counter‐signs certificate requests that can be verified by using a
+pg. 75manufacturer’s certificate, commonly known as key attestation, indicating that the Private
+Key was generated in a non‐exportable way using a suitable Hardware Crypto Module;
+3. The Subscriber uses a CA prescribed crypto library and a suitable Hardware Crypto Module
+combination for the Key Pair generation and storage;
+4. The Subscriber provides an internal or external IT audit indicating that it is only using a
+suitable Hardware Crypto Module to generate Key Pairs to be associated with Code Signing
+Certificates;
+5. The Subscriber provides a suitable report from the cloud‐based key protection solution
+subscription and resources configuration protecting the Private Key in a suitable Hardware
+Crypto Module;
+6. The CA relies on a report provided by the Applicant that is signed by an auditor who is
+approved by the CA and who has IT and security training or is a CISA witnesses the Key Pair
+creation in a suitable Hardware Crypto Module solution including a cloud‐based key
+generation and protection solution;
+7. The Subscriber provides an agreement that they use a Signing Service meeting the
+requirements of Section 6.2.7.3;
+```

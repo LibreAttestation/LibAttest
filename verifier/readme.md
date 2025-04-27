@@ -14,6 +14,8 @@ args:
     * *json*: Results are returned as a JSON object. This is the default format. All verifier modules MUST implement this.
     * *cbor*: Results are returned as CBOR object. When returned over a command-line, they are base64 encoded.
     * *der*: Results are returned as CBOR object. When returned over a command-line, they are base64 encoded.
+    * *pretty*: Attempts to pretty-print the attestation object according to the pretty-printer for its native encoding (JSON, CBOR, DER).
+    * *raw*: Echoes the raw attestation object verbatim.
     * *bool*: No data is returned, only a boolean to indicate whether the verification succeeded or not. On the command-line, this produces no output as the command's exit status already contains the bool result.
 
 

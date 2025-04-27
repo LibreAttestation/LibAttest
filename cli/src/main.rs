@@ -1,3 +1,14 @@
+use clap::Parser;
+
+#[derive(Parser)]
+struct Args {
+  /* Args for Attester */
+  
+}
+
+
 fn main() {
-    println!("Hello, world!");
+  let args = Args::parse();
+
+  println!("Hello, world!");
 }

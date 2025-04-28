@@ -55,7 +55,7 @@ struct TbsPkixAttestation {
 struct SignatureBlock {
   cert_chain: [Certificate; SEQMAX],
   signature_algorithm: AlgorithmIdentifier,
-  signature_value: [u8; SIGMAX],
+  signature_value: Vec<u8>,
 }
 
 struct ReportedEntity {

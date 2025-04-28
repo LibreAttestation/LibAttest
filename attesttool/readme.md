@@ -1,4 +1,4 @@
-# Attest Tool CLI
+# LibAttest CLI
 
 This module holds the command-line wrapper.
 

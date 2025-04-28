@@ -1,3 +1,3 @@
-# Attest Tool Appraisal Policies
+# LibAttest Appraisal Policies
 
 TODO: is an appraisal policy code or is it a yaml blob?

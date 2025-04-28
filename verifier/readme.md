@@ -1,4 +1,4 @@
-# Attest Tool Verifier
+# LibAttest Verifier
 
 ```
 $ attesttool ver -f <format> -a <appriasalPolicy> -acfg <cfgFile> -cacerts <file> -o <outputForm>

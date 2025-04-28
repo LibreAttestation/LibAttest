@@ -1,4 +1,4 @@
-# Attest Tool Src
+# LibAttest
 
 The source code is structured according to the roles of the RATS Architecture [RFC9334]:
 

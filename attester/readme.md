@@ -1,4 +1,4 @@
-# Attest Tool Attester
+# LibAttest Attester
 
 This is a library for building an attester. It contains the basic functionality for taking in Evidence and Endorsement claim values, assembling them into a supported data format and signing it with a provided Attestation Key.
 

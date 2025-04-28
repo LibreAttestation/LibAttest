@@ -1,4 +1,4 @@
-# Attest Tool Presenter
+# LibAttest Presenter
 
 
 Supported sub-modules:

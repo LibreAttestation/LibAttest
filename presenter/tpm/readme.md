@@ -1,4 +1,4 @@
-# Attest Tool TPM Presenter
+# LibAttest TPM Presenter
 
 A presenter implementation that can interact with a local TPM to retrieve the TPM's attestation.
 

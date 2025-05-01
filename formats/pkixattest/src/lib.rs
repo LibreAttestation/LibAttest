@@ -35,25 +35,25 @@
 
 
 /// Maximum size of ASN.1 SEQUENCEs
-const SEQMAX: usize = 256;
-// TODO: figure out how to write a setter for a global
+/// This is a compiled constant to facilitate fixed-size
+/// memory allocation.
+/// Intentionally not runtime-configurable and requires re-compile to change.
+const ASN1MAX: usize = 32;
 
-/// Maximum size of Signature value byte arrays
-const SIGMAX: usize = 10000;
 
 
 struct PkixAttestation {
   tbs: TbsPkixAttestation,
-  signatures: [SignatureBlock; SEQMAX],
+  signatures: [SignatureBlock; ASN1MAX],
 }
 
 struct TbsPkixAttestation {
   version: u32,
-  reported_entities: [ReportedEntity; SEQMAX],
+  reported_entities: [ReportedEntity; ASN1MAX],
 }
 
 struct SignatureBlock {
-  cert_chain: [Certificate; SEQMAX],
+  cert_chain: [Certificate; ASN1MAX],
   signature_algorithm: AlgorithmIdentifier,
   signature_value: Vec<u8>,
 }

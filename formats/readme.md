@@ -1,3 +1,25 @@
 # LibAttest Formats
 
 This module is common to all other modules and contains encoders / decoders for supported attestation data formats.
+
+
+# Implemented Attestation data formats
+
+* PKIX Attestation
+
+
+## TODO
+
+Formats that could be implemented:
+
+- [ ] Entity Attestation Token (EAT) as per [draft-ietf-rats-eat].
+- [ ] Conceptual Message Wrapper (CMW) as per [draft-ietf-rats-msg-wrap].
+- [ ] Crypto4A QASM Attest
+- [ ] nShield Warrants
+- [ ] CSR Attestation as per [draft-ietf-lamps-csr-attestation].
+- [ ] tpm2_attest_certify as per the TPM2 spec.
+- [ ] Webauthn, which is a framework and proprietary payload formats also need to be supported.
+  - [ ] Android
+  - [ ] Passkey
+  - [ ] Yubico
+- [ ] Windows Hello

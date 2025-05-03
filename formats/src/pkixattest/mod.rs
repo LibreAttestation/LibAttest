@@ -1,13 +1,15 @@
-
+// TODO: remove this as the code matures
 // An attribute to hide warnings for unused code.
 #![allow(dead_code)]
+#![allow(unused_imports)]
 
 
 // Implements draft-ietf-rats-pkix-key-attestation-00
 
 
-use der::{Sequence, Encode};
-
+use der::{Sequence, Decode, Encode};
+use der::asn1::{BitString, OctetString};
+use der::Error;
 
 
 
@@ -51,7 +53,7 @@ struct DummyAttest {
   vendor: String,
   model: String,
   secure_boot: bool,
-  signature: Option<Vec<u8>>
+  signature: OctetString
 }
 
 
@@ -96,18 +98,37 @@ use base64::prelude::*;
 mod tests {
     use super::*;
 
-
+    /// This is really just for my learning how to code / decode DER.
     #[test]
     fn create_dummy() {
-        let attr = DummyAttest {
-          vendor: String::from("Dummy Corp"),
-          model:String::from("Dummy Device 2000"),
-          secure_boot: false,
-          signature: Some(vec![00u8])
-        };
 
-        println!("{}", BASE64_STANDARD.encode( attr.to_der().unwrap().as_slice() ));
-        
-        assert_eq!(attr.vendor, String::from("Dummy Corp"));
+      let sig = match OctetString::new([00u8, 00u8, 00u8, 00u8]) {
+        Ok(sig) => sig,
+        Err(_) => {
+          eprintln!("Error parsing String");
+          return
+        }
+      };
+
+      let attr = DummyAttest {
+        vendor: String::from("Dummy Corp"),
+        model: String::from("Dummy Device 2000"),
+        secure_boot: false,
+        signature: sig
+      };
+
+      let der_bin = attr.to_der().unwrap();
+
+      println!("{}", BASE64_STANDARD.encode( der_bin.as_slice() ));
+      
+      assert_eq!(attr.vendor, String::from("Dummy Corp"));
+
+      
+      // Now try decoding
+      let attr1 = DummyAttest::from_der(&der_bin).unwrap();
+      
+      assert_eq!(attr1.vendor, String::from("Dummy Corp"));
+
+
     }
 }

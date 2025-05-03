@@ -1,8 +1,9 @@
+// TODO: remove this as the code matures
+#![allow(dead_code)]
 
-mod format_sniffer;
-mod pkiattest;
 
-use cratt:pkiattest;
+// mod format_sniffer;
+mod pkixattest;
 
 
 enum Type {
@@ -15,6 +16,7 @@ enum Format {
 }
 
 
+/*
 /// Factory function for creating an instance of a format.
 /// Takes a String to isolate the caller from specific code in the
 /// Formats module that might be compiled out with conditional compilation flags.
@@ -26,3 +28,4 @@ pub fn Factory(format: &String) -> Format {
         }
     }
 }
+*/

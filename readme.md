@@ -9,7 +9,7 @@ The source code is structured according to the roles of the RATS Architecture [R
 | Attester (Device)                  |
 |    .----------------.              |
 |    | Target         |              |
-|    | Environment    |              |           |
+|    | Environment    |              |
 |    '--------------+-'              |
 |                   |                |
 |           Collect |                |

@@ -1,0 +1,6 @@
+
+
+enum Type {
+    PlatformAttestation,
+    KeyAttestation,
+}

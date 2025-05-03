@@ -1,18 +1,19 @@
 # LibAttest
 
-The source code is structured according to the roles of the RATS Architecture [RFC9334]:
+## RATS Roles
 
+The source code is structured according to the roles of the RATS Architecture [RFC9334]:
 
 ~~~aasvg
 .------------------------------------.
 | Attester (Device)                  |
 |    .----------------.              |
-|    | Attesting      |              |
+|    | Target         |              |
 |    | Environment    |              |           |
 |    '--------------+-'              |
 |                   |                |
 |           Collect |                |
-|            Claims |                |
+|      Measurements |                |
 |                   |                |
 |                   v                |
 |       .-----------------------.    |
@@ -24,10 +25,10 @@ The source code is structured according to the roles of the RATS Architecture [R
    Attestation |    | Attestation
        Request |    | 
                |    v
-        .-----------------.                 .-----------------.
-        |    Presenter    +---------------->|    Recipient /  |
-        |                 |                 |     Verifier    |
-        '-----------------' Usage Protocol  '-----------------'
+        .-----------------.                       .-----------------.
+        |    Presenter    +---------------------->|     Verifier    |
+        '-----------------'  Usage Protocol       '-----------------'
+                              (TLS, CSR, etc)
 ~~~
 {: #fig-arch title="Architecture"}
 
@@ -38,4 +39,13 @@ The source code is structured according to the roles of the RATS Architecture [R
 
 
 
-All roles are included in the standard library and CLI builds. Custom builds can choose which roles and message formats to include in order to optimize for lightweight devices that only fulfill certain RATS roles and want to optimize for codespace and generally reduce code surface.
+All roles are included in the full library and CLI builds. Custom builds can choose which roles to include in order to optimize for lightweight devices that only fulfill certain RATS roles and want to optimize for codespace and generally reduce code surface against CVEs and reduce the amount of code that needs to be audited.
+
+
+## Attestation Data Formats
+
+While RATS Roles are generic across different remote attestation technologies, the actual attestation data format will vary by application; for example a network Hardware Security Module may attest cryptographic keys that it contains using the PKIXAttestation, whereas a FIDO2 token used for authenticating to a website may use a proprietary format wrapped in the Webauthn protocol.
+
+This library aims to support a wide range of publicly standardized formats as well as a selection of proprietary formats.
+
+As with Roles, all Formats are included in the full library and CLI builds, but custom builds can choose only a subset of message formats to include.

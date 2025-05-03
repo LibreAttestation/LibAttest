@@ -1,8 +1,12 @@
+
 // An attribute to hide warnings for unused code.
 #![allow(dead_code)]
 
 
 // Implements draft-ietf-rats-pkix-key-attestation-00
+
+
+use der::{Sequence, Encode};
 
 
 
@@ -41,6 +45,15 @@
 const ASN1MAX: usize = 32;
 
 
+#[derive(Clone, Debug, Eq, PartialEq, Sequence)]
+#[allow(missing_docs)]
+struct DummyAttest {
+  vendor: String,
+  model: String,
+  secure_boot: bool,
+  signature: Option<Vec<u8>>
+}
+
 
 struct PkixAttestation {
   tbs: TbsPkixAttestation,
@@ -72,4 +85,29 @@ struct Certificate{
 
 struct AlgorithmIdentifier {
 
+}
+
+
+
+use base64::prelude::*;
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+
+    #[test]
+    fn create_dummy() {
+        let attr = DummyAttest {
+          vendor: String::from("Dummy Corp"),
+          model:String::from("Dummy Device 2000"),
+          secure_boot: false,
+          signature: Some(vec![00u8])
+        };
+
+        println!("{}", BASE64_STANDARD.encode( attr.to_der().unwrap().as_slice() ));
+        
+        assert_eq!(attr.vendor, String::from("Dummy Corp"));
+    }
 }

@@ -3,16 +3,16 @@
 
 
 // mod format_sniffer;
-mod pkixattest;
+pub mod pkixattest;
 
 
-enum Type {
-    PlatformAttestation,
-    KeyAttestation,
+pub enum Type {
+  PlatformAttestation,
+  KeyAttestation,
 }
 
-enum Format {
-    PkixAttestation,
+pub enum Formats {
+  PkixAttestation,
 }
 
 

@@ -49,11 +49,33 @@ const ASN1MAX: usize = 32;
 
 #[derive(Clone, Debug, Eq, PartialEq, Sequence)]
 #[allow(missing_docs)]
-struct DummyAttest {
+pub struct DummyAttest {
   vendor: String,
   model: String,
   secure_boot: bool,
   signature: OctetString
+}
+
+impl Default for DummyAttest {
+  fn default() -> DummyAttest {
+    DummyAttest {
+      vendor: String::from(""),
+      model: String::from(""),
+      secure_boot: false,
+      signature: OctetString::new(b"").unwrap()
+    }
+  }
+}
+impl DummyAttest {
+  pub fn sign(&mut self) {
+    match OctetString::new([00u8, 00u8, 00u8, 00u8]) {
+      Ok(sig) => self.signature = sig,
+      Err(_) => {
+        eprintln!("Error parsing String");
+        return
+      }
+    };
+  }
 }
 
 
@@ -102,20 +124,22 @@ mod tests {
     #[test]
     fn create_dummy() {
 
-      let sig = match OctetString::new([00u8, 00u8, 00u8, 00u8]) {
-        Ok(sig) => sig,
-        Err(_) => {
-          eprintln!("Error parsing String");
-          return
-        }
-      };
 
-      let attr = DummyAttest {
-        vendor: String::from("Dummy Corp"),
-        model: String::from("Dummy Device 2000"),
-        secure_boot: false,
-        signature: sig
-      };
+
+      let attr: DummyAttest;
+      
+      {
+        let mut attrmut = DummyAttest {
+          vendor: String::from("Dummy Corp"),
+          model: String::from("Dummy Device 2000"),
+          secure_boot: false,
+          signature: OctetString::new(b"").unwrap()
+        };
+
+        attrmut.sign();
+
+        attr = attrmut;
+      }
 
       let der_bin = attr.to_der().unwrap();
 

@@ -10,6 +10,11 @@ This module is common to all other modules and contains encoders / decoders for 
 
 ## TODO
 
+I think it makes more sense to compile out formats with the conditional compilation syntax, rather than making each one a separate crate. See https://doc.rust-lang.org/reference/conditional-compilation.html
+
+Probably want a string-factory pattern so that callers are not hard-coded against the details of this library that might get compiled out.
+
+
 Formats that could be implemented:
 
 - [ ] Entity Attestation Token (EAT) as per [draft-ietf-rats-eat].

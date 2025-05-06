@@ -28,3 +28,4 @@ Formats that could be implemented:
   - [ ] Passkey
   - [ ] Yubico
 - [ ] Windows Hello
+- [ ] A24SI as per [draft-ietf-rats-ar4si-08]

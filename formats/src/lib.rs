@@ -31,11 +31,19 @@ pub trait AttestationFormat {
   /// fails.
   fn encode_as(&self, encoding: SupportedEncoding) -> Result<Vec<u8>, io::Error>;
 
-  // TODO: would this be better using the built-in ::from trait? Figure out how to do that.
-  ///// Attempts to decode using default assumptions about the format.
-  // fn decode(bytes: &[u8]) -> &Self;
 
-  // fn decode_as(bytes: &[u8], encoding: &SupportedEncoding) -> &Self;
+  /// Decode from the default encoding.
+  /// May return io::Error of type io::ErrorKind::InvalidData if the underlying decode operation
+  /// fails.
+  fn decode(bytes: &Vec<u8>) -> Result<Self, io::Error> where Self: Sized;
+
+  
+  /// Decode from the specified encoding.
+  /// May return io::Error of type io::ErrorKind::Unsupported if the requested encoding is
+  /// not supported for this format.
+  /// May return io::Error of type io::ErrorKind::InvalidData if the underlying decode operation
+  /// fails.
+  fn decode_as(bytes: &Vec<u8>, encoding: SupportedEncoding) -> Result<Self, io::Error> where Self: Sized;
 }
 
 pub enum SupportedEncoding {
@@ -69,19 +77,6 @@ pub struct FormatMetadata<'a> {
 
 }
 
-/*
-/// Factory function for creating an instance of a format.
-/// Takes a String to isolate the caller from specific code in the
-/// Formats module that might be compiled out with conditional compilation flags.
-/// See documentation for supported formats.
-pub fn Factory(format: &String) -> Format {
-    match format {
-        "PkixAttestation" => {
-            // TODO: construct a PkixAttestation object
-        }
-    }
-}
-*/
 
 
 

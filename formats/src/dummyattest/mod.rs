@@ -86,13 +86,29 @@ impl AttestationFormat for DummyAttest {
         Err(io::Error::new(io::ErrorKind::Unsupported, format!("{} encoding not supported for {}", encoding, METADATA.name)))
       }
     }
+
+
+  
+  /// Decode from the default encoding.
+  /// May return io::Error of type io::ErrorKind::InvalidData if the underlying decode operation
+  /// fails.
+  fn decode(bytes: &Vec<u8>) -> Result<Self, io::Error> where Self: Sized {
+    Self::decode_as(bytes, SupportedEncoding::Der)
+  }
   
 
-  // TODO: would this be better using the built-in ::from trait? Figure out how to do that.
-  // fn decode(&[u8]) -> &Self {
-  //   DummyAttest
-  // }
-
+  /// Decode from the specified encoding.
+  /// May return io::Error of type io::ErrorKind::Unsupported if the requested encoding is
+  /// not supported for this format.
+  /// May return io::Error of type io::ErrorKind::InvalidData if the underlying decode operation
+  /// fails.
+  fn decode_as(bytes: &Vec<u8>, encoding: SupportedEncoding) -> Result<Self, io::Error> where Self: Sized {
+    if let SupportedEncoding::Der = encoding {
+      Self::from_der(bytes).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("{err:?}")))
+    } else {
+      Err(io::Error::new(io::ErrorKind::Unsupported, format!("{} encoding not supported for {}", encoding, METADATA.name)))
+    }
+  }
 }
 
 
@@ -134,6 +150,61 @@ mod tests {
       assert_eq!(attr1.vendor, String::from("Dummy Corp"));
     }
 
+    #[test]
+    fn dummy_encode_decode() -> Result<(), io::Error> {
+      let mut attr = DummyAttest {
+        vendor: String::from("Dummy Corp"),
+        model: String::from("Dummy Device 2000"),
+        secure_boot: false,
+        signature: OctetString::new(b"").unwrap()
+      };
+
+      attr.sign();
+
+      let der_bytes = AttestationFormat::encode(&attr)?;
+
+      let attr1 = AttestationFormat::decode(&der_bytes).unwrap();
+
+      assert_eq!(attr, attr1);
+      Ok(())
+    }
+
+    /// Success case for .encode() with a known answer test
+    #[test]
+    fn create_dummy_encode_kat() -> Result<(), io::Error> {
+      let mut attr = DummyAttest {
+        vendor: String::from("Dummy Corp"),
+        model: String::from("Dummy Device 2000"),
+        secure_boot: false,
+        signature: OctetString::new(b"").unwrap()
+      };
+
+      attr.sign();
+
+      let der_bytes = AttestationFormat::encode(&attr)?;
+
+      assert_eq!(der_bytes, BASE64_STANDARD.decode("MCgMCkR1bW15IENvcnAMEUR1bW15IERldmljZSAyMDAwAQEABAQAAAAA").unwrap());
+      Ok(())
+    }
+
+
+    /// Success case for .decode() with a known answer test
+    #[test]
+    fn create_dummy_decode_kat() -> Result<(), io::Error> {
+      let mut attr = DummyAttest {
+        vendor: String::from("Dummy Corp"),
+        model: String::from("Dummy Device 2000"),
+        secure_boot: false,
+        signature: OctetString::new(b"").unwrap()
+      };
+
+      attr.sign();
+
+      let attr1 = AttestationFormat::decode(&BASE64_STANDARD.decode("MCgMCkR1bW15IENvcnAMEUR1bW15IERldmljZSAyMDAwAQEABAQAAAAA").unwrap()).unwrap();
+
+      assert_eq!(attr, attr1);
+      Ok(())
+    }
     
     /// Success case for .encode_as()
     #[test]

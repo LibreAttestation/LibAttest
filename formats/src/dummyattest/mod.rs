@@ -1,14 +1,8 @@
-// TODO: remove this as the code matures
-// An attribute to hide warnings for unused code.
-// #![allow(dead_code)]
-#![allow(unused_imports)]
-
 use crate::AttestationFormat;
 use crate::FormatMetadata;
 use crate::SupportedEncoding;
 
 use std::io;
-use std::io::Error;
 
 
 use der::{Sequence, Decode, Encode};

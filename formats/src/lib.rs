@@ -1,7 +1,3 @@
-// TODO: remove this as the code matures
-#![allow(dead_code)]
-
-
 use std::fmt;
 
 use std::io;
@@ -11,9 +7,10 @@ pub mod dummyattest;
 // pub mod pkixattest;
 
 
-pub enum SupportedFormats {
+pub enum Attestation {
   DummyAttest(dummyattest::DummyAttest)
 }
+
 
 pub trait AttestationFormat {
   fn metadata() -> FormatMetadata<'static>;
@@ -67,13 +64,13 @@ impl fmt::Display for SupportedEncoding {
 pub struct FormatMetadata<'a> {
   
   /// The name of the format, to be used programatically.
-  name: &'a str,
+  pub name: &'a str,
 
   /// Human-readable description.
-  description: &'a str,
+  pub description: &'a str,
 
   /// A list of input / output encodings that this format supports
-  supported_encodings: &'a [SupportedEncoding],
+  pub supported_encodings: &'a [SupportedEncoding],
 
 }
 

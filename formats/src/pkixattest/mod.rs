@@ -47,38 +47,6 @@ use der::Error;
 const ASN1MAX: usize = 32;
 
 
-#[derive(Clone, Debug, Eq, PartialEq, Sequence)]
-#[allow(missing_docs)]
-pub struct DummyAttest {
-  vendor: String,
-  model: String,
-  secure_boot: bool,
-  signature: OctetString
-}
-
-impl Default for DummyAttest {
-  fn default() -> DummyAttest {
-    DummyAttest {
-      vendor: String::from(""),
-      model: String::from(""),
-      secure_boot: false,
-      signature: OctetString::new(b"").unwrap()
-    }
-  }
-}
-impl DummyAttest {
-  pub fn sign(&mut self) {
-    match OctetString::new([00u8, 00u8, 00u8, 00u8]) {
-      Ok(sig) => self.signature = sig,
-      Err(_) => {
-        eprintln!("Error parsing String");
-        return
-      }
-    };
-  }
-}
-
-
 struct PkixAttestation {
   tbs: TbsPkixAttestation,
   signatures: [SignatureBlock; ASN1MAX],
@@ -113,46 +81,4 @@ struct AlgorithmIdentifier {
 
 
 
-use base64::prelude::*;
 
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// This is really just for my learning how to code / decode DER.
-    #[test]
-    fn create_dummy() {
-
-
-
-      let attr: DummyAttest;
-      
-      {
-        let mut attrmut = DummyAttest {
-          vendor: String::from("Dummy Corp"),
-          model: String::from("Dummy Device 2000"),
-          secure_boot: false,
-          signature: OctetString::new(b"").unwrap()
-        };
-
-        attrmut.sign();
-
-        attr = attrmut;
-      }
-
-      let der_bin = attr.to_der().unwrap();
-
-      println!("{}", BASE64_STANDARD.encode( der_bin.as_slice() ));
-      
-      assert_eq!(attr.vendor, String::from("Dummy Corp"));
-
-      
-      // Now try decoding
-      let attr1 = DummyAttest::from_der(&der_bin).unwrap();
-      
-      assert_eq!(attr1.vendor, String::from("Dummy Corp"));
-
-
-    }
-}

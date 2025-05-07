@@ -1,4 +1,8 @@
+use crate::formats::dummyattest::DummyAttest;
+use crate::formats::AttestationFormat;
 
+
+use der::asn1::OctetString;
 
 
 pub fn produce_dummyattest() -> Option<Vec<u8>> {
@@ -11,5 +15,5 @@ pub fn produce_dummyattest() -> Option<Vec<u8>> {
 
   attr.sign();
 
-  Some(AttestationFormat::encode(&attr)?)
+  AttestationFormat::encode(&attr).ok()
 }

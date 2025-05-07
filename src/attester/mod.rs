@@ -4,9 +4,9 @@
 
 /** Sub-modules **/
 
-pub mod hsm_sim;
+pub mod attester_sim;
 
-use formats::*;
+use crate::formats::*;
 
 
 pub struct Attester {

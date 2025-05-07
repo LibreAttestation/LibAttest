@@ -1,9 +1,8 @@
-use crate::AttestationFormat;
-use crate::FormatMetadata;
-use crate::SupportedEncoding;
+use crate::formats::AttestationFormat;
+use crate::formats::FormatMetadata;
+use crate::formats::SupportedEncoding;
 
 use std::io;
-
 
 use der::{Sequence, Decode, Encode};
 use der::asn1::OctetString;
@@ -19,14 +18,14 @@ const METADATA: FormatMetadata = FormatMetadata {
 #[derive(Clone, Debug, Eq, PartialEq, Sequence)]
 #[allow(missing_docs)]
 pub struct DummyAttest {
-  vendor: String,
-  model: String,
-  secure_boot: bool,
+  pub vendor: String,
+  pub model: String,
+  pub secure_boot: bool,
 
   /// For dummy testing purposes, b"0000" is a valid signature,
   /// all other values (including empty OctetString) is an
   /// invalid signature (but not malformed).
-  signature: OctetString
+  pub signature: OctetString
 }
 
 impl Default for DummyAttest {

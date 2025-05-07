@@ -1,9 +1,14 @@
 [package]
-name = "formats"
+name = "libattest"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
 const-oid = { version = "0.10.0", features = ["db"] }
+clap = { version = "4.0", features = ["derive"] }
 der = { version = "0.7.10", features = ["alloc", "derive", "flagset", "oid"] }
 base64 = { version = "0.22.1"}
+
+[[bin]]
+name = "attesttool"
+path = "src/attesttool/main.rs"

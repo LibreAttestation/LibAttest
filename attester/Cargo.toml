@@ -1,7 +1,0 @@
-[package]
-name = "attester"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-formats = { path = "../formats" }

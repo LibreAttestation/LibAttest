@@ -1,5 +1,10 @@
 # Rust
 
+## Basic build commands
+
+
+## More advanced
+
 Run the unit tests, with println's working -- useful for grabbing test output to check in dumpasn1 or other tools.
 
 ```

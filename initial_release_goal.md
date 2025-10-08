@@ -23,6 +23,7 @@ The goal for the initial release is to have the following content supported both
 
 Try to automate as much of this as possible through github publish pipelines.
 
+- [ ] Wrap each of the Roles and Formats in rust features so they can be built or not built.
 - [ ] Build-from-source from github (rust)
 - [ ] exe zip for Windows (?? automate in github?)
 - [ ] Private (or public?) repo for apt / dnf
@@ -32,3 +33,15 @@ Try to automate as much of this as possible through github publish pipelines.
 - [ ] Python pip
 - [ ] .net nuget
 - [ ] DockerHub
+
+## Documentation
+
+- [ ] Github readme(s), including build instructions.
+- [ ] Complete crate docs, including Rust API docs.
+- [ ] API docs for each language wrapper
+- [ ] Sample code: both Rust and CLI samples showing different flows:
+    - [ ] Single Attester with hsmsim
+    - [ ] Single Attester with provided measurements
+    - [ ] Producing a 3rd party Endorsement
+    - [ ] End2End: Attester --Evidence,ReferenceValues,AppraisalPolicy-> Verifier --AR,RPAppraisalPolicy--> RelyingParty
+      --bool-->

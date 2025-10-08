@@ -8,10 +8,9 @@ use std::fmt;
 
 use std::io;
 
-// mod format_sniffer;
 pub mod dummyattest;
-// pub mod pkixattest;
-pub mod format_sniffer;
+pub mod pkixattest;
+// pub mod format_sniffer;
 
 struct FormatVerificationError {
   reason: String,
@@ -19,7 +18,7 @@ struct FormatVerificationError {
 
 
 pub enum SupportedFormat {
-  DummyAttest(dummyattest::DummyAttest)
+  // DummyAttest(dummyattest::DummyAttest)
 }
 
 

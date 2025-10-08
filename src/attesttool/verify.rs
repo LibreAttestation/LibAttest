@@ -4,9 +4,9 @@
 #![allow(unused_imports)]
 #![allow(unused_variables)]
 
-use attest::formats::dummyattest::DummyAttest;
+// use attest::formats::dummyattest::DummyAttest;
 use attest::formats::SupportedFormat;
-use attest::formats::format_sniffer;
+// use attest::formats::format_sniffer;
 
 use std::io;
 // use std::io::Error;

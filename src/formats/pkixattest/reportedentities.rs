@@ -1,15 +1,6 @@
 
-/*
- * ReportedEntity ::= SEQUENCE {
- *   entityType         OBJECT IDENTIFIER,
- *   reportedAttributes SEQUENCE SIZE (1..MAX) OF ReportedAttribute
- * }
- */
+use crate::formats::pkixattest::reportedattributes;
 
-struct ReportedEntity {
- entityType: oid,
- reportedAttributes: [ReportedAttribute]
-}
 
 // Supported OIDs
 // Should probably also have a way to specify additional ones via a config file.
@@ -20,11 +11,16 @@ struct ReportedEntity {
 // id-pkix-attest-entity-platform    OBJECT IDENTIFIER ::= { id-pkix-attest-entity-type 1 }
 // id-pkix-attest-entity-key         OBJECT IDENTIFIER ::= { id-pkix-attest-entity-type 2 }
 
-pub(crate) const id_pkix_attest:                    ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.3.999");
-pub(crate) const id_pkix_attest-entity_type:        ObjectIdentifier = id_pkix_attest + ObjectIdentifier::new_unwrap("0");
-pub(crate) const id_pkix_attest_entity_transaction: ObjectIdentifier = id_pkix_attest_entity_type + ObjectIdentifier::new_unwrap("0");
-pub(crate) const id_pkix_attest_entity_platform:    ObjectIdentifier = id_pkix_attest_entity_type + ObjectIdentifier::new_unwrap("1");
-pub(crate) const id_pkix_attest_entity_key:         ObjectIdentifier = id_pkix_attest_entity_type + ObjectIdentifier::new_unwrap("2");
 
-this won't compile -- why no compile errors???? !!!!!!!
-Clearly this mod is not build built.
+// pub(crate) const ID_PKIX_ATTEST:                    ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.3.999");
+// pub(crate) const ID_PKIX_ATTEST_ENTITY_TYPE:        ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.3.999.0");
+// pub(crate) const ID_PKIX_ATTEST_ENTITY_TRANSACTION: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.3.999.0.0");
+// pub(crate) const ID_PKIX_ATTEST_ENTITY_PLATFORM:    ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.3.999.0.1");
+// pub(crate) const ID_PKIX_ATTEST_ENTITY_KEY:         ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.3.999.0.2");
+
+/*
+ * ReportedEntity ::= SEQUENCE {
+ *   entityType         OBJECT IDENTIFIER,
+ *   reportedAttributes SEQUENCE SIZE (1..MAX) OF ReportedAttribute
+ * }
+ */

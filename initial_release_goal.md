@@ -41,7 +41,8 @@ Try to automate as much of this as possible through github publish pipelines.
 - [ ] API docs for each language wrapper
 - [ ] Sample code: both Rust and CLI samples showing different flows:
     - [ ] Single Attester with hsmsim
-    - [ ] Single Attester with provided measurements
+    - [ ] Single Attester with provided measurements, outputting in multiple formats
+    - [ ] Single Attester, using advanced features of each Format (one example per format)
     - [ ] Producing a 3rd party Endorsement
     - [ ] End2End: Attester --Evidence,ReferenceValues,AppraisalPolicy-> Verifier --AR,RPAppraisalPolicy--> RelyingParty
       --bool-->

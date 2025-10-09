@@ -1,6 +1,6 @@
 # Goal for initial release
 
-Timeline: IETF 128 in July 2026
+Timeline: IETF 126 in July 2026
 
 The goal for the initial release is to have the following content supported both in the lib and the cli.
 

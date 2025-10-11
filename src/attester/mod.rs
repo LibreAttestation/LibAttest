@@ -15,6 +15,12 @@ struct Measurement {
 
 impl Attester {
     
+    /// Instantiate a new Attester from a json blob of measurements
+    pub fn from_json(json: String) -> Attester {
+        let mut attester: Attester = Attester {};
+        attester
+    }
+    
     pub fn add_measurement(&mut self, t: types::MeasurementType, v: types::MeasurementValue,) {
         
     }

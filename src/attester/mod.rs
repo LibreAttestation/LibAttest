@@ -3,6 +3,9 @@ pub use crate::formats;
 use base64::prelude::BASE64_STANDARD;
 use base64::Engine;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
     pub t: ClaimType,
@@ -33,7 +36,7 @@ pub enum ClaimValue {
 
 pub struct Attester {
     claims: Vec<Claim>,
-    addTimestamp: bool
+    add_timestamp: bool
     // signing key
 }
 
@@ -43,7 +46,7 @@ impl Attester {
     pub fn new() -> Self {
         Self {
             claims: Vec::new(),
-            addTimestamp: true,
+            add_timestamp: true,
         }
     }
     
@@ -59,7 +62,7 @@ impl Attester {
         match &claim.t {
             ClaimType::String(s) => {
                 if s == formats::eat::EAT_IAT_NAME {
-                    self.addTimestamp = false;
+                    self.add_timestamp = false;
                 }
             }
             _ => { /* do nothing */ }
@@ -70,7 +73,7 @@ impl Attester {
 
     /// Disables the automatic adding of a timestamp on .encode().
     pub fn no_auto_timestamp(&mut self) {
-        self.addTimestamp = false;
+        self.add_timestamp = false;
     }
     
     pub fn set_signing_key(&mut self, /*private key*/) {
@@ -80,7 +83,7 @@ impl Attester {
     /// Encodes to the requested format.
     /// If a signing key has been set, then the data will be signed.
     pub fn encode(&mut self, format: &formats::SupportedFormat) -> Result<Vec<u8>, formats::FormatError> {
-        if self.addTimestamp {
+        if self.add_timestamp {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
             let timestamp_claim = Claim {
                 t: ClaimType::String(String::from(formats::eat::EAT_IAT_NAME)),

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::time::SystemTime;
 use chrono::{DateTime, Utc};
 use chrono::naive::NaiveDateTime;
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -10,12 +11,14 @@ use crate::formats;
 
 #[derive(Deserialize, Serialize)]
 pub struct JsonBlob {
-    claims: HashMap<String, serde_json::Value>,
+    // Using IndexMap rather that HashMap so that insertion order is preserved.
+    // Otherwise (using HashMap), the output order of the claims is totally random (based on the hash value of the entry).
+    claims: IndexMap<String, serde_json::Value>,
 }
 
 impl JsonBlob {
     pub fn new() -> JsonBlob {
-        JsonBlob { claims: HashMap::new() }
+        JsonBlob { claims: IndexMap::new() }
     }
 
     pub fn add_key_value(&mut self, key: String, value: serde_json::Value) {

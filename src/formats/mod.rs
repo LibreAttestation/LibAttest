@@ -8,8 +8,9 @@ use std::fmt;
 
 use std::io;
 
-pub mod dummyattest;
 pub mod pkixattest;
+pub mod eat;
+pub mod json;
 // pub mod format_sniffer;
 
 struct FormatVerificationError {
@@ -17,6 +18,7 @@ struct FormatVerificationError {
 }
 
 pub enum SupportedFormat {
+    JSON,
     PkixAttest,
 }
 
@@ -85,6 +87,12 @@ pub struct FormatMetadata<'a> {
 
     /// A list of input / output encodings that this format supports
     pub supported_encodings: &'a [SupportedEncoding],
+}
+
+
+pub enum FormatError {
+    FormatNotSupportedError,
+    EncodingError(String),
 }
 
 /** TESTS **/

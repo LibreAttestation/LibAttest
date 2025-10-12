@@ -20,13 +20,23 @@ use std::sync::LazyLock;
 /// This is a compiled constant to facilitate fixed-size
 /// memory allocation.
 /// Intentionally not runtime-configurable and requires re-compile to change.
-const ASN1MAX: usize = 32;
+// const ASN1MAX: usize = 32;
 
 pub enum Entity{
   Platform,
   Transaction,
   Key
 }
+
+/// AttributeValue :== CHOICE {
+///    bytes       [0] IMPLICIT OCTET STRING
+///    utf8String  [1] IMPLICIT UTF8String,
+///    bool        [2] IMPLICIT BOOLEAN,
+///    time        [3] IMPLICIT GeneralizedTime,
+///    int         [4] IMPLICIT INTEGER,
+///    oid         [5] IMPLICIT OBJECT IDENTIFIER,
+///    null        [6] IMPLICIT NULL
+/// }
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 #[rasn(choice)]
 pub enum AttributeValue {
@@ -100,10 +110,13 @@ impl PkixEvidence {
     }
   }
 }
+
 #[doc = " Anonymous SEQUENCE OF member "]
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 #[rasn(delegate, identifier = "OBJECT_IDENTIFIER")]
 pub struct AnonymousPkixEvidenceKeyCapabilities(pub ObjectIdentifier);
+
+
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 #[rasn(delegate)]
 pub struct PkixEvidenceKeyCapabilities(pub SequenceOf<AnonymousPkixEvidenceKeyCapabilities>);
@@ -196,11 +209,3 @@ impl TbsPkixEvidence {
     }
   }
 }
-
-// TODO: make a big enum of all the OIDs
-
-pub enum PkixPlatformAttribute {}
-
-pub enum PkixTransactionAttribute {}
-
-pub enum PkixKeyAttribute {}

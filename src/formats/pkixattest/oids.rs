@@ -1,6 +1,7 @@
 use rasn::prelude::{ObjectIdentifier, Oid};
 use std::ops::Deref;
 use std::sync::LazyLock;
+use crate::formats::eat;
 
 // MikeO: There has gotta be a more elegant way to do this with match expressions,
 // MikeO: instead of essentially building the list three times.
@@ -84,8 +85,6 @@ pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP_NAME: &str = "id-pkix-evidence-ke
 
 pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
     match name.as_str() {
-        ID_PKIX_EVIDENCE_NAME => Some(&*ID_PKIX_EVIDENCE),
-        ID_PKIX_EVIDENCE_ATTRIBUTE_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE),
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY),
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXPIRY_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXPIRY),
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXTRACTABLE_NAME => {
@@ -151,9 +150,6 @@ pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR_NAME => {
             Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR)
         }
-        ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION)
-        }
         ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_AK_SPKI_NAME => {
             Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_AK_SPKI)
         }
@@ -164,9 +160,6 @@ pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
             Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_TIMESTAMP)
         }
         ID_PKIX_EVIDENCE_ENTITY_KEY_NAME => Some(&*ID_PKIX_EVIDENCE_ENTITY_KEY),
-        ID_PKIX_EVIDENCE_ENTITY_PLATFORM_NAME => Some(&*ID_PKIX_EVIDENCE_ENTITY_PLATFORM),
-        ID_PKIX_EVIDENCE_ENTITY_TRANSACTION_NAME => Some(&*ID_PKIX_EVIDENCE_ENTITY_TRANSACTION),
-        ID_PKIX_EVIDENCE_ENTITY_NAME => Some(&*ID_PKIX_EVIDENCE_ENTITY_TYPE),
         ID_PKIX_EVIDENCE_KEY_CAPABILITY_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY),
         ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECRYPT_NAME => {
             Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECRYPT)
@@ -194,6 +187,48 @@ pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
         _ => None,
     }
 }
+
+/// Take a the name of a standard EAT claim and return the corresponding
+/// PkixAttestation OID, if one exists.
+pub fn map_eat_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
+    match name.as_str() {
+        eat::EAT_BOOTCOUNT_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT)
+        }
+        eat::EAT_DBGSTAT_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT)
+        }
+        eat::EAT_HWMODEL_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWMODEL)
+        }
+        eat::EAT_HWVERSION_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWVERSION)
+        }
+        eat::EAT_OEMID_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_OEMID)
+        }
+        eat::EAT_SWNAME_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWNAME)
+        }
+        eat::EAT_SWVERSION_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWVERSION)
+        }
+        eat::EAT_UPTIME_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME)
+        }
+        eat::EAT_SUBMODS_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_USERMODS)
+        }
+        eat::EAT_NONCE_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NONCE)
+        }
+        eat::EAT_IAT_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_TIMESTAMP)
+        }
+        _ => None,
+    }
+}
+
 
 pub fn map_oid_to_name(oid: &ObjectIdentifier) -> Option<String> {
     if oid == &*ID_PKIX_EVIDENCE {

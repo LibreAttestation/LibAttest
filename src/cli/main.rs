@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 
 mod attest;
 mod verify;
-
+pub mod hsm_sim;
 
 #[derive(Parser)]
 #[command(version, about, long_about=None, arg_required_else_help=true)]

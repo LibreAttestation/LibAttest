@@ -1,7 +1,5 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 pub use crate::formats;
-use base64::prelude::BASE64_STANDARD;
-use base64::Engine;
 
 #[cfg(test)]
 mod tests;
@@ -100,10 +98,7 @@ impl Attester {
                         ClaimType::String(t) => {
                             match &claim.v {
                                 ClaimValue::String(v) => json.add_key_value(t.clone(), serde_json::Value::String(v.clone())),
-                                ClaimValue::Bytes(v) => {
-                                    let bytes = BASE64_STANDARD.encode(&v);
-                                    json.add_key_value(t.clone(), serde_json::Value::String(bytes));
-                                },
+                                ClaimValue::Bytes(v) => json.add_binary_value(t.clone(), v),
                                 ClaimValue::Bool(v) => json.add_key_value(t.clone(), serde_json::Value::Bool(*v)),
                                 ClaimValue::Int(v) => json.add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))),
                                 ClaimValue::Time(v) => json.add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))), // unix time -- is there a more rust-native way to handle time?

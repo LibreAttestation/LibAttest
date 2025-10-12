@@ -1,3 +1,4 @@
+use std::time::{SystemTime, UNIX_EPOCH};
 pub use crate::formats;
 use base64::prelude::BASE64_STANDARD;
 use base64::Engine;
@@ -24,7 +25,7 @@ pub enum ClaimValue {
     String(String),
     Bytes(Vec<u8>),
     Bool(bool),
-    Int(u64),
+    Int(i64),
     Time(u64), // unix time -- is there a more rust-native way to handle time?
     Null,
     // PkixAttestEntity(PkixAttestEntity),
@@ -32,6 +33,7 @@ pub enum ClaimValue {
 
 pub struct Attester {
     claims: Vec<Claim>,
+    addTimestamp: bool
     // signing key
 }
 
@@ -41,6 +43,7 @@ impl Attester {
     pub fn new() -> Self {
         Self {
             claims: Vec::new(),
+            addTimestamp: true,
         }
     }
     
@@ -52,7 +55,22 @@ impl Attester {
     }
     
     pub fn add_claim(&mut self, claim: Claim) {
+        // If the user is explicitly adding a timestamp, then disable the auto timestamp.
+        match &claim.t {
+            ClaimType::String(s) => {
+                if s == formats::eat::EAT_IAT_NAME {
+                    self.addTimestamp = false;
+                }
+            }
+            _ => { /* do nothing */ }
+        }
+
         self.claims.push(claim);
+    }
+
+    /// Disables the automatic adding of a timestamp on .encode().
+    pub fn no_auto_timestamp(&mut self) {
+        self.addTimestamp = false;
     }
     
     pub fn set_signing_key(&mut self, /*private key*/) {
@@ -61,7 +79,16 @@ impl Attester {
     
     /// Encodes to the requested format.
     /// If a signing key has been set, then the data will be signed.
-    pub fn encode(&self, format: formats::SupportedFormat) -> Result<Vec<u8>, formats::FormatError> {
+    pub fn encode(&mut self, format: &formats::SupportedFormat) -> Result<Vec<u8>, formats::FormatError> {
+        if self.addTimestamp {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+            let timestamp_claim = Claim {
+                t: ClaimType::String(String::from(formats::eat::EAT_IAT_NAME)),
+                v: ClaimValue::Time(now),
+            };
+            self.claims.push(timestamp_claim);
+        }
+
         return match format {
             formats::SupportedFormat::JSON => {
                 let mut json = formats::json::JsonBlob::new();
@@ -76,12 +103,11 @@ impl Attester {
                                 },
                                 ClaimValue::Bool(v) => json.add_key_value(t.clone(), serde_json::Value::Bool(*v)),
                                 ClaimValue::Int(v) => json.add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))),
-                                // Time(u64), // unix time -- is there a more rust-native way to handle time?
+                                ClaimValue::Time(v) => json.add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))), // unix time -- is there a more rust-native way to handle time?
                                 ClaimValue::Null => json.add_key_value(t.clone(), serde_json::Value::Null),
-                                _ => return Err(formats::FormatError::EncodingError("Cannot encode a claim of type for Json".to_string())),
+                                _ => return Err(formats::FormatError::EncodingError("Cannot encode a claim of this type for Json".to_string())),
                             }
                         },
-
                         _ => return Err(formats::FormatError::EncodingError("Unsupported claim type for Json".to_string())),
                     }
                 }
@@ -108,3 +134,7 @@ impl Attester {
 //         // block recursive PkixAttestEntity
 //     }
 // }
+
+
+
+// TODO: add tests; possibly hard-code the hsm_sim manual calls and JSON blob.

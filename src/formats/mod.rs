@@ -17,6 +17,7 @@ struct FormatVerificationError {
     reason: String,
 }
 
+#[derive(Clone, Debug)]
 pub enum SupportedFormat {
     JSON,
     PkixAttest,
@@ -89,7 +90,7 @@ pub struct FormatMetadata<'a> {
     pub supported_encodings: &'a [SupportedEncoding],
 }
 
-
+#[derive(Debug)]
 pub enum FormatError {
     FormatNotSupportedError,
     EncodingError(String),

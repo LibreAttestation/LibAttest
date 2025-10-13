@@ -38,6 +38,8 @@ Ditto PKCS#11
 
 Implement the client side of the FIDO2 protocol so that a vendor can use libattest to build a software or hardware FIDO2 / Passkey token.
 
+How would you test this? Even if you could convince a browser (Chrome, Firefox) to recognize something libattest-based as a local FIDO2 token, no web server would accept it because they wouldn't trust the root cert. The FIDO Alliance must have test servers.
+
 
 ### Attester/keymanagement module to do key lifecycle management of the AK
 
@@ -67,6 +69,7 @@ What's involved in popping attestation data out of an Android or iOS device? Is 
 
 Act as a presenter to interact with an underlying FIDO2 / Passkey device. This would involve acting as an intermediary between the FIDO2 server (which is presumably the login page of some website), and the local FIDO2 hardware or software device.
 
+How would you test this? I guess, build a simple web server that prompts the browser for FIDO2 and test it with all the FIDO2 / Passkey token vendors: yubikey, google, apple, microsoft, etc.
 
 ## Verifier
 

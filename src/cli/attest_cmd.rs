@@ -29,7 +29,7 @@ pub fn parse_input(infile: &Option<String>, format: Option<formats::SupportedFor
         Some(file_path) => {
             // Read the input from the file
             buffer = fs::read_to_string(file_path).expect("Error: File could not be read.");
-            // TODO: this is a bit of a gnarly error / panic,
+            // TODO: this is a bit of a gnarly error / panic if the file doesn't exist,
             // TODO: but I don't know enough yet about Rust error handling to do this cleanly.
             // TODO: cleanly would be to eprintln! something and return.
         },

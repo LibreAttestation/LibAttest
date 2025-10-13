@@ -2,11 +2,26 @@
 
 (Maybe move this list into a github wiki?)
 
-## Config file for adding custom claim types
+
+## Custom Builds
+
+Contact us for custom builds. For example, requests like the following could be contracted from the maintainers:
+
+- Swap a dependency for an equivalent one. For example, a build of libattest on top of a proprietary or FIPS-certified crypto module. Or a build that uses crypto::formats::der instead of rasn for the ASN.1 layer, which could be advantageous if you are embedding libattest into a Rust application that already uses crypto::formats::der and you don't want to carry both libraries.
+- If the release binary is still too large, even after optimizing all exposed cargo modules and features, the maintainers could produce custom builds of the dependencies that remove all but the necessary features -- I wonder if the cargo system is flexible enough that we just do that by default?
+
+## Formats
+
+## CMW
+
+### Config file for adding custom claim types
 
 IE parsers will consult the config file for OID mappings, etc.
 
-## Attester can use PKCS#11 signing keys
+
+## Attester 
+
+### Attester can use PKCS#11 signing keys
 The AI suggested these things:
 
 - Support for multiple PKCS#11 tokens
@@ -15,11 +30,16 @@ The AI suggested these things:
 - Key rotation and management
 - Support for different key types (RSA, ECDSA, etc.)
 
-## Attester can use TPM signing keys
+### Attester can use TPM signing keys
 
 Ditto PKCS#11
 
-## Attester can do key lifecycle management of the AK
+### Attester FIDO2 / Passkey
+
+Implement the client side of the FIDO2 protocol so that a vendor can use libattest to build a software or hardware FIDO2 / Passkey token.
+
+
+### Attester/keymanagement module to do key lifecycle management of the AK
 
 Basically, the value-add here would be to completely hide the cryptography from a developer who is tasked with adding Attestation to their Widget, but only knows enough to be dangerous.
 
@@ -30,9 +50,26 @@ Basically, the value-add here would be to completely hide the cryptography from 
 Not all attesters would want this, so this should be in a separate `keymanagement` module.
 
 
-## Custom Builds
+## Presenter
 
-Contact us for custom builds. For example, requests like the following could be contracted from the maintainers:
+### Presenter TPM attest
 
-- Swap a dependency for an equivalent one. For example, a build of libattest on top of a proprietary or FIPS-certified crypto module. Or a build that uses crypto::formats::der instead of rasn for the ASN.1 layer, which could be advantageous if you are embedding libattest into a Rust application that already uses crypto::formats::der and you don't want to carry both libraries.
-- If the release binary is still too large, even after optimizing all exposed cargo modules and features, the maintainers could produce custom builds of the dependencies that remove all but the necessary features -- I wonder if the cargo system is flexible enough that we just do that by default?
+The TPM 2.0 spec contains a bunch of attestation-related stuff.
+
+* Figure out how to talk to the TPM from Rust and call those APIs.
+* Figure out how to pack those into a format, presumably CMW, in conjuction with whatever encoding specs Monty publishes through TCG.
+
+### Presenter Android / iOS
+
+What's involved in popping attestation data out of an Android or iOS device? Is there anything where libattest can add value here?
+
+### Presenter FIDO2 / Passkey
+
+Act as a presenter to interact with an underlying FIDO2 / Passkey device. This would involve acting as an intermediary between the FIDO2 server (which is presumably the login page of some website), and the local FIDO2 hardware or software device.
+
+
+## Verifier
+
+## Relying Party
+
+Implement the server side of the FIDO2 protocol.

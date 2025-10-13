@@ -14,6 +14,7 @@ use crate::formats;
 pub struct PlainJsonBlob {
     // Using IndexMap rather than HashMap so that the insertion order is preserved.
     // Otherwise (using HashMap), the output order of the claims is totally random (based on the hash value of the entry).
+    /// An array of json (key: String, value: serde_json::Value) pairs.
     pub claims: IndexMap<String, serde_json::Value>,
     // TODO: To support PkixAttest Entities, probably need to make an enum which contains serde_json and an IndexMap, or something.
     // TODO: serde_json::Value supports the Array type, which is probably the thing I want.
@@ -33,6 +34,8 @@ impl PlainJsonBlob {
 
     pub fn add_key_value(&mut self, key: String, value: serde_json::Value) {
         self.claims.insert(key, value);
+
+        // TODO: once this supports .sign(), probably want to clear the signature any time you're making changes to the claims.
     }
 
     /// JSON does not natively handle binary values.
@@ -40,6 +43,8 @@ impl PlainJsonBlob {
     pub fn add_binary_value(&mut self, key: String, value: &[u8]) {
         // self.claims.insert(key, serde_json::Value::String(BASE64_STANDARD::encode(value)));
         self.claims.insert(key, serde_json::Value::String(BASE64_STANDARD.encode(value)));
+
+        // TODO: once this supports .sign(), probably want to clear the signature any time you're making changes to the claims.
     }
 
 
@@ -53,11 +58,26 @@ impl PlainJsonBlob {
     //     }
     // }
 
+    /// Private function that
+    // fn sign(&mut self, privkey, certchain) {
+    //     // TODO
+    //     // TODO: do a serde_json encode of the claims, and sign that,
+    //     // TODO: placing the signature and certchain into the structure
+    // }
+
+    /// Encodes the PlainJson object, including performing a cryptographic signature.
     pub fn encode(&self) -> Result<Vec<u8>, serde_json::error::Error> {
+
+        // TODO:
+        // TODO: this will require &mut self
+        // self.sign(privkey, certchain);
+
+
         match serde_json::to_string(&self) {
             Ok(result) => Ok(result.into_bytes()),
             Err(err) => Err(err),
         }
+
     }
 }
 

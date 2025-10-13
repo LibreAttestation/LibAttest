@@ -2,6 +2,10 @@
 
 (Maybe move this list into a github wiki?)
 
+## Config file for adding custom claim types
+
+IE parsers will consult the config file for OID mappings, etc.
+
 ## Attester can use PKCS#11 signing keys
 The AI suggested these things:
 

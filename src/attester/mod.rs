@@ -1,4 +1,5 @@
 use std::time::{SystemTime, UNIX_EPOCH};
+
 pub use crate::formats;
 
 #[cfg(test)]
@@ -47,11 +48,30 @@ impl Attester {
             add_timestamp: true,
         }
     }
-    
+
+    // TODO: wrap this is a json cargo feature so that the `use base64` can be compiled out when you don't need json support.
     /// Instantiate a new Attester from a json blob of measurements
     pub fn from_json(json: String) -> Attester {
         let mut attester: Attester = Attester::new();
-        // TODO
+        let serdejson: formats::json::JsonBlob = serde_json::from_str(&json).unwrap();
+        for (key, value) in serdejson.claims.iter() {
+            let claim_value: ClaimValue = match value {
+                    serde_json::Value::String(value) => ClaimValue::String(value.to_string()),
+                    serde_json::Value::Number(value) => ClaimValue::Int(value.as_i64().unwrap()),
+                    serde_json::Value::Bool(value) => ClaimValue::Bool(*value),
+                    // serde_json::Value::Array()  // TODO -- I'll need this for PkixAttest Entities
+                    serde_json::Value::Null => ClaimValue::Null,
+                    _ => { /* skip / ignore */ continue; }
+                };
+
+
+            // TODO: By default, JSON keys are always Strings.
+            // TODO: When adding support for PkixAttestation, check if this is an OID literal, or one of the named OIDs.
+            attester.add_claim(Claim{t: ClaimType::String(key.clone()), v: claim_value });
+        }
+
+
+
         attester
     }
     
@@ -103,7 +123,6 @@ impl Attester {
                                 ClaimValue::Int(v) => json.add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))),
                                 ClaimValue::Time(v) => json.add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))), // unix time -- is there a more rust-native way to handle time?
                                 ClaimValue::Null => json.add_key_value(t.clone(), serde_json::Value::Null),
-                                _ => return Err(formats::FormatError::EncodingError("Cannot encode a claim of this type for Json".to_string())),
                             }
                         },
                         _ => return Err(formats::FormatError::EncodingError("Unsupported claim type for Json".to_string())),

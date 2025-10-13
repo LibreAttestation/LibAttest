@@ -1,1 +1,1 @@
-export PATH="target/debug":$PATH
+export PATH=$(pwd)/"target/debug":$PATH

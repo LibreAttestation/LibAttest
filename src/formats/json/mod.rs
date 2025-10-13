@@ -12,9 +12,10 @@ use crate::formats;
 
 #[derive(Deserialize, Serialize)]
 pub struct JsonBlob {
-    // Using IndexMap rather that HashMap so that insertion order is preserved.
+    // Using IndexMap rather than HashMap so that the insertion order is preserved.
     // Otherwise (using HashMap), the output order of the claims is totally random (based on the hash value of the entry).
-    claims: IndexMap<String, serde_json::Value>,
+    pub claims: IndexMap<String, serde_json::Value>,
+    // TODO: To support PkixAttest Entities, probably need to make an enum which contains serde_json and an IndexMap, or something.
 }
 
 impl JsonBlob {
@@ -23,12 +24,6 @@ impl JsonBlob {
     }
 
     pub fn add_key_value(&mut self, key: String, value: serde_json::Value) {
-        if key == formats::eat::EAT_IAT_NAME {
-            let dt: DateTime<Utc> = DateTime::from_timestamp(value.as_i64().unwrap(), 0)
-                .expect("Invalid timestamp");
-            self.claims.insert(key, serde_json::Value::String(dt.to_rfc2822()));
-            return;
-        }
         self.claims.insert(key, value);
     }
 

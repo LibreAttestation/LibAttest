@@ -66,14 +66,14 @@ enum AvailableSims {
 
 #[derive(ValueEnum, Clone, Debug)]
 enum SupportedFormat {
-    JSON,
+    PlainJSON,
     // PkixAttest,
 }
 
 fn map_format(format: &Option<SupportedFormat>) -> Option<crate::formats::SupportedFormat> {
     match format {
         None => None,
-        Some(SupportedFormat::JSON) => Some(crate::formats::SupportedFormat::PlainJSON),
+        Some(SupportedFormat::PlainJSON) => Some(crate::formats::SupportedFormat::PlainJSON),
     }
 }
 

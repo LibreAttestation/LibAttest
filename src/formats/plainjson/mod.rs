@@ -20,16 +20,18 @@ pub struct PlainJsonBlob {
     // TODO: serde_json::Value supports the Array type, which is probably the thing I want.
 
     /// A detatched base64-encoded signature over the raw JSON-encoded contents of the claims.
-    pub signature: String,
+    pub signature: Option<String>,
 
     /// An array of base64-encoded certificates needed to verify the signature.
     /// By convention, the first certificate is the signer's certificate, followed by a chain up to a trusted root.
-    pub certs: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certs: Option<Vec<String>>,
 }
 
 impl PlainJsonBlob {
     pub fn new() -> PlainJsonBlob {
-        PlainJsonBlob { claims: IndexMap::new(), signature: String::new(), certs: Vec::new() }
+        // PlainJsonBlob { claims: IndexMap::new(), signature: Some(String::new()), certs: Some(Vec::new()) }
+        PlainJsonBlob { claims: IndexMap::new(), signature: None, certs: None }
     }
 
     pub fn add_key_value(&mut self, key: String, value: serde_json::Value) {

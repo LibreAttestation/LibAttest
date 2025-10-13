@@ -12,7 +12,7 @@ pub fn perform_sim(sim: &AvailableSims, format: Option<formats::SupportedFormat>
     match sim {
         AvailableSims::HsmSim => {
             if *verbose { println!("Generating simulated output with hsm_sim with format: {:?}", format); }
-            let fmt = format.unwrap_or(formats::SupportedFormat::JSON);
+            let fmt = format.unwrap_or(formats::SupportedFormat::PlainJSON);
             match hsm_sim::do_basic_attest(&fmt) {
                 Ok(r) => output(r, &fmt),
                 Err(e) => eprintln!("Error during encoding: {:?}.", e),
@@ -42,7 +42,7 @@ pub fn parse_input(infile: &Option<String>, format: Option<formats::SupportedFor
 
     let mut attester: Attester = Attester::from_json(buffer);
 
-    let fmt = format.unwrap_or(formats::SupportedFormat::JSON);
+    let fmt = format.unwrap_or(formats::SupportedFormat::PlainJSON);
     match attester.encode(&fmt) {
         Ok(r) => output(r, &fmt),
         Err(e) => eprintln!("Error during encoding: {:?}.", e),
@@ -51,7 +51,7 @@ pub fn parse_input(infile: &Option<String>, format: Option<formats::SupportedFor
 
 fn output(data: Vec<u8>, fmt: &formats::SupportedFormat) {
     match fmt {
-        formats::SupportedFormat::JSON => {
+        formats::SupportedFormat::PlainJSON => {
             println!("{}", String::from_utf8(data).unwrap());
         },
         _ => {

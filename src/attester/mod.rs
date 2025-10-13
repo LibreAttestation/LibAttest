@@ -49,13 +49,13 @@ impl Attester {
         }
     }
 
-    // TODO: wrap this is a json cargo feature so that the `use base64` can be compiled out when you don't need json support.
-    /// Instantiate a new Attester from a json blob of measurements
+    // TODO: wrap this is a plainjson cargo feature so that the `use base64` can be compiled out when you don't need plainjson support.
+    /// Instantiate a new Attester from a plainjson blob of measurements
     pub fn from_json(json: String) -> Attester {
         let mut attester: Attester = Attester::new();
-        let serdejson: formats::json::JsonBlob = serde_json::from_str(&json).unwrap();
+        let serdejson: formats::plainjson::PlainJsonBlob = serde_json::from_str(&json).unwrap();
         for (key, value) in serdejson.claims.iter() {
-            let claim_value: ClaimValue = match value {
+            let claim_value: ClaimValue = match &value {
                     serde_json::Value::String(value) => ClaimValue::String(value.to_string()),
                     serde_json::Value::Number(value) => ClaimValue::Int(value.as_i64().unwrap()),
                     serde_json::Value::Bool(value) => ClaimValue::Bool(*value),
@@ -111,8 +111,8 @@ impl Attester {
         }
 
         return match format {
-            formats::SupportedFormat::JSON => {
-                let mut json = formats::json::JsonBlob::new();
+            formats::SupportedFormat::PlainJSON => {
+                let mut json = formats::plainjson::PlainJsonBlob::new();
                 for claim in &self.claims {
                     match &claim.t {
                         ClaimType::String(t) => {
@@ -132,7 +132,7 @@ impl Attester {
                     Ok(bytes) => Ok(bytes),
                     Err(e) => Err(formats::FormatError::EncodingError(e.to_string())),
                 }
-            },
+            }
 
             _ => Err(formats::FormatError::FormatNotSupportedError),
         };

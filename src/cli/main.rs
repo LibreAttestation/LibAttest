@@ -73,7 +73,7 @@ enum SupportedFormat {
 fn map_format(format: &Option<SupportedFormat>) -> Option<crate::formats::SupportedFormat> {
     match format {
         None => None,
-        Some(SupportedFormat::JSON) => Some(crate::formats::SupportedFormat::JSON),
+        Some(SupportedFormat::JSON) => Some(crate::formats::SupportedFormat::PlainJSON),
     }
 }
 

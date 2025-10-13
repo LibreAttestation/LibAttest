@@ -11,16 +11,24 @@ use base64::prelude::BASE64_STANDARD;
 use crate::formats;
 
 #[derive(Deserialize, Serialize)]
-pub struct JsonBlob {
+pub struct PlainJsonBlob {
     // Using IndexMap rather than HashMap so that the insertion order is preserved.
     // Otherwise (using HashMap), the output order of the claims is totally random (based on the hash value of the entry).
     pub claims: IndexMap<String, serde_json::Value>,
     // TODO: To support PkixAttest Entities, probably need to make an enum which contains serde_json and an IndexMap, or something.
+    // TODO: serde_json::Value supports the Array type, which is probably the thing I want.
+
+    /// A detatched base64-encoded signature over the raw JSON-encoded contents of the claims.
+    pub signature: String,
+
+    /// An array of base64-encoded certificates needed to verify the signature.
+    /// By convention, the first certificate is the signer's certificate, followed by a chain up to a trusted root.
+    pub certs: Vec<String>,
 }
 
-impl JsonBlob {
-    pub fn new() -> JsonBlob {
-        JsonBlob { claims: IndexMap::new() }
+impl PlainJsonBlob {
+    pub fn new() -> PlainJsonBlob {
+        PlainJsonBlob { claims: IndexMap::new(), signature: String::new(), certs: Vec::new() }
     }
 
     pub fn add_key_value(&mut self, key: String, value: serde_json::Value) {

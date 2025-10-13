@@ -10,7 +10,7 @@ use std::io;
 
 pub mod pkixattest;
 pub mod eat;
-pub mod json;
+pub mod plainjson;
 // pub mod format_sniffer;
 
 struct FormatVerificationError {
@@ -19,7 +19,7 @@ struct FormatVerificationError {
 
 #[derive(Clone, Debug)]
 pub enum SupportedFormat {
-    JSON,
+    PlainJSON,
     PkixAttest,
 }
 

@@ -7,6 +7,7 @@ mod oids;
 mod asn1;
 
 use core::borrow::Borrow;
+use std::ops::Deref;
 use rasn::prelude::ObjectIdentifier;
 use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
 
@@ -14,12 +15,37 @@ use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
 // MikeO: I think it's a guard to prevent complex static constants from being instantiated on library load,
 // MikeO: but instead on the first time they are accessed.
 use std::sync::LazyLock;
+use crate::formats::pkixattest::asn1::ReportedEntity;
 
-
+#[derive(Eq, PartialEq)]
 pub enum EntityType {
-  Platform,
-  Transaction,
-  Key
+    Platform,
+    Transaction,
+    Key,
+    Custom(ObjectIdentifier),
+}
+
+impl EntityType {
+    pub fn oid(&self) -> ObjectIdentifier {
+        match self {
+            EntityType::Platform => oids::ID_PKIX_EVIDENCE_ENTITY_PLATFORM.clone(),
+            EntityType::Transaction => oids::ID_PKIX_EVIDENCE_ENTITY_TRANSACTION.clone(),
+            EntityType::Key => oids::ID_PKIX_EVIDENCE_ENTITY_KEY.clone(),
+            EntityType::Custom(oid) => oid.clone(),
+        }
+    }
+
+    /// Returns true if this entity type allows duplicates, false otherwise.
+    /// For custom types, this defaults to true and this must be handled by the calling application.
+    /// TODO: this logic will need to be expanded once we support specifying entities and attributes in a config file.
+    pub fn allows_duplicates(&self) -> bool {
+        match self {
+            EntityType::Platform => false,
+            EntityType::Transaction => false,
+            EntityType::Key => true,
+            EntityType::Custom(_) => true,
+        }
+    }
 }
 
 pub struct Entity {
@@ -57,7 +83,7 @@ impl Entity {
 
 /// The main public interface for the PkixAttest format
 pub struct PkixAttest {
-    pkixEvidence: asn1::PkixEvidence,
+    entities: Vec<Entity>,
 
     /// How to handle the case where a second Attribute is added of an attribute type that does not
     /// allow duplicates.
@@ -70,7 +96,7 @@ pub struct PkixAttest {
 impl PkixAttest {
     pub fn new() -> PkixAttest {
         PkixAttest {
-            pkixEvidence: asn1::PkixEvidence::new(),
+            entities: Vec::new(),
             replace_if_dup: false,
         }
     }
@@ -99,10 +125,29 @@ impl PkixAttest {
     }
 
     pub fn add_entity(&mut self, entity: Entity) -> Result<(), PkixAttestErrorCode> {
-        // TODO
-        Err(PkixAttestErrorCode::NotImplemented)
-    }
+        let dup_already_exists: bool = self.entities.iter().any(|e| e.entity_type == entity.entity_type);
 
+        return if dup_already_exists {
+            if entity.entity_type.allows_duplicates() {
+                // nothing to check, just insert it
+                self.entities.push(entity);
+                Ok(())
+            } else {
+                if self.replace_if_dup {
+                    // Remove the original.
+                    self.entities.retain(|e| e.entity_type != entity.entity_type);
+                    // Insert the new one.
+                    self.entities.push(entity);
+                    Ok(())
+                } else {
+                    Err(PkixAttestErrorCode::DuplicateNotAllowed)
+                }
+            }
+        } else {  // !dup_already_exists
+            self.entities.push(entity);
+            Ok(())
+        }
+    }
 }
 
 #[derive(Debug)]

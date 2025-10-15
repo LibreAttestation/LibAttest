@@ -40,8 +40,21 @@ Implement the client side of the FIDO2 protocol so that a vendor can use libatte
 
 How would you test this? Even if you could convince a browser (Chrome, Firefox) to recognize something libattest-based as a local FIDO2 token, no web server would accept it because they wouldn't trust the root cert. The FIDO Alliance must have test servers.
 
+### Attester/Server
 
-### Attester/keymanagement module to do key lifecycle management of the AK
+A TCP server that will listen for attestation requests from clients. ... maybe this is better under the Presenter role?
+
+### Canned measurement collectors
+
+Maybe a module Attester/MeasurementCollector that knows how to go find certain types of measurements, like:
+
+* Dump the hardware configuration (CPU, hard drives, RAM, connected USB devices, etc)
+* Dump the OS kernel patch level.
+* Point it at some file and it'll attest the hash of that file.
+* Attest the presence or absence of some file on disk, or installed linux package or Windows registry entry. IE whether some software is installed, ideally including version ... but need to be careful that this isn't a way to export /etc/passwd.
+* Attest the set of running processes (or the presence or absence of a specific process). IE whether some software is running. ... this almost blurs into cloud diagnostic health monitoring; it certainly does if you add CPU and RAM usage.
+
+### Attester/KeyManagement module to do key lifecycle management of the AK
 
 Basically, the value-add here would be to completely hide the cryptography from a developer who is tasked with adding Attestation to their Widget, but only knows enough to be dangerous.
 
@@ -53,6 +66,10 @@ Not all attesters would want this, so this should be in a separate `keymanagemen
 
 
 ## Presenter
+
+### Presenter Secure Boot
+
+How difficult is it, from OS user space, to get a Dell or HP laptop or server to caugh up a  Secure Boot attestation? Is there a standard API for this? If AWS or Azure support something you can can call from Docker, this would be great te support as well.
 
 ### Presenter TPM attest
 

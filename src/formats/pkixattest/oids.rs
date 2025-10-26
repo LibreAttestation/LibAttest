@@ -22,6 +22,7 @@ pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE_NAME: &str =
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE_NAME: &str =
     "id-pkix-evidence-attribute-key-sensitive";
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME: &str = "id-pkix-evidence-attribute-key-spki";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION_NAME: &str = "id-pkix-evidence-attribute-key-protection";
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME: &str = "id-pkix-evidence-attribute-platform";
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT_NAME: &str =
     "id-pkix-evidence-attribute-platform-bootcount";
@@ -104,6 +105,7 @@ pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
             Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE)
         }
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI),
+        ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION),
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM),
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT_NAME => {
             Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT)
@@ -188,48 +190,6 @@ pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
     }
 }
 
-/// Take a the name of a standard EAT claim and return the corresponding
-/// PkixAttestation OID, if one exists.
-pub fn map_eat_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
-    match name.as_str() {
-        eat::EAT_BOOTCOUNT_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT)
-        }
-        eat::EAT_DBGSTAT_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT)
-        }
-        eat::EAT_HWMODEL_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWMODEL)
-        }
-        eat::EAT_HWVERSION_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWVERSION)
-        }
-        eat::EAT_OEMID_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_OEMID)
-        }
-        eat::EAT_SWNAME_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWNAME)
-        }
-        eat::EAT_SWVERSION_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWVERSION)
-        }
-        eat::EAT_UPTIME_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME)
-        }
-        eat::EAT_SUBMODS_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_USERMODS)
-        }
-        eat::EAT_NONCE_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NONCE)
-        }
-        eat::EAT_IAT_NAME => {
-            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_TIMESTAMP)
-        }
-        _ => None,
-    }
-}
-
-
 pub fn map_oid_to_name(oid: &ObjectIdentifier) -> Option<String> {
     if oid == &*ID_PKIX_EVIDENCE {
         Some(ID_PKIX_EVIDENCE_NAME.to_string())
@@ -253,6 +213,8 @@ pub fn map_oid_to_name(oid: &ObjectIdentifier) -> Option<String> {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME.to_string())
+    } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION {
+        Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT {
@@ -346,7 +308,7 @@ pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXPIRY: LazyLock<ObjectIdentifier> =
     });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXTRACTABLE: LazyLock<ObjectIdentifier> =
     LazyLock::new(|| {
-        Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[2u32]].concat())
+        Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[3u32]].concat())
             .unwrap()
             .to_owned()
     });
@@ -369,13 +331,13 @@ pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NEVER_EXTRACTABLE: LazyLock<ObjectIden
     });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE: LazyLock<ObjectIdentifier> =
     LazyLock::new(|| {
-        Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[7u32]].concat())
+        Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[2u32]].concat())
             .unwrap()
             .to_owned()
     });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE: LazyLock<ObjectIdentifier> =
     LazyLock::new(|| {
-        Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[3u32]].concat())
+        Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[8u32]].concat())
             .unwrap()
             .to_owned()
     });
@@ -383,7 +345,13 @@ pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI: LazyLock<ObjectIdentifier> = Laz
     Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[1u32]].concat())
         .unwrap()
         .to_owned()
-});
+    });
+pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION: LazyLock<ObjectIdentifier> =
+    LazyLock::new(|| {
+        Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[7u32]].concat())
+            .unwrap()
+            .to_owned()
+    });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
     Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE, &[1u32]].concat())
         .unwrap()
@@ -580,3 +548,5 @@ pub static ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP: LazyLock<ObjectIdentifier> = La
         .unwrap()
         .to_owned()
 });
+
+

@@ -3,7 +3,7 @@
 //! This is left public for ASN.1 power-users who wish to re-use the ASN.1 structures directly,
 //! but for most users, the simpler interface in pkixattest/mod.rs is recommended.
 
-use rasn::{AsnType, Decode, Encode};
+use rasn::{AsnType, Decode, Decoder, Encode, Encoder};
 use rasn::prelude::{GeneralizedTime, Integer, ObjectIdentifier, OctetString, SequenceOf, Utf8String};
 use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
 
@@ -35,6 +35,7 @@ pub enum AttributeValue {
     #[rasn(tag(context, 6))]
     Null(()),
 }
+
 impl From<OctetString> for AttributeValue {
     fn from(value: OctetString) -> Self {
         Self::Bytes(value)

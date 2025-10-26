@@ -30,7 +30,6 @@ pub struct PlainJsonBlob {
 
 impl PlainJsonBlob {
     pub fn new() -> PlainJsonBlob {
-        // PlainJsonBlob { claims: IndexMap::new(), signature: Some(String::new()), certs: Some(Vec::new()) }
         PlainJsonBlob { claims: IndexMap::new(), signature: None, certs: None }
     }
 

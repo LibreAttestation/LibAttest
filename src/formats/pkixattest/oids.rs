@@ -17,6 +17,7 @@ pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NEVER_EXTRACTABLE_NAME: &str =
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE_NAME: &str = "id-pkix-evidence-attribute-key-purpose";
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE_NAME: &str = "id-pkix-evidence-attribute-key-sensitive";
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME: &str = "id-pkix-evidence-attribute-key-spki";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION_NAME: &str = "id-pkix-evidence-attribute-key-protection";
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME: &str = "id-pkix-evidence-attribute-platform";
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT_NAME: &str = "id-pkix-evidence-attribute-platform-bootcount";
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT_NAME: &str = "id-pkix-evidence-attribute-platform-debugstat";
@@ -66,6 +67,7 @@ pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE),
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE),
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI),
+        ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION),
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM),
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT),
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT),
@@ -144,6 +146,8 @@ pub fn map_oid_to_name(oid: &ObjectIdentifier) -> Option<String> {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME.to_string())
+    } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION {
+        Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT {
@@ -232,7 +236,7 @@ pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXPIRY: LazyLock<ObjectIdentifier> = L
         .to_owned()
 });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXTRACTABLE: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[2u32]].concat())
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[3u32]].concat())
         .unwrap()
         .to_owned()
 });
@@ -252,12 +256,12 @@ pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NEVER_EXTRACTABLE: LazyLock<ObjectIden
         .to_owned()
 });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[7u32]].concat())
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[2u32]].concat())
         .unwrap()
         .to_owned()
 });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[3u32]].concat())
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[8u32]].concat())
         .unwrap()
         .to_owned()
 });
@@ -265,7 +269,13 @@ pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI: LazyLock<ObjectIdentifier> = Laz
     Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[1u32]].concat())
         .unwrap()
         .to_owned()
-});
+    });
+pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION: LazyLock<ObjectIdentifier> =
+    LazyLock::new(|| {
+        Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[7u32]].concat())
+            .unwrap()
+            .to_owned()
+    });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
     Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE, &[1u32]].concat())
         .unwrap()
@@ -430,3 +440,5 @@ pub static ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP: LazyLock<ObjectIdentifier> = La
         .unwrap()
         .to_owned()
 });
+
+

@@ -1,37 +1,10 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use crate::formats;
+use crate::formats;
+pub use crate::formats::{Claim, ClaimType, ClaimValue};
 
 #[cfg(test)]
 mod tests;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Claim {
-    pub t: ClaimType,
-    pub v: ClaimValue,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClaimType {
-    String(String),
-    BinTag(Vec<u8>),
-    PkixAttribute(rasn::types::ObjectIdentifier),
-    // PkixEntity(pkixattest::Entity), // this is not right. Needs something that holds a list of attributes.
-}
-
-/// A measurement value of NULL means that this measurement carries no value;
-/// IE it is a flag.
-/// The exact semantic will vary depending on the format being encoded.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClaimValue {
-    String(String),
-    Bytes(Vec<u8>),
-    Bool(bool),
-    Int(i64),
-    Time(u64), // unix time -- is there a more rust-native way to handle time?
-    Null,
-    // PkixAttestEntity(PkixAttestEntity),
-}
 
 pub struct Attester {
     claims: Vec<Claim>,

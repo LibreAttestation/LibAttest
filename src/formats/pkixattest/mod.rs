@@ -3,8 +3,11 @@
 
 extern crate alloc;
 
+mod known_entities;
 mod oids;
 mod asn1;
+mod config;
+mod known_attributes;
 
 use core::borrow::Borrow;
 use std::ops::Deref;
@@ -15,8 +18,11 @@ use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
 // MikeO: I think it's a guard to prevent complex static constants from being instantiated on library load,
 // MikeO: but instead on the first time they are accessed.
 use std::sync::LazyLock;
+use crate::formats;
 use crate::formats::pkixattest::asn1::ReportedEntity;
 
+
+// TODO: I think, delete all of this once the known_entities is complete
 #[derive(Eq, PartialEq)]
 pub enum EntityType {
     Platform,
@@ -107,10 +113,9 @@ impl PkixAttest {
     /// This function will automatically assign Attributes to Entities.
     /// To explicitly specify and OID, use add_attribute_by_oid().
     /// For more complex control of Entities, manually construct the ENtity and use add_entity().
-    pub fn add_attribute_by_name(&mut self, attrName: String, value: asn1::AttributeValue) -> Result<(), PkixAttestErrorCode> {
+    pub fn add_attribute_by_name(&mut self, attr_name: String, value: formats::ClaimValue) -> Result<(), PkixAttestErrorCode> {
         // TODO
-        // TODO: is it right to force callers to muck wich asn1::AttributeValue, which is rasn-based, or should we
-        // TODO: abstract that with a rust-native struct?
+
         Err(PkixAttestErrorCode::NotImplemented)
     }
 
@@ -148,6 +153,45 @@ impl PkixAttest {
             Ok(())
         }
     }
+}
+
+/// Static config for describing an attribute of a given type.
+struct EntityConfig {
+    name: String,
+    oid: ObjectIdentifier,
+
+    /// Whether multiple copies of this entity type are allowed.
+    allow_duplicates: bool,
+}
+
+pub enum AttributeValueType {
+    Bytes,
+    Utf8String,
+    Bool,
+    Time,
+    Int,
+    Oid,
+    Array,  // It would be nice to do this with a generic "Array<T>", but Rust enums don't seem to allow that.
+    Null,
+}
+
+/// Static config for describing an attribute of a given type.
+struct AttributeConfig {
+    /// The String name by which the attribute is known, for example when serializing to and from JSON.
+    /// Where this is a port of an EAT claim, this is the EAT name of the claim.
+    name: String,
+
+    /// OID of this attribute.
+    oid: ObjectIdentifier,
+
+    /// OID of the entity type under which this attribute must be placed.
+    entity_type: ObjectIdentifier,
+
+    /// The type of the value that this attribute can hold.
+    valuetype: AttributeValueType,
+
+    /// Whether multiple copies of this attribute type are allowed.
+    allow_duplicates: bool,
 }
 
 #[derive(Debug)]

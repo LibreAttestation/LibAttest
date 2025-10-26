@@ -71,12 +71,17 @@ Not all attesters would want this, so this should be in a separate `keymanagemen
 
 How difficult is it, from OS user space, to get a Dell or HP laptop or server to caugh up a  Secure Boot attestation? Is there a standard API for this? If AWS or Azure support something you can can call from Docker, this would be great te support as well.
 
-### Presenter TPM attest
+### Presenter TPM 2.0 attest_certify
 
 The TPM 2.0 spec contains a bunch of attestation-related stuff.
 
 * Figure out how to talk to the TPM from Rust and call those APIs.
 * Figure out how to pack those into a format, presumably CMW, in conjuction with whatever encoding specs Monty publishes through TCG.
+
+### Presenter TPM PkixAttestation
+
+Create a PkixAttestation describing a key held in a local TPM. I'm on the fence about whether this would be a Presenter or Attester module.
+The tricky part will be where to get the Attestation Key from since the TPM's own AK won't sign externally-created data.
 
 ### Presenter Android / iOS
 

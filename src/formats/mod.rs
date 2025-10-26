@@ -61,6 +61,7 @@ pub trait AttestationFormat {
     */
 }
 
+#[derive(Clone, Debug)]
 pub enum SupportedEncoding {
     Raw,
     Der,
@@ -68,15 +69,36 @@ pub enum SupportedEncoding {
     Cbor,
 }
 
-impl fmt::Display for SupportedEncoding {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match *self {
-            SupportedEncoding::Raw => write!(f, "{}", "Raw"),
-            SupportedEncoding::Der => write!(f, "{}", "DER"),
-            SupportedEncoding::Json => write!(f, "{}", "JSON"),
-            SupportedEncoding::Cbor => write!(f, "{}", "CBOR"),
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Claim {
+    pub t: ClaimType,
+    pub v: ClaimValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaimType {
+    String(String),
+    BinTag(Vec<u8>),
+    PkixAttribute(rasn::types::ObjectIdentifier),
+    // PkixEntity(pkixattest::Entity), // this is not right. Needs something that holds a list of attributes.
+}
+
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaimValue {
+    String(String),
+    Bytes(Vec<u8>),
+    Bool(bool),
+    Int(i64),
+
+    /// unix time -- is there a more rust-native way to handle time?
+    Time(u64),
+
+    /// A measurement value of NULL means that this measurement carries no value;
+    /// IE it is a flag.
+    /// The exact semantic will vary depending on the format being encoded.
+    Null,
+    // PkixAttestEntity(PkixAttestEntity),
 }
 
 pub struct FormatMetadata<'a> {
@@ -94,27 +116,4 @@ pub struct FormatMetadata<'a> {
 pub enum FormatError {
     FormatNotSupportedError,
     EncodingError(String),
-}
-
-/** TESTS **/
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// This is really just for my learning how to code / decode DER.
-    #[test]
-    fn supported_format_display() {
-        let raw = SupportedEncoding::Raw;
-        assert_eq!(format!("{}", raw), "Raw");
-
-        let der = SupportedEncoding::Der;
-        assert_eq!(format!("{}", der), "DER");
-
-        let json = SupportedEncoding::Json;
-        assert_eq!(format!("{}", json), "JSON");
-
-        let cbor = SupportedEncoding::Cbor;
-        assert_eq!(format!("{}", cbor), "CBOR");
-    }
 }

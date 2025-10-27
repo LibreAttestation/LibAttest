@@ -80,10 +80,11 @@ pub enum ClaimType {
     String(String),
     BinTag(Vec<u8>),
     PkixAttribute(rasn::types::ObjectIdentifier),
-    // PkixEntity(pkixattest::Entity), // this is not right. Needs something that holds a list of attributes.
+    PkixEntity(pkixattest::Entity), // this is not right. Needs something that holds a list of attributes.
 }
 
-
+/// General abstract data types supported by attestation formats.
+/// Not all types will be supported by all
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClaimValue {
     String(String),
@@ -94,11 +95,12 @@ pub enum ClaimValue {
     /// unix time -- is there a more rust-native way to handle time?
     Time(u64),
 
+    Array(Vec<ClaimValue>),
+
     /// A measurement value of NULL means that this measurement carries no value;
     /// IE it is a flag.
     /// The exact semantic will vary depending on the format being encoded.
     Null,
-    // PkixAttestEntity(PkixAttestEntity),
 }
 
 pub struct FormatMetadata<'a> {

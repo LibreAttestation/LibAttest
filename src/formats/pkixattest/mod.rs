@@ -1,7 +1,7 @@
 //! Implements:
 //! draft-ietf-rats-pkix-key-attestation-01
 
-extern crate alloc;
+// extern crate alloc;
 
 mod known_entities;
 mod oids;
@@ -10,7 +10,6 @@ mod config;
 mod known_attributes;
 
 use core::borrow::Borrow;
-use std::ops::Deref;
 use rasn::prelude::ObjectIdentifier;
 use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
 
@@ -20,42 +19,12 @@ use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
 use std::sync::LazyLock;
 use crate::formats;
 use crate::formats::pkixattest::asn1::ReportedEntity;
+use crate::formats::pkixattest::known_entities::KNOWN_ENTITIES;
+use crate::formats::pkixattest::known_attributes::KNOWN_ATTRIBUTES;
 
-
-// TODO: I think, delete all of this once the known_entities is complete
-#[derive(Eq, PartialEq)]
-pub enum EntityType {
-    Platform,
-    Transaction,
-    Key,
-    Custom(ObjectIdentifier),
-}
-
-impl EntityType {
-    pub fn oid(&self) -> ObjectIdentifier {
-        match self {
-            EntityType::Platform => oids::ID_PKIX_EVIDENCE_ENTITY_PLATFORM.clone(),
-            EntityType::Transaction => oids::ID_PKIX_EVIDENCE_ENTITY_TRANSACTION.clone(),
-            EntityType::Key => oids::ID_PKIX_EVIDENCE_ENTITY_KEY.clone(),
-            EntityType::Custom(oid) => oid.clone(),
-        }
-    }
-
-    /// Returns true if this entity type allows duplicates, false otherwise.
-    /// For custom types, this defaults to true and this must be handled by the calling application.
-    /// TODO: this logic will need to be expanded once we support specifying entities and attributes in a config file.
-    pub fn allows_duplicates(&self) -> bool {
-        match self {
-            EntityType::Platform => false,
-            EntityType::Transaction => false,
-            EntityType::Key => true,
-            EntityType::Custom(_) => true,
-        }
-    }
-}
-
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Entity {
-    entity_type: EntityType,
+    oid: ObjectIdentifier,
     attributes: Vec<asn1::ReportedAttribute>,
 
     /// How to handle the case where a second Attribute is added of an attribute type that does not
@@ -66,18 +35,33 @@ pub struct Entity {
     pub replace_if_dup: bool,
 }
 
+/// Note that Entity does not define a ::from_string() because this should be done through
+/// PkixAttest.new_entity_from_string() so that it can search the custom types as well as the
+/// statically-known types.
 impl Entity {
-    pub fn new(entity_type: EntityType) -> Entity {
+    pub fn new(oid: ObjectIdentifier, replace_if_dup: bool) -> Entity {
         Entity {
-            entity_type,
+            oid,
+            attributes: Vec::new(),
+            replace_if_dup,
+        }
+    }
+    pub fn new_from_oid(oid: ObjectIdentifier) -> Entity {
+        Entity {
+            oid,
             attributes: Vec::new(),
             replace_if_dup: false,
         }
     }
 
-    pub fn set_entity_type(&mut self, entity_type: EntityType) {
-        self.entity_type = entity_type;
+    pub fn set_oid(&mut self, oid: ObjectIdentifier) {
+        self.oid = oid;
     }
+
+    pub fn get_oid(&self) -> ObjectIdentifier {
+        self.oid.clone()
+    }
+
 
     pub fn add_attribute(&mut self, attribute: asn1::ReportedAttribute) -> Result<(), String> {
         // TODO: checking based on rules in draft-ietf-rats-pkix-key-attestation
@@ -91,6 +75,10 @@ impl Entity {
 pub struct PkixAttest {
     entities: Vec<Entity>,
 
+    // LazyLock so that
+    known_entities: LazyLock<Vec<EntityConfig>>,
+    known_attributes: LazyLock<Vec<AttributeConfig>>,
+
     /// How to handle the case where a second Attribute is added of an attribute type that does not
     /// allow duplicates.
     /// false: an error of type PkixErrorCode::DuplicateNotAllowed is returned.
@@ -103,8 +91,50 @@ impl PkixAttest {
     pub fn new() -> PkixAttest {
         PkixAttest {
             entities: Vec::new(),
+
+            // Provide a LazyLock that will load in the statically-known Entities the first time it is used.
+            known_entities: LazyLock::new(|| {
+                let mut entities: Vec<EntityConfig> = Vec::new();
+                for &entity in KNOWN_ENTITIES.iter() {
+                    entities.push(entity.clone());
+                }
+                entities
+            }),
+
+            // Provide a LazyLock that will load in the statically-known Attributes the first time it is used.
+            known_attributes: LazyLock::new(|| {
+                let mut attributes: Vec<AttributeConfig> = Vec::new();
+                for &attribute in KNOWN_ATTRIBUTES.iter() {
+                    attributes.push(attribute.clone());
+                }
+                attributes
+            }),
+
             replace_if_dup: false,
         }
+    }
+
+    pub fn set_replace_if_dup(&mut self, replace_if_dup: bool) {
+        self.replace_if_dup = replace_if_dup;
+    }
+
+    /// Returns an error if the config could not be parsed.
+    /// This is idempotent and will replace any known or custom Entity or Attribute that
+    /// shares the same OID.
+    pub fn load_config(json: String) -> Result<(), String> {
+        // TODO
+        Err("Not Implemented".to_string())
+    }
+
+    /// Creates a new Entity from the friendly name.
+    /// Will search both the hard-coded known Entities and any custom entities that have been loaded.
+    pub fn new_entity_from_string(self, name: String) -> Result<Entity, ()> {
+        for entity_config in self.known_entities.iter() {
+            if entity_config.name == name {
+                return Ok(Entity::new_from_oid(entity_config.oid.clone()));
+            }
+        }
+        Err(())
     }
 
     /// A simple method for adding Attributes based on the String name of the OID;
@@ -123,24 +153,25 @@ impl PkixAttest {
     /// If this is a standard OID from the internal table, then the entity_type may be omitted since we can figure it out.
     /// But if this is a custom OID, then we need to be told the entity_type.
     ///
-    pub fn add_attribute_by_oid(&mut self, entity_type: Option<EntityType>, oid: ObjectIdentifier,
+    pub fn add_attribute_by_oid(&mut self, entity_oid: Option<ObjectIdentifier>, oid: ObjectIdentifier,
                                 value: asn1::AttributeValue, replace_if_dup: bool) -> Result<(), PkixAttestErrorCode> {
         // TODO
         Err(PkixAttestErrorCode::NotImplemented)
     }
 
     pub fn add_entity(&mut self, entity: Entity) -> Result<(), PkixAttestErrorCode> {
-        let dup_already_exists: bool = self.entities.iter().any(|e| e.entity_type == entity.entity_type);
+        let dup_already_exists: bool = self.entities.iter().any(|e| e.oid == entity.oid);
 
         return if dup_already_exists {
-            if entity.entity_type.allows_duplicates() {
+            let entity_config: &EntityConfig = known_entities::get_entity_config_by_oid(&entity.oid).unwrap();
+            if entity_config.duplicates_allowed {
                 // nothing to check, just insert it
                 self.entities.push(entity);
                 Ok(())
             } else {
                 if self.replace_if_dup {
                     // Remove the original.
-                    self.entities.retain(|e| e.entity_type != entity.entity_type);
+                    self.entities.retain(|e| e.oid != entity.oid);
                     // Insert the new one.
                     self.entities.push(entity);
                     Ok(())
@@ -155,15 +186,17 @@ impl PkixAttest {
     }
 }
 
-/// Static config for describing an attribute of a given type.
+/// Static config for describing an Entity of a given type.
+#[derive(Debug, Clone)]
 struct EntityConfig {
     name: String,
     oid: ObjectIdentifier,
 
     /// Whether multiple copies of this entity type are allowed.
-    allow_duplicates: bool,
+    duplicates_allowed: bool,
 }
 
+#[derive(Debug, Clone)]
 pub enum AttributeValueType {
     Bytes,
     Utf8String,
@@ -175,7 +208,8 @@ pub enum AttributeValueType {
     Null,
 }
 
-/// Static config for describing an attribute of a given type.
+/// Static config for describing an Attribute of a given type.
+#[derive(Debug, Clone)]
 struct AttributeConfig {
     /// The String name by which the attribute is known, for example when serializing to and from JSON.
     /// Where this is a port of an EAT claim, this is the EAT name of the claim.

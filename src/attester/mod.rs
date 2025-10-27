@@ -96,6 +96,8 @@ impl Attester {
                                 ClaimValue::Int(v) => json.add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))),
                                 ClaimValue::Time(v) => json.add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))), // unix time -- is there a more rust-native way to handle time?
                                 ClaimValue::Null => json.add_key_value(t.clone(), serde_json::Value::Null),
+                                // TODO: support arrays
+                                _ => return Err(formats::FormatError::EncodingError("Unsupported claim data type for Json".to_string())),
                             }
                         },
                         _ => return Err(formats::FormatError::EncodingError("Unsupported claim type for Json".to_string())),
@@ -104,6 +106,25 @@ impl Attester {
                 match json.encode() {
                     Ok(bytes) => Ok(bytes),
                     Err(e) => Err(formats::FormatError::EncodingError(e.to_string())),
+                }
+            }
+            formats::SupportedFormat::PkixAttest => {
+                // TODO: if there was a config file provided, then feed it in first.
+
+                let mut pkixattest = formats::pkixattest::PkixAttest::new();
+                for claim in &self.claims {
+                    match &claim.t {
+                        ClaimType::String(t) => {
+                            // the String could be a named type or an OID literal in String form.
+
+                            // First, try to see if this is a known type that the formats::pkixattest will just accept.
+
+                            // If not, try parsing it as a known Entity. Corollary of doing it this way is that
+                            // any custom Entities and Attributes are not accepted unless accompanied by a config.
+
+                        },
+                        _ => return Err(formats::FormatError::EncodingError("Unsupported claim type for Json".to_string())),
+                    }
                 }
             }
 

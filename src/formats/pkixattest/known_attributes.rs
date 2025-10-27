@@ -1,6 +1,37 @@
 use std::sync::LazyLock;
 use crate::formats::pkixattest::{oids, AttributeConfig, AttributeValueType};
 
+pub static KNOWN_ATTRIBUTES: LazyLock<Vec<&AttributeConfig>> = LazyLock::new(|| {
+    vec![
+        &*ATTRIBUTE_KEY_IDENTIFIER,
+        &*ATTRIBUTE_KEY_EXPIRY,
+        &*ATTRIBUTE_KEY_EXTRACTABLE,
+        &*ATTRIBUTE_KEY_LOCAL,
+        &*ATTRIBUTE_KEY_NEVER_EXTRACTABLE,
+        &*ATTRIBUTE_KEY_PROTECTION,
+        &*ATTRIBUTE_KEY_PURPOSE,
+        &*ATTRIBUTE_KEY_SENSITIVE,
+        &*ATTRIBUTE_KEY_SPKI,
+        &*ATTRIBUTE_PLATFORM_VENDOR,
+        &*ATTRIBUTE_PLATFORM_OEMID,
+        &*ATTRIBUTE_PLATFORM_HWMODEL,
+        &*ATTRIBUTE_PLATFORM_HWVERSION,
+        &*ATTRIBUTE_PLATFORM_HWSERIAL,
+        &*ATTRIBUTE_PLATFROM_BOOTCOUNT,
+        &*ATTRIBUTE_PLATFORM_DEBUGSTAT,
+        &*ATTRIBUTE_PLATFORM_FIPSBOOT,
+        &*ATTRIBUTE_PLATFORM_FIPSLEVEL,
+        &*ATTRIBUTE_PLATFORM_FIPSMODULE,
+        &*ATTRIBUTE_PLATFORM_FIPSVER,
+        &*ATTRIBUTE_PLATFORM_SWVERSION,
+        &*ATTRIBUTE_PLATFORM_UPTIME,
+        &*ATTRIBUTE_PLATFORM_USERMODS,
+        &*ATTRIBUTE_TRANSACTION_AK_SPKI,
+        &*ATTRIBUTE_TRANSACTION_NONCE,
+        &*ATTRIBUTE_TRANSACTION_TIMESTAMP,
+    ]
+});
+
 pub static ATTRIBUTE_KEY_IDENTIFIER: LazyLock<AttributeConfig> = LazyLock::new(|| {
    AttributeConfig {
        name: "key_identifier".to_string(),

@@ -146,8 +146,6 @@ pub fn map_oid_to_name(oid: &ObjectIdentifier) -> Option<String> {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME.to_string())
-    } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION {
-        Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT {

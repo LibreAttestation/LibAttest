@@ -46,3 +46,7 @@ Try to automate as much of this as possible through github publish pipelines.
     - [ ] Producing a 3rd party Endorsement
     - [ ] End2End: Attester --Evidence,ReferenceValues,AppraisalPolicy-> Verifier --AR,RPAppraisalPolicy--> RelyingParty
       --bool-->
+
+## Quality
+
+- [ ] Complete set of unit tests, using `cargo mutant` to identify missing test cases.

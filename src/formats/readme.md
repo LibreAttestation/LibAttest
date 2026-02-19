@@ -17,7 +17,7 @@ Probably want a string-factory pattern so that callers are not hard-coded agains
 
 Formats that could be implemented:
 
-- [ ] Entity Attestation Token (EAT) as per [draft-ietf-rats-eat].
+- [ ] Entity Attestation Token (EAT) as per [RFC 9711].
 - [ ] Conceptual Message Wrapper (CMW) as per [draft-ietf-rats-msg-wrap].
 - [ ] Crypto4A QASM Attest
 - [ ] nShield Warrants

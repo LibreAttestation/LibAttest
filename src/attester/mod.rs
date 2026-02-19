@@ -35,12 +35,10 @@ pub enum ClaimValue {
 
 pub struct Attester {
     claims: Vec<Claim>,
-    add_timestamp: bool
-    // signing key
+    add_timestamp: bool, // signing key
 }
 
 impl Attester {
-
     /// Creates a new empty instance.
     pub fn new() -> Self {
         Self {
@@ -56,25 +54,28 @@ impl Attester {
         let serdejson: formats::plainjson::PlainJsonBlob = serde_json::from_str(&json).unwrap();
         for (key, value) in serdejson.claims.iter() {
             let claim_value: ClaimValue = match &value {
-                    serde_json::Value::String(value) => ClaimValue::String(value.to_string()),
-                    serde_json::Value::Number(value) => ClaimValue::Int(value.as_i64().unwrap()),
-                    serde_json::Value::Bool(value) => ClaimValue::Bool(*value),
-                    // serde_json::Value::Array()  // TODO -- I'll need this for PkixAttest Entities
-                    serde_json::Value::Null => ClaimValue::Null,
-                    _ => { /* skip / ignore */ continue; }
-                };
-
+                serde_json::Value::String(value) => ClaimValue::String(value.to_string()),
+                serde_json::Value::Number(value) => ClaimValue::Int(value.as_i64().unwrap()),
+                serde_json::Value::Bool(value) => ClaimValue::Bool(*value),
+                // serde_json::Value::Array()  // TODO -- I'll need this for PkixAttest Entities
+                serde_json::Value::Null => ClaimValue::Null,
+                _ => {
+                    /* skip / ignore */
+                    continue;
+                }
+            };
 
             // TODO: By default, JSON keys are always Strings.
             // TODO: When adding support for PkixAttestation, check if this is an OID literal, or one of the named OIDs.
-            attester.add_claim(Claim{t: ClaimType::String(key.clone()), v: claim_value });
+            attester.add_claim(Claim {
+                t: ClaimType::String(key.clone()),
+                v: claim_value,
+            });
         }
-
-
 
         attester
     }
-    
+
     pub fn add_claim(&mut self, claim: Claim) {
         // If the user is explicitly adding a timestamp, then disable the auto timestamp.
         match &claim.t {
@@ -93,11 +94,11 @@ impl Attester {
     pub fn no_auto_timestamp(&mut self) {
         self.add_timestamp = false;
     }
-    
-    pub fn set_signing_key(&mut self, /*private key*/) {
+
+    pub fn set_signing_key(&mut self /*private key*/) {
         // TODO
     }
-    
+
     /// Encodes to the requested format.
     /// If a signing key has been set, then the data will be signed.
     pub fn encode(&mut self, format: &formats::SupportedFormat) -> Result<Vec<u8>, formats::FormatError> {
@@ -117,15 +118,23 @@ impl Attester {
                     match &claim.t {
                         ClaimType::String(t) => {
                             match &claim.v {
-                                ClaimValue::String(v) => json.add_key_value(t.clone(), serde_json::Value::String(v.clone())),
+                                ClaimValue::String(v) => {
+                                    json.add_key_value(t.clone(), serde_json::Value::String(v.clone()))
+                                }
                                 ClaimValue::Bytes(v) => json.add_binary_value(t.clone(), v),
                                 ClaimValue::Bool(v) => json.add_key_value(t.clone(), serde_json::Value::Bool(*v)),
-                                ClaimValue::Int(v) => json.add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))),
-                                ClaimValue::Time(v) => json.add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))), // unix time -- is there a more rust-native way to handle time?
+                                ClaimValue::Int(v) => json
+                                    .add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))),
+                                ClaimValue::Time(v) => json
+                                    .add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))), // unix time -- is there a more rust-native way to handle time?
                                 ClaimValue::Null => json.add_key_value(t.clone(), serde_json::Value::Null),
                             }
-                        },
-                        _ => return Err(formats::FormatError::EncodingError("Unsupported claim type for Json".to_string())),
+                        }
+                        _ => {
+                            return Err(formats::FormatError::EncodingError(
+                                "Unsupported claim type for Json".to_string(),
+                            ));
+                        }
                     }
                 }
                 match json.encode() {
@@ -139,8 +148,6 @@ impl Attester {
     }
 }
 
-
-
 // pub struct PkixAttestEntity {
 //     t: pkixattest::Entity,
 //     v: Vec<ClaimValue>,
@@ -151,7 +158,5 @@ impl Attester {
 //         // block recursive PkixAttestEntity
 //     }
 // }
-
-
 
 // TODO: add tests; possibly hard-code the hsm_sim manual calls and JSON blob.

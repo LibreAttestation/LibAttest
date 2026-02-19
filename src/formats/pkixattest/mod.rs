@@ -22,10 +22,10 @@ use std::sync::LazyLock;
 /// Intentionally not runtime-configurable and requires re-compile to change.
 // const ASN1MAX: usize = 32;
 
-pub enum Entity{
-  Platform,
-  Transaction,
-  Key
+pub enum Entity {
+    Platform,
+    Transaction,
+    Key,
 }
 
 /// AttributeValue :== CHOICE {
@@ -40,75 +40,75 @@ pub enum Entity{
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 #[rasn(choice)]
 pub enum AttributeValue {
-  #[rasn(tag(context, 0))]
-  Bytes(OctetString),
-  #[rasn(tag(context, 1))]
-  Utf8String(Utf8String),
-  #[rasn(tag(context, 2))]
-  Bool(bool),
-  #[rasn(tag(context, 3))]
-  Time(GeneralizedTime),
-  #[rasn(tag(context, 4))]
-  Int(Integer),
-  #[rasn(tag(context, 5))]
-  Oid(ObjectIdentifier),
-  #[rasn(tag(context, 6))]
-  Null(()),
+    #[rasn(tag(context, 0))]
+    Bytes(OctetString),
+    #[rasn(tag(context, 1))]
+    Utf8String(Utf8String),
+    #[rasn(tag(context, 2))]
+    Bool(bool),
+    #[rasn(tag(context, 3))]
+    Time(GeneralizedTime),
+    #[rasn(tag(context, 4))]
+    Int(Integer),
+    #[rasn(tag(context, 5))]
+    Oid(ObjectIdentifier),
+    #[rasn(tag(context, 6))]
+    Null(()),
 }
 impl From<OctetString> for AttributeValue {
-  fn from(value: OctetString) -> Self {
-    Self::Bytes(value)
-  }
+    fn from(value: OctetString) -> Self {
+        Self::Bytes(value)
+    }
 }
 impl From<Utf8String> for AttributeValue {
-  fn from(value: Utf8String) -> Self {
-    Self::Utf8String(value)
-  }
+    fn from(value: Utf8String) -> Self {
+        Self::Utf8String(value)
+    }
 }
 impl From<bool> for AttributeValue {
-  fn from(value: bool) -> Self {
-    Self::Bool(value)
-  }
+    fn from(value: bool) -> Self {
+        Self::Bool(value)
+    }
 }
 impl From<GeneralizedTime> for AttributeValue {
-  fn from(value: GeneralizedTime) -> Self {
-    Self::Time(value)
-  }
+    fn from(value: GeneralizedTime) -> Self {
+        Self::Time(value)
+    }
 }
 impl From<Integer> for AttributeValue {
-  fn from(value: Integer) -> Self {
-    Self::Int(value)
-  }
+    fn from(value: Integer) -> Self {
+        Self::Int(value)
+    }
 }
 impl From<ObjectIdentifier> for AttributeValue {
-  fn from(value: ObjectIdentifier) -> Self {
-    Self::Oid(value)
-  }
+    fn from(value: ObjectIdentifier) -> Self {
+        Self::Oid(value)
+    }
 }
 impl From<()> for AttributeValue {
-  fn from(value: ()) -> Self {
-    Self::Null(value)
-  }
+    fn from(value: ()) -> Self {
+        Self::Null(value)
+    }
 }
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct PkixEvidence {
-  pub tbs: TbsPkixEvidence,
-  pub signatures: SequenceOf<SignatureBlock>,
-  #[rasn(tag(context, 0), identifier = "intermediateCertificates")]
-  pub intermediate_certificates: Option<SequenceOf<Certificate>>,
+    pub tbs: TbsPkixEvidence,
+    pub signatures: SequenceOf<SignatureBlock>,
+    #[rasn(tag(context, 0), identifier = "intermediateCertificates")]
+    pub intermediate_certificates: Option<SequenceOf<Certificate>>,
 }
 impl PkixEvidence {
-  pub fn new(
-    tbs: TbsPkixEvidence,
-    signatures: SequenceOf<SignatureBlock>,
-    intermediate_certificates: Option<SequenceOf<Certificate>>,
-  ) -> Self {
-    Self {
-      tbs,
-      signatures,
-      intermediate_certificates,
+    pub fn new(
+        tbs: TbsPkixEvidence,
+        signatures: SequenceOf<SignatureBlock>,
+        intermediate_certificates: Option<SequenceOf<Certificate>>,
+    ) -> Self {
+        Self {
+            tbs,
+            signatures,
+            intermediate_certificates,
+        }
     }
-  }
 }
 
 #[doc = " Anonymous SEQUENCE OF member "]
@@ -116,96 +116,85 @@ impl PkixEvidence {
 #[rasn(delegate, identifier = "OBJECT_IDENTIFIER")]
 pub struct AnonymousPkixEvidenceKeyCapabilities(pub ObjectIdentifier);
 
-
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 #[rasn(delegate)]
 pub struct PkixEvidenceKeyCapabilities(pub SequenceOf<AnonymousPkixEvidenceKeyCapabilities>);
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct ReportedAttribute {
-  #[rasn(identifier = "attributeType")]
-  pub attribute_type: ObjectIdentifier,
-  pub value: Option<AttributeValue>,
+    #[rasn(identifier = "attributeType")]
+    pub attribute_type: ObjectIdentifier,
+    pub value: Option<AttributeValue>,
 }
 impl ReportedAttribute {
-  pub fn new(attribute_type: ObjectIdentifier, value: Option<AttributeValue>) -> Self {
-    Self {
-      attribute_type,
-      value,
+    pub fn new(attribute_type: ObjectIdentifier, value: Option<AttributeValue>) -> Self {
+        Self { attribute_type, value }
     }
-  }
 }
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct ReportedEntity {
-  #[rasn(identifier = "entityType")]
-  pub entity_type: ObjectIdentifier,
-  #[rasn(size("1.."), identifier = "reportedAttributes")]
-  pub reported_attributes: SequenceOf<ReportedAttribute>,
+    #[rasn(identifier = "entityType")]
+    pub entity_type: ObjectIdentifier,
+    #[rasn(size("1.."), identifier = "reportedAttributes")]
+    pub reported_attributes: SequenceOf<ReportedAttribute>,
 }
 impl ReportedEntity {
-  pub fn new(
-    entity_type: ObjectIdentifier,
-    reported_attributes: SequenceOf<ReportedAttribute>,
-  ) -> Self {
-    Self {
-      entity_type,
-      reported_attributes,
+    pub fn new(entity_type: ObjectIdentifier, reported_attributes: SequenceOf<ReportedAttribute>) -> Self {
+        Self {
+            entity_type,
+            reported_attributes,
+        }
     }
-  }
 }
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct SignatureBlock {
-  pub sid: SignerIdentifier,
-  #[rasn(identifier = "signatureAlgorithm")]
-  pub signature_algorithm: AlgorithmIdentifier,
-  #[rasn(identifier = "signatureValue")]
-  pub signature_value: OctetString,
+    pub sid: SignerIdentifier,
+    #[rasn(identifier = "signatureAlgorithm")]
+    pub signature_algorithm: AlgorithmIdentifier,
+    #[rasn(identifier = "signatureValue")]
+    pub signature_value: OctetString,
 }
 impl SignatureBlock {
-  pub fn new(
-    sid: SignerIdentifier,
-    signature_algorithm: AlgorithmIdentifier,
-    signature_value: OctetString,
-  ) -> Self {
-    Self {
-      sid,
-      signature_algorithm,
-      signature_value,
+    pub fn new(sid: SignerIdentifier, signature_algorithm: AlgorithmIdentifier, signature_value: OctetString) -> Self {
+        Self {
+            sid,
+            signature_algorithm,
+            signature_value,
+        }
     }
-  }
 }
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct SignerIdentifier {
-  #[rasn(tag(explicit(context, 0)), identifier = "keyId")]
-  pub key_id: Option<OctetString>,
-  #[rasn(tag(explicit(context, 1)), identifier = "subjectKeyIdentifier")]
-  pub subject_key_identifier: Option<SubjectPublicKeyInfo>,
-  #[rasn(tag(explicit(context, 2)))]
-  pub certificate: Option<Certificate>,
+    #[rasn(tag(explicit(context, 0)), identifier = "keyId")]
+    pub key_id: Option<OctetString>,
+    #[rasn(tag(explicit(context, 1)), identifier = "subjectKeyIdentifier")]
+    pub subject_key_identifier: Option<SubjectPublicKeyInfo>,
+    #[rasn(tag(explicit(context, 2)))]
+    pub certificate: Option<Certificate>,
 }
 impl SignerIdentifier {
-  pub fn new(
-    key_id: Option<OctetString>,
-    subject_key_identifier: Option<SubjectPublicKeyInfo>,
-    certificate: Option<Certificate>,
-  ) -> Self {
-    Self {
-      key_id,
-      subject_key_identifier,
-      certificate,
+    pub fn new(
+        key_id: Option<OctetString>,
+        subject_key_identifier: Option<SubjectPublicKeyInfo>,
+        certificate: Option<Certificate>,
+    ) -> Self {
+        Self {
+            key_id,
+            subject_key_identifier,
+            certificate,
+        }
     }
-  }
 }
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct TbsPkixEvidence {
-  pub version: Integer,
-  #[rasn(identifier = "reportedEntities")]
-  pub reported_entities: SequenceOf<ReportedEntity>,
+    pub version: Integer,
+    #[rasn(identifier = "reportedEntities")]
+    pub reported_entities: SequenceOf<ReportedEntity>,
 }
 impl TbsPkixEvidence {
-  pub fn new(version: Integer, reported_entities: SequenceOf<ReportedEntity>) -> Self {
-    Self {
-      version,
-      reported_entities,
+    pub fn new(version: Integer, reported_entities: SequenceOf<ReportedEntity>) -> Self {
+        Self {
+            version,
+            reported_entities,
+        }
     }
-  }
 }

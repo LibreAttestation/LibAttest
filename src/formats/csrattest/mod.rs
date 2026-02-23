@@ -1,3 +1,32 @@
+//! ASN.1 structures for the CSR Attestation attribute and CRMF extension.
+//!
+//! This module implements the data types defined in
+//! [draft-ietf-lamps-csr-attestation-22], which describes how to embed
+//! attestation evidence inside a PKCS#10 Certificate Signing Request (CSR)
+//! or a Certificate Request Message Format (CRMF) request.
+//!
+//! # Key types
+//!
+//! - [`AttestationBundle`] – the top-level container placed in a CSR attribute
+//!   (`id-aa-attestation`) or CRMF extension.  It holds one or more
+//!   [`AttestationStatement`]s and an optional bag of certificates for
+//!   chain building.
+//! - [`AttestationStatement`] – a single attestation payload together with the
+//!   OID that identifies its format (e.g. TPM 2.0, DICE).
+//! - [`LimitedCertChoices`] – a restricted `CertificateChoices` CHOICE that
+//!   admits only standard X.509 certificates and the open
+//!   [`OtherCertificateFormat`] alternative.
+//!
+//! # Standards references
+//!
+//! - [draft-ietf-lamps-csr-attestation-22] – CSR Attestation (LAMPS WG)
+//! - [RFC 5280] – Internet X.509 PKI Certificate and CRL Profile
+//! - [RFC 6268] – Additional New ASN.1 Modules for the CMS (defines
+//!   `OtherCertificateFormat` and the full `CertificateChoices` CHOICE)
+//!
+//! [draft-ietf-lamps-csr-attestation-22]: https://datatracker.ietf.org/doc/draft-ietf-lamps-csr-attestation/
+//! [RFC 5280]: https://www.rfc-editor.org/rfc/rfc5280
+//! [RFC 6268]: https://www.rfc-editor.org/rfc/rfc6268
 
 der::{ObjectIdentifier}
 

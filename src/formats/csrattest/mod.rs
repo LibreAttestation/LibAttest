@@ -28,11 +28,17 @@
 //! [RFC 5280]: https://www.rfc-editor.org/rfc/rfc5280
 //! [RFC 6268]: https://www.rfc-editor.org/rfc/rfc6268
 
-der::{ObjectIdentifier}
+// TODO: remove this as the code matures
+#![allow(dead_code)]
 
 /// A lookup table of the OID values of every supported format.
-/// ... or would it be better to hold these within each format module? 
-pub const Vec<ObjectIdentifier> OID_TABLE = {
+/// ... or would it be better to hold these within each format module?
+// pub const Vec<ObjectIdentifier> OID_TABLE = {}
+
+use rasn::prelude::*;
+use rasn_pkix::Certificate;
+use std::borrow::Cow;
+use std::path::Path;
 
 // ---------------------------------------------------------------------------
 // Errors

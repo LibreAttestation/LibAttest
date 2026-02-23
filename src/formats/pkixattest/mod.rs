@@ -28,6 +28,7 @@ pub enum Entity {
     Key,
 }
 
+///```asn1
 /// AttributeValue :== CHOICE {
 ///    bytes       [0] IMPLICIT OCTET STRING
 ///    utf8String  [1] IMPLICIT UTF8String,
@@ -37,6 +38,7 @@ pub enum Entity {
 ///    oid         [5] IMPLICIT OBJECT IDENTIFIER,
 ///    null        [6] IMPLICIT NULL
 /// }
+///```
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 #[rasn(choice)]
 pub enum AttributeValue {

@@ -34,6 +34,52 @@ der::{ObjectIdentifier}
 /// ... or would it be better to hold these within each format module? 
 pub const Vec<ObjectIdentifier> OID_TABLE = {
 
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/// Errors that can occur when loading or parsing a CSR.
+#[derive(Debug)]
+pub enum CSRError {
+    /// DER decoding failed.
+    DerDecode(String),
+    /// PEM decoding failed (bad Base64 or UTF-8).
+    PemDecode(String),
+    /// File I/O error.
+    Io(String),
+    /// No attribute with the given OID was found in the CSR.
+    MissingAttribute(ObjectIdentifier),
+    /// The OID appears more than once as a distinct attribute entry.
+    DuplicateAttribute(ObjectIdentifier),
+    /// The attribute is present, but its `attrValues` SET OF is empty.
+    EmptyAttributeValues(ObjectIdentifier),
+    /// The attribute's `attrValues` SET OF contains more than one entry.
+    TooManyAttributeValues { oid: ObjectIdentifier, count: usize },
+}
+
+impl std::fmt::Display for CSRError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CSRError::DerDecode(msg) => write!(f, "DER decode failed: {msg}"),
+            CSRError::PemDecode(msg) => write!(f, "PEM decode failed: {msg}"),
+            CSRError::Io(msg) => write!(f, "IO error: {msg}"),
+            CSRError::MissingAttribute(oid) => {
+                write!(f, "no attribute with OID {oid:?} found in CSR")
+            }
+            CSRError::DuplicateAttribute(oid) => {
+                write!(f, "OID {oid:?} appears more than once in CSR attributes")
+            }
+            CSRError::EmptyAttributeValues(oid) => {
+                write!(f, "attribute {oid:?} is present but its attrValues SET OF is empty")
+            }
+            CSRError::TooManyAttributeValues { oid, count } => {
+                write!(f, "attribute {oid:?} has {count} values in its SET OF; expected exactly 1")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CSRError {}
 }
 // TODO: would this be better as an enum?
 

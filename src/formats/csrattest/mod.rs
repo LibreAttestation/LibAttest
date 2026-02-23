@@ -126,6 +126,41 @@ pub struct CertificationRequestInfo {
     pub attributes: SetOf<rasn_pkix::Attribute>,
 }
 
+
+// ---------------------------------------------------------------------------
+// OtherCertificateFormat  (from RFC 6268 / CMS)
+/// ```asn1
+///   OtherCertificateFormat ::= SEQUENCE {
+///     otherCertFormat  OBJECT IDENTIFIER,
+///     otherCert        ANY DEFINED BY otherCertFormat
+///   }
+/// ```
+// ---------------------------------------------------------------------------
+
+/// Carries a non-X.509 certificate in an open `ANY` value paired with its
+/// format OID.  Corresponds to `OtherCertificateFormat` in RFC 6268.
+#[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
+pub struct OtherCertificateFormat {
+    /// Identifies the format of the certificate carried in `other_cert`.
+    #[rasn(identifier = "otherCertFormat")]
+    pub other_cert_format: ObjectIdentifier,
+
+    /// The certificate bytes, encoded in whatever format `other_cert_format`
+    /// identifies.  Modelled as `Any` because the inner type is open
+    /// (TYPE-IDENTIFIER / open type).
+    #[rasn(identifier = "otherCert")]
+    pub other_cert: Any,
+}
+
+impl OtherCertificateFormat {
+    pub fn new(other_cert_format: ObjectIdentifier, other_cert: Any) -> Self {
+        Self {
+            other_cert_format,
+            other_cert,
+        }
+    }
+}
+
 }
 // TODO: would this be better as an enum?
 

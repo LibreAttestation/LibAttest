@@ -80,6 +80,46 @@ impl std::fmt::Display for CSRError {
 }
 
 impl std::error::Error for CSRError {}
+
+// ---------------------------------------------------------------------------
+// PKCS#10 ASN.1 types (minimal subset needed for CSR loading)
+// ---------------------------------------------------------------------------
+
+/// Minimal PKCS#10 `CertificationRequest` structure (RFC 2986).
+///
+/// ```asn1
+/// CertificationRequest ::= SEQUENCE {
+///   certificationRequestInfo  CertificationRequestInfo,
+///   signatureAlgorithm        AlgorithmIdentifier,
+///   signature                 BIT STRING
+/// }
+/// ```
+#[derive(Debug, Clone, AsnType, Decode)]
+pub struct CertificationRequest {
+    pub certification_request_info: CertificationRequestInfo,
+    pub signature_algorithm: rasn_pkix::AlgorithmIdentifier,
+    pub signature: BitString,
+}
+
+/// `CertificationRequestInfo` – the signed portion of a PKCS#10 CSR.
+///
+/// ```asn1
+/// CertificationRequestInfo ::= SEQUENCE {
+///   version       INTEGER { v1(0) },
+///   subject       Name,
+///   subjectPKInfo SubjectPublicKeyInfo,
+///   attributes    [0] IMPLICIT SET OF Attribute OPTIONAL
+/// }
+/// ```
+#[derive(Debug, Clone, AsnType, Decode)]
+pub struct CertificationRequestInfo {
+    pub version: Integer,
+    pub subject: rasn_pkix::Name,
+    pub subject_pk_info: rasn_pkix::SubjectPublicKeyInfo,
+    #[rasn(tag(0))]
+    pub attributes: SetOf<rasn_pkix::Attribute>,
+}
+
 }
 // TODO: would this be better as an enum?
 

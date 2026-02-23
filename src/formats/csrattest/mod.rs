@@ -197,7 +197,53 @@ pub enum LimitedCertChoices {
 }
 // TODO: would this be better as an enum?
 
+// ---------------------------------------------------------------------------
+// AttestationStatement
+/// ```asn1
+///   AttestationStatement ::= SEQUENCE {
+///     type            OBJECT IDENTIFIER,
+///     bindsPublicKey  [0] BOOLEAN DEFAULT TRUE,
+///     stmt            ANY DEFINED BY type,
+///     attrs           [1] Attributes OPTIONAL
+///   }
+/// ```
+// draft-ietf-lamps-csr-attestation-22, Section 4, Figure 1.
+//
+// The `type` / `stmt` pair is an open type (TYPE-IDENTIFIER).  Because rasn
+// does not yet support open types natively, `stmt` is held as raw `Any` bytes
+// so that callers can decode it with the correct type once `type` is known.
+// `attrs` is similarly held as raw `Any` to avoid pulling in the full CMS
+// `Attributes` machinery; callers that need structured attributes can decode
+// it themselves.
+// ---------------------------------------------------------------------------
 
+/// One attestation statement inside an [`AttestationBundle`].
+#[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
+pub struct AttestationStatement {
+    /// OID that identifies the attestation format (e.g. TPM, DICE, …).
+    #[rasn(identifier = "type")]
+    pub attest_type: ObjectIdentifier,
+
+    /// When `true` (the default), the attestation is cryptographically bound
+    /// to the subject public key of the enclosing CSR.
+    /// Encoded as `[0] BOOLEAN DEFAULT TRUE`.
+    #[rasn(tag(context, 0), default = "default_binds_public_key", identifier = "bindsPublicKey")]
+    pub binds_public_key: bool,
+
+    /// The raw attestation payload.  Its concrete type is determined by
+    /// `attest_type`.  Held as `Any` (open type).
+    #[rasn(identifier = "stmt")]
+    pub stmt: Any,
+
+    /// Optional additional attributes.  A SET OF `Attribute` values as defined
+    /// in PKIX (RFC 5280 / RFC 2985).
+    #[rasn(tag(context, 1), identifier = "attrs")]
+    pub attrs: Option<SetOf<rasn_pkix::Attribute>>,
+}
+
+fn default_binds_public_key() -> bool {
+    true
+}
 
 // TODO: create structs / enums to hold all the data
 

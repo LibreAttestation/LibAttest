@@ -161,6 +161,39 @@ impl OtherCertificateFormat {
     }
 }
 
+// ---------------------------------------------------------------------------
+// LimitedCertChoices
+//
+//   LimitedCertChoices ::= CertificateChoices
+//     (WITH COMPONENTS { certificate, other })
+//
+// draft-ietf-lamps-csr-attestation-22, Section 4.1, Figure 2.
+// This is CertificateChoices restricted to only `certificate` and `other`;
+// the obsolete alternatives (extendedCertificate, v1AttrCert, v2AttrCert)
+// are excluded.
+//
+// Encoding note: `other` carries a [3] IMPLICIT tag, matching the position
+// of the `other` alternative in the full CertificateChoices CHOICE as
+// defined in RFC 6268.
+// ---------------------------------------------------------------------------
+
+/// `CertificateChoices` restricted to `certificate` and `other`.
+///
+/// - `Certificate`  – standard X.509 certificate (RFC 5280).
+/// - `Other`        – any non-X.509 certificate format, tagged `[3] IMPLICIT`
+///   to preserve wire-compatibility with the full `CertificateChoices` CHOICE
+///   from CMS (RFC 6268).
+#[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
+#[rasn(choice)]
+pub enum LimitedCertChoices {
+    /// Standard X.509v3 certificate.
+    Certificate(Certificate),
+
+    /// Non-X.509 certificate, wrapped with its format OID.
+    /// The `[3] IMPLICIT` tag matches position 5 of the full
+    /// `CertificateChoices` CHOICE (RFC 6268).
+    #[rasn(tag(context, 3))]
+    Other(OtherCertificateFormat),
 }
 // TODO: would this be better as an enum?
 

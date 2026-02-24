@@ -553,8 +553,27 @@ mod tests {
     const NEG_BAD_SIG_PEM: &[u8] =
         include_bytes!("../../../data/test_data/tpm2.0-neg-bad-tpm-sig-csr.pem");
 
+    // ── AttestationBundle (DER) ──────────────────────────────────────────────
 
+    /// **GIVEN** a valid DER-encoded `AttestationBundle` file on disk,
+    ///
+    /// **WHEN** the file is read and decoded with `rasn::der::decode`,
+    ///
+    /// **THEN** decoding succeeds and the bundle contains at least one
+    /// [`AttestationStatement`].
+    #[test]
+    fn test_load_tpm2_attestation_bundle_der() {
+        let der_bytes = std::fs::read("data/test_data/tpm2.0_AttestationBundle.der")
+            .expect("Failed to read tpm2.0_AttestationBundle.der");
 
+        let bundle = rasn::der::decode::<AttestationBundle>(&der_bytes)
+            .expect("Failed to decode AttestationBundle from DER");
+
+        assert!(
+            !bundle.attestations.is_empty(),
+            "AttestationBundle must contain at least one AttestationStatement"
+        );
+    }
 
     // ── CSR loading ──────────────────────────────────────────────────────────
 

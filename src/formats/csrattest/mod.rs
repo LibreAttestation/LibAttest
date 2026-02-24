@@ -697,4 +697,21 @@ mod tests {
         );
     }
 
+    /// **GIVEN** a CSR in which the `id-aa-attestation` OID appears as two
+    /// separate attribute entries (`tpm2.0-neg-extra-attr-csr.pem`),
+    ///
+    /// **WHEN** `get_csr_attribute_by_oid` is called with `ID_AA_ATTESTATION`,
+    ///
+    /// **THEN** the call returns `CsrError::DuplicateAttribute`.
+    #[test]
+    fn test_get_csr_attribute_by_oid_duplicate_attribute() {
+        let csr = load_pem_csr(NEG_DUPLICATE_ATTR_PEM).expect("should parse PEM CSR");
+        let err = get_csr_attribute_by_oid(&csr, ID_AA_ATTESTATION)
+            .expect_err("should fail for a duplicated OID");
+        assert!(
+            matches!(err, CSRError::DuplicateAttribute(_)),
+            "expected DuplicateAttribute, got {err:?}"
+        );
+    }
+
 }

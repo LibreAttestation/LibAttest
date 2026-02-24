@@ -752,4 +752,21 @@ mod tests {
             "AttestationBundle must contain at least one AttestationStatement"
         );
     }
+
+    /// **GIVEN** a CSR in which `id-aa-attestation` appears twice
+    /// (`tpm2.0-neg-extra-attr-csr.pem`),
+    ///
+    /// **WHEN** `get_attestation_bundle` is called,
+    ///
+    /// **THEN** the call returns `CsrError::DuplicateAttribute`.
+    #[test]
+    fn test_get_attestation_bundle_duplicate_attribute() {
+        let csr = load_pem_csr(NEG_DUPLICATE_ATTR_PEM).expect("should parse PEM CSR");
+        let err = get_attestation_bundle(&csr)
+            .expect_err("should fail when id-aa-attestation appears twice");
+        assert!(
+            matches!(err, CSRError::DuplicateAttribute(_)),
+            "expected DuplicateAttribute, got {err:?}"
+        );
+    }
 }

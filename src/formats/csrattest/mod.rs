@@ -482,6 +482,30 @@ impl std::fmt::Display for CertLoadError {
 impl std::error::Error for CertLoadError {}
 
 /// Extract every X.509 [`Certificate`] from a slice of [`LimitedCertChoices`].
+///
+/// Iterates the slice in order.  Each `Certificate` variant is collected
+/// directly; each `Other` variant causes an immediate
+/// [`CertLoadError::UnsupportedCertFormat`] carrying the (0-based) index of
+/// the offending entry.  Returns [`CertLoadError::EmptyChain`] when `seq` is
+/// empty.
+///
+/// The returned `Vec` preserves the original order and can be used directly
+/// as a path-building chain when verifying an [`AttestationStatement`].
+pub fn load_cert_chain_from_seq_of_limitedcertchoices(
+    seq: &[LimitedCertChoices],
+) -> Result<Vec<Certificate>, CertLoadError> {
+    if seq.is_empty() {
+        return Err(CertLoadError::EmptyChain);
+    }
+
+    seq.iter()
+        .enumerate()
+        .map(|(idx, entry)| match entry {
+            LimitedCertChoices::Certificate(cert) => Ok(cert.clone()),
+            LimitedCertChoices::Other(_) => Err(CertLoadError::UnsupportedCertFormat(idx)),
+        })
+        .collect()
+}
 
 
 

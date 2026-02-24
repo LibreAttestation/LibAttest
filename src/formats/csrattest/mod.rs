@@ -37,7 +37,6 @@
 
 use rasn::prelude::*;
 use rasn_pkix::Certificate;
-use std::borrow::Cow;
 use std::path::Path;
 
 // ---------------------------------------------------------------------------
@@ -126,6 +125,13 @@ pub struct CertificationRequestInfo {
     pub attributes: SetOf<rasn_pkix::Attribute>,
 }
 
+// ---------------------------------------------------------------------------
+// OID
+// ---------------------------------------------------------------------------
+
+/// id-aa-attestation OBJECT IDENTIFIER ::= { id-aa 59 }
+/// id-aa = { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs-9(9) smime(16) attributes(2) }
+pub const ID_AA_ATTESTATION: &Oid = rasn::oid!("1.2.840.113549.1.9.16.2.59");
 
 // ---------------------------------------------------------------------------
 // OtherCertificateFormat  (from RFC 6268 / CMS)

@@ -575,6 +575,47 @@ mod tests {
         );
     }
 
+    /// **GIVEN** a valid DER-encoded `AttestationBundle` file on disk whose
+    /// `certs` field is populated with X.509 certificates,
+    ///
+    /// **WHEN** the bundle is decoded and `load_cert_chain_from_seq_of_limitedcertchoices`
+    /// is called on its `certs` sequence,
+    ///
+    /// **THEN** the call succeeds and returns a non-empty `Vec<Certificate>`
+    /// whose length matches the number of entries in the `certs` field.
+    #[test]
+    fn test_load_cert_chain_from_attestation_bundle_der() {
+        let der_bytes = std::fs::read("data/test_data/tpm2.0_AttestationBundle.der")
+            .expect("Failed to read tpm2.0_AttestationBundle.der");
+
+        let bundle = rasn::der::decode::<AttestationBundle>(&der_bytes)
+            .expect("Failed to decode AttestationBundle from DER");
+
+        let certs_seq = bundle
+            .certs
+            .as_ref()
+            .expect("AttestationBundle must contain a certs field for this test");
+
+        let chain = load_cert_chain_from_seq_of_limitedcertchoices(certs_seq)
+            .expect("should extract X.509 certificate chain from AttestationBundle");
+
+        assert!(
+            !chain.is_empty(),
+            "certificate chain must contain at least one entry"
+        );
+        assert_eq!(
+            chain.len(),
+            certs_seq.len(),
+            "extracted chain length must match the number of certs entries in the bundle"
+        );
+        assert_eq!(
+            chain.len(),
+            2,
+            "expected 2 certificates in the chain based on the test fixture; got {}",
+            chain.len()
+        );
+    }
+
     // ── CSR loading ──────────────────────────────────────────────────────────
 
     /// **GIVEN** a well-formed PEM-encoded PKCS#10 CSR as a byte slice,

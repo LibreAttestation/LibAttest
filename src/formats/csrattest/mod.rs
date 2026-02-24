@@ -439,6 +439,17 @@ pub fn get_attestation_bundle(csr: &CertificationRequest) -> Result<AttestationB
         .map_err(|e| CSRError::DerDecode(format!("AttestationBundle: {e}")))
 }
 
+/// Errors that can occur when loading a certificate chain from an
+/// [`AttestationBundle`].
+#[derive(Debug)]
+pub enum CertLoadError {
+    /// The input slice was empty; at least one [`LimitedCertChoices`] entry is
+    /// required.
+    EmptyChain,
+    /// One of the entries is an `Other` (non-X.509) certificate, which cannot
+    /// be loaded into a plain [`Certificate`] chain.  The index of the
+    /// offending entry is included.
+    UnsupportedCertFormat(usize),
 /// Options to use when parsing a CSR
 struct ParseOptions {
     
@@ -451,6 +462,26 @@ struct ParseOptions {
     check_pub_key: bool,
 }
 
+impl std::fmt::Display for CertLoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CertLoadError::EmptyChain => {
+                write!(f, "certificate chain is empty; at least one entry is required")
+            }
+            CertLoadError::UnsupportedCertFormat(idx) => {
+                write!(
+                    f,
+                    "entry {idx} is a non-X.509 OtherCertificateFormat, \
+                     which is not supported in a plain certificate chain"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for CertLoadError {}
+
+/// Extract every X.509 [`Certificate`] from a slice of [`LimitedCertChoices`].
 
 
 

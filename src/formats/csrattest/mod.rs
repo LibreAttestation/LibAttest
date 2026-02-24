@@ -734,4 +734,22 @@ mod tests {
         );
     }
 
+    /// **GIVEN** a CSR whose `id-aa-attestation` attribute contains an
+    /// [`AttestationBundle`] with an intentionally invalid TPM signature
+    /// (`tpm2.0-neg-bad-tpm-sig-csr.pem`),
+    ///
+    /// **WHEN** `get_attestation_bundle` is called,
+    ///
+    /// **THEN** the call succeeds — bundle decoding does not verify signatures —
+    /// and the returned bundle contains at least one [`AttestationStatement`].
+    #[test]
+    fn test_get_attestation_bundle_bad_sig_still_decodes() {
+        let csr = load_pem_csr(NEG_BAD_SIG_PEM).expect("should parse PEM CSR");
+        let bundle = get_attestation_bundle(&csr)
+            .expect("bundle decode should succeed even with an invalid TPM signature");
+        assert!(
+            !bundle.attestations.is_empty(),
+            "AttestationBundle must contain at least one AttestationStatement"
+        );
+    }
 }

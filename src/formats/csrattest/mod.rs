@@ -714,4 +714,24 @@ mod tests {
         );
     }
 
+    // ── get_attestation_bundle ───────────────────────────────────────────────
+
+    /// **GIVEN** a well-formed CSR containing a valid `id-aa-attestation`
+    /// attribute,
+    ///
+    /// **WHEN** `get_attestation_bundle` is called,
+    ///
+    /// **THEN** the call succeeds and the returned [`AttestationBundle`]
+    /// contains at least one [`AttestationStatement`].
+    #[test]
+    fn test_get_attestation_bundle_succeeds() {
+        let csr = load_pem_csr(EXAMPLE_PEM).expect("should parse PEM CSR");
+        let bundle = get_attestation_bundle(&csr)
+            .expect("should decode AttestationBundle from id-aa-attestation attribute");
+        assert!(
+            !bundle.attestations.is_empty(),
+            "AttestationBundle must contain at least one AttestationStatement"
+        );
+    }
+
 }

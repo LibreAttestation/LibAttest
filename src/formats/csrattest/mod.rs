@@ -379,6 +379,48 @@ fn load_pem_csr(pem: &[u8]) -> Result<CertificationRequest, CSRError> {
     load_der_csr(&der)
 }
 
+// ---------------------------------------------------------------------------
+// CSR attribute access
+// ---------------------------------------------------------------------------
+
+/// Return the single `attrValues` entry for the attribute identified by `oid`.
+///
+/// # Errors
+///
+/// - [`CSRError::MissingAttribute`] – no attribute with `oid` is present.
+/// - [`CSRError::DuplicateAttribute`] – `oid` appears as more than one
+///   distinct attribute entry.
+/// - [`CSRError::EmptyAttributeValues`] – the attribute is present but its
+///   `attrValues` SET OF is empty.
+/// - [`CSRError::TooManyAttributeValues`] – the attribute's `attrValues`
+///   SET OF contains more than one entry.
+pub fn get_csr_attribute_by_oid(
+    csr: &CertificationRequest,
+    oid: &Oid,
+) -> Result<Any, CSRError> {
+    let all_attrs = csr.certification_request_info.attributes.to_vec();
+    let matching: Vec<&rasn_pkix::Attribute> = all_attrs
+        .into_iter()
+        .filter(|a| &a.r#type == oid)
+        .collect();
+
+    match matching.len() {
+        0 => Err(CSRError::MissingAttribute(oid.to_owned())),
+        1 => {
+            let values = matching[0].values.to_vec();
+            match values.len() {
+                0 => Err(CSRError::EmptyAttributeValues(oid.to_owned())),
+                1 => Ok(values[0].clone()),
+                n => Err(CSRError::TooManyAttributeValues {
+                    oid: oid.to_owned(),
+                    count: n,
+                }),
+            }
+        }
+        _ => Err(CSRError::DuplicateAttribute(oid.to_owned())),
+    }
+}
+
 }
 
 /// Options to use when parsing a CSR

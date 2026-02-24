@@ -8,6 +8,7 @@ use std::fmt;
 
 use std::io;
 
+pub mod csrattest;
 pub mod eat;
 pub mod pkixattest;
 pub mod plainjson;

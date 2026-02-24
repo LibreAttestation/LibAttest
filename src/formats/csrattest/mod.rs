@@ -421,6 +421,22 @@ pub fn get_csr_attribute_by_oid(
     }
 }
 
+/// Extract and decode the `id-aa-attestation` attribute from a CSR as an
+/// [`AttestationBundle`].
+///
+/// This is a convenience wrapper around [`get_csr_attribute_by_oid`] that
+/// uses [`ID_AA_ATTESTATION`] as the target OID and DER-decodes the resulting
+/// value as an [`AttestationBundle`].
+///
+/// # Errors
+///
+/// Returns any [`CSRError`] produced by [`get_csr_attribute_by_oid`], or
+/// [`CSRError::DerDecode`] if the attribute value is not a valid
+/// `AttestationBundle` encoding.
+pub fn get_attestation_bundle(csr: &CertificationRequest) -> Result<AttestationBundle, CSRError> {
+    let raw = get_csr_attribute_by_oid(csr, ID_AA_ATTESTATION)?;
+    rasn::der::decode::<AttestationBundle>(raw.as_bytes())
+        .map_err(|e| CSRError::DerDecode(format!("AttestationBundle: {e}")))
 }
 
 /// Options to use when parsing a CSR

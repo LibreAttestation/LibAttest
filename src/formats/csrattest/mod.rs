@@ -537,7 +537,21 @@ pub fn load_cert_chain_from_seq_of_limitedcertchoices(
 
 
 
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Fixtures – paths are relative to this source file.
+    const EXAMPLE_PEM: &[u8] =
+        include_bytes!("../../../data/test_data/tpm2.0-csr-example.pem");
+    const NEG_DUPLICATE_ATTR_PEM: &[u8] =
+        include_bytes!("../../../data/test_data/tpm2.0-neg-extra-attr-csr.pem");
+    const NEG_BAD_SIG_PEM: &[u8] =
+        include_bytes!("../../../data/test_data/tpm2.0-neg-bad-tpm-sig-csr.pem");
 
 
 
@@ -589,3 +603,4 @@ pub fn load_cert_chain_from_seq_of_limitedcertchoices(
         assert_eq!(csr.certification_request_info.version, Integer::from(0));
     }
 
+}

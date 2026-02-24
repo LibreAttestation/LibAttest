@@ -663,4 +663,38 @@ mod tests {
         assert_eq!(csr.certification_request_info.version, Integer::from(0));
     }
 
+    // ── get_csr_attribute_by_oid ─────────────────────────────────────────────
+
+    /// **GIVEN** a well-formed CSR containing exactly one `id-aa-attestation`
+    /// attribute with exactly one value,
+    ///
+    /// **WHEN** `get_csr_attribute_by_oid` is called with `ID_AA_ATTESTATION`,
+    ///
+    /// **THEN** the call succeeds and returns a non-empty `Any` value.
+    #[test]
+    fn test_get_csr_attribute_by_oid_returns_value() {
+        let csr = load_pem_csr(EXAMPLE_PEM).expect("should parse PEM CSR");
+        let value = get_csr_attribute_by_oid(&csr, ID_AA_ATTESTATION)
+            .expect("should find id-aa-attestation attribute");
+        assert!(!value.as_bytes().is_empty(), "attribute value must not be empty");
+    }
+
+    /// **GIVEN** a well-formed CSR that does not contain an attribute with a
+    /// particular OID,
+    ///
+    /// **WHEN** `get_csr_attribute_by_oid` is called with that OID,
+    ///
+    /// **THEN** the call returns `CsrError::MissingAttribute`.
+    #[test]
+    fn test_get_csr_attribute_by_oid_missing_oid() {
+        let csr = load_pem_csr(EXAMPLE_PEM).expect("should parse PEM CSR");
+        let absent_oid = ObjectIdentifier::new_unchecked(std::borrow::Cow::Borrowed(&[9, 9, 9]));
+        let err = get_csr_attribute_by_oid(&csr, &absent_oid)
+            .expect_err("should fail for an OID that is not present");
+        assert!(
+            matches!(err, CSRError::MissingAttribute(_)),
+            "expected MissingAttribute, got {err:?}"
+        );
+    }
+
 }

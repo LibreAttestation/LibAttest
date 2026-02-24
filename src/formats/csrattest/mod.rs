@@ -263,7 +263,41 @@ impl AttestationStatement {
 }
 // TODO: create structs / enums to hold all the data
 
+// ---------------------------------------------------------------------------
+// AttestationBundle
+// draft-ietf-lamps-csr-attestation-22, Section 4.1, Figure 2.
+// This is the structure placed inside a PKCS#10 attribute or a CRMF extension.
+// ---------------------------------------------------------------------------
 
+/// Top-level structure placed in a CSR attribute (`id-aa-attestation`) or
+/// CRMF extension.  Bundles one or more [`AttestationStatement`]s and an
+/// optional bag of certificates for chain building.
+///
+/// ```asn1
+///   AttestationBundle ::= SEQUENCE {
+///     attestations  SEQUENCE SIZE (1..MAX) OF AttestationStatement,
+///     certs         SEQUENCE SIZE (1..MAX) OF LimitedCertChoices OPTIONAL
+///   }
+/// ```
+#[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
+pub struct AttestationBundle {
+    /// One or more attestation statements.
+    /// Constraint: SIZE (1..MAX).
+    #[rasn(size("1.."), identifier = "attestations")]
+    pub attestations: SequenceOf<AttestationStatement>,
+
+    /// Optional bag of certificates useful for path-building when verifying
+    /// the attestation statements.
+    /// Constraint: SIZE (1..MAX) when present.
+    #[rasn(size("1.."), identifier = "certs")]
+    pub certs: Option<SequenceOf<LimitedCertChoices>>,
+}
+
+impl AttestationBundle {
+    pub fn new(attestations: SequenceOf<AttestationStatement>, certs: Option<SequenceOf<LimitedCertChoices>>) -> Self {
+        Self { attestations, certs }
+    }
+}
 
 /// Options to use when creating a CSR
 struct CreateOptions {

@@ -306,19 +306,31 @@ struct CreateOptions {
     /// Is ignored when creating only a P10 Attr or CRMF Extn.
     subject_dn: Option<String>,  // TODO: figure out the proper DN object.
 
-    /// The subject public key to use in the CSR.
-    /// Is ignored when creating only a P10 Attr or CRMF Extn.
-    subject_pub_key: Option<&Something>,
+// ---------------------------------------------------------------------------
+// Public API stubs
+// ---------------------------------------------------------------------------
 
-    /// The subject private key to use when signing the CSR.
-    /// Is ignored when creating only a P10 Attr or CRMF Extn.
-    subject_priv_key: Option<&Something>,
+// TODO: if no OID is provided, invoke formats::sniffer to detect the format.
 
-    /// The OID to use when tagging the payload in the CSR Attr / Extn.
-    /// If not provided, the format::sniffer will be invoked to guess at the attestation data format.
-    /// This OID MAY be unknown to the library, in which case the binary attestation data will be placed
-    /// in the CSR verbatim.
-    oid: Option<&ObjectIdentifier>,
+/// Build a PKCS#10 (`P10`) CSR attribute containing `attestation_data`.
+pub fn create_p10_attr(_attestation_data: &[u8], _opts: &CreateOptions) -> AttestationBundle {
+    todo!()
+}
+
+/// Build a full PKCS#10 CSR wrapping `attestation_data`.
+pub fn create_p10(_attestation_data: &[u8], _opts: &CreateOptions) -> AttestationBundle {
+    todo!()
+}
+
+/// Build a CRMF extension containing `attestation_data`.
+pub fn create_crmf_extn(_attestation_data: &[u8], _opts: &CreateOptions) -> AttestationBundle {
+    todo!()
+}
+
+/// Build a full CRMF request wrapping `attestation_data`.
+pub fn create_crmf(_attestation_data: &[u8], _opts: &CreateOptions) -> AttestationBundle {
+    todo!()
+}
 
 // ---------------------------------------------------------------------------
 // CSR loading
@@ -510,13 +522,10 @@ pub fn load_cert_chain_from_seq_of_limitedcertchoices(
 
 
 
-pub fn createP12Attr(attestationData: &[u8],opts: &CreateOptions);
 
 // TODO: if no OID provided, use formats::sniffer to figure it out.
 
-pub fn createP12(attestationData: &[u8], oid, pubkey, privkey, subjectDN, opts: &ParseOptions);
 
-pub fn createCRMFExtn(attestationData: &[u8], oid, opts: &CreateOptions);
 
     // ── CSR loading ──────────────────────────────────────────────────────────
 
@@ -531,7 +540,6 @@ pub fn createCRMFExtn(attestationData: &[u8], oid, opts: &CreateOptions);
         let csr = load_pem_csr(EXAMPLE_PEM).expect("should parse PEM CSR");
         assert_eq!(csr.certification_request_info.version, Integer::from(0));
     }
-pub fn createCRMF(attestationData: &[u8], oid, pubkey, privkey, subjectDN, opts: &ParseOptions);
 
     /// **GIVEN** a path to a PEM-encoded CSR file whose extension is `.pem`,
     ///

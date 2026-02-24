@@ -405,5 +405,51 @@ pub fn createP12(attestationData: &[u8], oid, pubkey, privkey, subjectDN, opts: 
 
 pub fn createCRMFExtn(attestationData: &[u8], oid, opts: &CreateOptions);
 
+    // ── CSR loading ──────────────────────────────────────────────────────────
+
+    /// **GIVEN** a well-formed PEM-encoded PKCS#10 CSR as a byte slice,
+    ///
+    /// **WHEN** `load_pem_csr` is called with that slice,
+    ///
+    /// **THEN** the CSR is decoded without error and carries the PKCS#10 v1
+    /// version field (integer value `0`).
+    #[test]
+    fn test_load_pem_csr() {
+        let csr = load_pem_csr(EXAMPLE_PEM).expect("should parse PEM CSR");
+        assert_eq!(csr.certification_request_info.version, Integer::from(0));
+    }
 pub fn createCRMF(attestationData: &[u8], oid, pubkey, privkey, subjectDN, opts: &ParseOptions);
+
+    /// **GIVEN** a path to a PEM-encoded CSR file whose extension is `.pem`,
+    ///
+    /// **WHEN** `load_csr` is called with `is_pem = None`,
+    ///
+    /// **THEN** the format is auto-detected from the extension, the file is
+    /// decoded as PEM, and the resulting CSR carries the PKCS#10 v1 version
+    /// field (integer value `0`).
+    #[test]
+    fn test_load_csr_auto_detects_pem_by_extension() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/data/test_data/tpm2.0-csr-example.pem"
+        );
+        let csr = load_csr(path, None).expect("should detect and parse PEM CSR");
+        assert_eq!(csr.certification_request_info.version, Integer::from(0));
+    }
+
+    /// **GIVEN** a path to a PEM-encoded CSR file,
+    ///
+    /// **WHEN** `load_csr` is called with `is_pem = Some(true)`,
+    ///
+    /// **THEN** the file is decoded as PEM regardless of its extension and the
+    /// resulting CSR carries the PKCS#10 v1 version field (integer value `0`).
+    #[test]
+    fn test_load_csr_explicit_pem() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/data/test_data/tpm2.0-csr-example.pem"
+        );
+        let csr = load_csr(path, Some(true)).expect("should parse PEM CSR");
+        assert_eq!(csr.certification_request_info.version, Integer::from(0));
+    }
 

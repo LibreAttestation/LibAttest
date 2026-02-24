@@ -251,6 +251,16 @@ fn default_binds_public_key() -> bool {
     true
 }
 
+impl AttestationStatement {
+    pub fn new(attest_type: ObjectIdentifier, binds_public_key: bool, stmt: Any, attrs: Option<SetOf<rasn_pkix::Attribute>>) -> Self {
+        Self {
+            attest_type,
+            binds_public_key,
+            stmt,
+            attrs,
+        }
+    }
+}
 // TODO: create structs / enums to hold all the data
 
 

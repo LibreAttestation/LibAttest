@@ -319,6 +319,66 @@ struct CreateOptions {
     /// This OID MAY be unknown to the library, in which case the binary attestation data will be placed
     /// in the CSR verbatim.
     oid: Option<&ObjectIdentifier>,
+
+// ---------------------------------------------------------------------------
+// CSR loading
+// ---------------------------------------------------------------------------
+
+/// Load a PKCS#10 CSR from a file.
+///
+/// `is_pem` controls how the file is interpreted:
+/// - `None`        — auto-detect: files with a `.pem` extension are treated as
+///   PEM, all others as DER.
+/// - `Some(true)`  — force PEM decoding.
+/// - `Some(false)` — force DER decoding.
+pub fn load_csr(path: impl AsRef<Path>, is_pem: Option<bool>) -> Result<CertificationRequest, CSRError> {
+    let path = path.as_ref();
+
+    let use_pem = match is_pem {
+        Some(v) => v,
+        None => path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("pem"))
+            .unwrap_or(false),
+    };
+
+    let data = std::fs::read(path).map_err(|e| CSRError::Io(e.to_string()))?;
+
+    if use_pem {
+        load_pem_csr(&data)
+    } else {
+        load_der_csr(&data)
+    }
+}
+
+/// Decode a DER-encoded PKCS#10 CSR.
+fn load_der_csr(der: &[u8]) -> Result<CertificationRequest, CSRError> {
+    rasn::der::decode::<CertificationRequest>(der).map_err(|e| CSRError::DerDecode(e.to_string()))
+}
+
+/// Decode a PEM-encoded PKCS#10 CSR.
+///
+/// Strips `-----BEGIN/END CERTIFICATE REQUEST-----` headers, Base64-decodes
+/// the body, then passes the result to [`load_der_csr`].
+fn load_pem_csr(pem: &[u8]) -> Result<CertificationRequest, CSRError> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+
+    let pem_str = std::str::from_utf8(pem).map_err(|e| CSRError::PemDecode(e.to_string()))?;
+
+    let body: String = pem_str
+        .lines()
+        .filter(|l| !l.starts_with("-----"))
+        .collect();
+
+    let der = BASE64
+        .decode(body)
+        .map_err(|e| CSRError::PemDecode(e.to_string()))?;
+
+    load_der_csr(&der)
+}
+
 }
 
 /// Options to use when parsing a CSR

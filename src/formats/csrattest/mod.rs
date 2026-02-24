@@ -299,12 +299,38 @@ impl AttestationBundle {
     }
 }
 
-/// Options to use when creating a CSR
-struct CreateOptions {
+// ---------------------------------------------------------------------------
+// Helper types for creating / parsing CSRs
+// ---------------------------------------------------------------------------
 
+/// Options to use when creating a CSR or CSR attribute / extension.
+pub struct CreateOptions {
     /// The subject DN to use when creating the CSR.
-    /// Is ignored when creating only a P10 Attr or CRMF Extn.
-    subject_dn: Option<String>,  // TODO: figure out the proper DN object.
+    /// Ignored when creating only a P10 Attr or CRMF Extn.
+    pub subject_dn: Option<String>, // TODO: use a proper DN type
+
+    /// The subject public key to include in the CSR.
+    /// Ignored when creating only a P10 Attr or CRMF Extn.
+    pub subject_pub_key: Option<Vec<u8>>, // TODO: use a proper pubkey type
+
+    /// The subject private key used to sign the CSR.
+    /// Ignored when creating only a P10 Attr or CRMF Extn.
+    pub subject_priv_key: Option<Vec<u8>>, // TODO: use a proper privkey type
+
+    /// The OID that labels the attestation payload in the CSR Attr / Extn.
+    /// If `None`, the format sniffer will be used to detect the format.
+    /// An unrecognised OID causes the raw bytes to be embedded verbatim.
+    pub oid: Option<ObjectIdentifier>,
+}
+
+/// Options to use when parsing a CSR.
+pub struct ParseOptions {
+    /// When `true`, verify that the subject public key of the CSR matches the
+    /// subject public key embedded in the attestation data.
+    /// Has no effect when parsing a raw P10 Attr or CRMF Extn.
+    /// TODO: default to `true`
+    pub check_pub_key: bool,
+}
 
 // ---------------------------------------------------------------------------
 // Public API stubs
@@ -462,16 +488,6 @@ pub enum CertLoadError {
     /// be loaded into a plain [`Certificate`] chain.  The index of the
     /// offending entry is included.
     UnsupportedCertFormat(usize),
-/// Options to use when parsing a CSR
-struct ParseOptions {
-    
-    /// When true: check that the subject public key of the CSR matches the subject public key of the attestation data.
-    /// Will fail if a subject public key cannot be extracted from the attestation data.
-    /// In particular, will fail if the attestation is a platform attestation and does not contain
-    /// easily-parsed key attestation data.
-    /// This flag has no effect when parsing a raw P10 Attr or CRMF Extn without the surrounding CSR.
-    /// TODO: on by default. ... figure out default values in Rust
-    check_pub_key: bool,
 }
 
 impl std::fmt::Display for CertLoadError {
@@ -523,7 +539,6 @@ pub fn load_cert_chain_from_seq_of_limitedcertchoices(
 
 
 
-// TODO: if no OID provided, use formats::sniffer to figure it out.
 
 
 

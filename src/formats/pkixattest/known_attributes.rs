@@ -1,5 +1,7 @@
 use std::sync::LazyLock;
-use crate::formats::pkixattest::{oids, AttributeConfig, AttributeValueType};
+use rasn::prelude::ObjectIdentifier;
+use crate::formats::pkixattest::{oids, AttributeConfig, AttributeValueType, EntityConfig};
+use crate::formats::pkixattest::known_entities::KNOWN_ENTITIES;
 
 pub static KNOWN_ATTRIBUTES: LazyLock<Vec<&AttributeConfig>> = LazyLock::new(|| {
     vec![
@@ -31,6 +33,24 @@ pub static KNOWN_ATTRIBUTES: LazyLock<Vec<&AttributeConfig>> = LazyLock::new(|| 
         &*ATTRIBUTE_TRANSACTION_TIMESTAMP,
     ]
 });
+
+pub fn get_attribute_config_by_name(known_attributes: &Vec<AttributeConfig>, name: &str) -> Option<AttributeConfig> {
+    // This is almost certainly the wrong way to do this, but I have no idea how to
+    // turn an Option<&&EntityConfig> into an Option<&EntityConfig> the "right" way".
+    match known_attributes.iter().find(|a| a.name == name) {
+        Some(a) => Some(a.clone()),
+        None => None,
+    }
+}
+
+pub fn get_attribute_config_by_oid(known_attributes: &Vec<AttributeConfig>,oid: &ObjectIdentifier) -> Option<AttributeConfig> {
+    // This is almost certainly the wrong way to do this, but I have no idea how to
+    // turn an Option<&&EntityConfig> into an Option<&EntityConfig> the "right" way".
+    match known_attributes.iter().find(|a| a.oid == *oid) {
+        Some(a) => Some(a.clone()),
+        None => None,
+    }
+}
 
 pub static ATTRIBUTE_KEY_IDENTIFIER: LazyLock<AttributeConfig> = LazyLock::new(|| {
    AttributeConfig {

@@ -3,6 +3,8 @@
 //! This is left public for ASN.1 power-users who wish to re-use the ASN.1 structures directly,
 //! but for most users, the simpler interface in pkixattest/mod.rs is recommended.
 
+use crate::formats::ClaimValue;
+
 use rasn::{AsnType, Decode, Decoder, Encode, Encoder};
 use rasn::prelude::{GeneralizedTime, Integer, ObjectIdentifier, OctetString, SequenceOf, Utf8String};
 use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
@@ -34,6 +36,21 @@ pub enum AttributeValue {
     Oid(ObjectIdentifier),
     #[rasn(tag(context, 6))]
     Null(()),
+}
+
+impl From<ClaimValue> for AttributeValue {
+    fn from(claim_value: ClaimValue) -> Self {
+        match (claim_value) {
+            ClaimValue::String(_) => { Self::from(claim_value) },
+            ClaimValue::Bytes(_) => { Self::from(claim_value) },
+            ClaimValue::Bool(_) => { Self::from(claim_value) },
+            ClaimValue::Int(_) => { Self::from(claim_value) },
+            ClaimValue::Time(_) => { Self::from(claim_value) },
+            // ClaimValue::Array(_) => {}
+            ClaimValue::Null => { Self::Null(()) },
+            _ => Self::Null(())
+        }
+    }
 }
 
 impl From<OctetString> for AttributeValue {

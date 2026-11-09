@@ -10,6 +10,7 @@ mod config;
 mod known_attributes;
 
 use core::borrow::Borrow;
+use std::ops::DerefMut;
 use rasn::prelude::ObjectIdentifier;
 use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
 
@@ -61,13 +62,6 @@ impl Entity {
     pub fn get_oid(&self) -> ObjectIdentifier {
         self.oid.clone()
     }
-
-
-    pub fn add_attribute(&mut self, attribute: asn1::ReportedAttribute) -> Result<(), String> {
-        // TODO: checking based on rules in draft-ietf-rats-pkix-key-attestation
-        self.attributes.push(attribute);
-        Err("Not Implemented".to_string())
-    }
 }
 
 
@@ -118,12 +112,30 @@ impl PkixAttest {
         self.replace_if_dup = replace_if_dup;
     }
 
-    /// Returns an error if the config could not be parsed.
-    /// This is idempotent and will replace any known or custom Entity or Attribute that
+    /// This is idempotent and will replace any known or custom Entity that
     /// shares the same OID.
-    pub fn load_config(json: String) -> Result<(), String> {
-        // TODO
-        Err("Not Implemented".to_string())
+    pub fn add_known_entity_config(&mut self, entity_config: EntityConfig) {
+        match self.known_entities.iter().position(|e| e.oid == entity_config.oid) {
+            Some(index) => {
+                self.known_entities[index] = entity_config;
+            },
+            None => {
+                self.known_entities.push(entity_config);
+            }
+        }
+    }
+
+    /// This is idempotent and will replace any known or custom Attribute that
+    /// shares the same OID.
+    pub fn add_known_attribute_config(&mut self, attribute_config: AttributeConfig) {
+        match self.known_attributes.iter().position(|e| e.oid == attribute_config.oid) {
+            Some(index) => {
+                self.known_attributes[index] = attribute_config;
+            },
+            None => {
+                self.known_attributes.push(attribute_config);
+            }
+        }
     }
 
     /// Creates a new Entity from the friendly name.
@@ -137,14 +149,51 @@ impl PkixAttest {
         Err(())
     }
 
+    pub fn add_attribute_to_entity(&self, entity: &mut Entity, attr_to_add: asn1::ReportedAttribute) -> Result<(), PkixAttestErrorCode> {
+        // Check if this Attribute belongs to this Entity type
+        let attr_config = match (known_attributes::get_attribute_config_by_oid(&*self.known_attributes, &attr_to_add.attribute_type)) {
+            Some(config) => config,
+            None => return Err(PkixAttestErrorCode::AttributeTypeUnknown),
+        };
+
+        if (attr_config.entity_type != entity.oid) { return Err(PkixAttestErrorCode::AttributeEntityMismatch); }
+
+
+        // Check if this Attribute type allows duplicates
+        // Yes: nothing to check, just add it.
+        // No, check if there is already and Attribute of this type.
+        // Yes: check if replace_if_dup and either replace or error
+        // No: error
+        if (!attr_config.allow_duplicates) {
+            match (entity.attributes.iter().position((|a| a.attribute_type == attr_to_add.attribute_type))) {
+                Some(index) => {
+                    if (self.replace_if_dup) {
+                        entity.attributes.remove(index); // I suspect this is expensive, and a direct replacement would be more efficient.
+                    } else {
+                        return Err(PkixAttestErrorCode::DuplicateNotAllowed);
+                    }
+                },
+                None => { /* Nothing to do; not a duplicate; safe to add */ },
+            }
+        } else { /* Nothing to do; duplicates are allowed safe to add */ }
+
+        entity.attributes.push(attr_to_add);
+        Ok(())
+    }
+
     /// A simple method for adding Attributes based on the String name of the OID;
-    /// the proper OID value will be looked up in internal mapping tables. TODO: add a config file option too.
+    /// the proper OID value will be looked up in internal mapping tables.
     ///
     /// This function will automatically assign Attributes to Entities.
     /// To explicitly specify and OID, use add_attribute_by_oid().
-    /// For more complex control of Entities, manually construct the ENtity and use add_entity().
-    pub fn add_attribute_by_name(&mut self, attr_name: String, value: formats::ClaimValue) -> Result<(), PkixAttestErrorCode> {
-        // TODO
+    /// For more complex control over assigning Attributes to Entities, manually construct the Entity and then
+    /// add it with PkixAttest.add_entity().
+    pub fn add_attribute_by_name(&mut self, attr_name: String, value: Option<formats::ClaimValue>) -> Result<(), PkixAttestErrorCode> {
+        // look up the OID, then call add_attribute_by_oid()
+        match (known_attributes::get_attribute_config_by_name(&*self.known_attributes, attr_name.as_str())) {
+            Some(attr_config) => { return self.add_attribute_by_oid(attr_config.oid, value, true) },
+            None => return Err(PkixAttestErrorCode::AttributeTypeUnknown),
+        }
 
         Err(PkixAttestErrorCode::NotImplemented)
     }
@@ -152,18 +201,46 @@ impl PkixAttest {
     /// General method for adding Attributes based on OID.
     /// If this is a standard OID from the internal table, then the entity_type may be omitted since we can figure it out.
     /// But if this is a custom OID, then we need to be told the entity_type.
-    ///
-    pub fn add_attribute_by_oid(&mut self, entity_oid: Option<ObjectIdentifier>, oid: ObjectIdentifier,
-                                value: asn1::AttributeValue, replace_if_dup: bool) -> Result<(), PkixAttestErrorCode> {
-        // TODO
-        Err(PkixAttestErrorCode::NotImplemented)
+    pub fn add_attribute_by_oid(&mut self, oid: ObjectIdentifier, value: Option<formats::ClaimValue>, replace_if_dup: bool) -> Result<(), PkixAttestErrorCode> {
+                // Look up the Entity and add this Attribute to it
+        let attr_config = match (known_attributes::get_attribute_config_by_oid(&*self.known_attributes, &oid)) {
+            Some(config) => config,
+            None => return Err(PkixAttestErrorCode::AttributeTypeUnknown),
+        };
+
+        let entity_config = match (known_entities::get_entity_config_by_oid(&*self.known_entities, &attr_config.entity_type)) {
+            Some(config) => config,
+            None => return Err(PkixAttestErrorCode::EntityTypeUnknown),
+        };
+
+        // Convert the generic formats::ClaimValua to the corresponding asn1 type
+        let asn1value: Option<asn1::AttributeValue> = match(value) {
+            Some(v) => Some(asn1::AttributeValue::from(v)),
+            None => None,
+        };
+        let attr_to_add = asn1::ReportedAttribute{ attribute_type: oid, value: asn1value};
+
+        // See if we already have one of those Entities, or if we need to create a new one.
+        // TODO: when I have internet, look up how to do Vec.find that returns a mutable ref
+        match (self.entities.iter().find(|e: &mut Entity | e.oid == entity_config.oid)) {
+            Some(&mut e) => { e.attributes.push(attr_to_add); }
+            None => {
+                // We need to create a new Entity first
+                let entity_to_add: &mut Entity = &mut Entity::new_from_oid(entity_config.oid);
+                match (self.add_attribute_to_entity(entity_to_add, attr_to_add)) {
+                    Ok(()) => {self.add_entity(*entity_to_add);},
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn add_entity(&mut self, entity: Entity) -> Result<(), PkixAttestErrorCode> {
         let dup_already_exists: bool = self.entities.iter().any(|e| e.oid == entity.oid);
 
         return if dup_already_exists {
-            let entity_config: &EntityConfig = known_entities::get_entity_config_by_oid(&entity.oid).unwrap();
+            let entity_config: &EntityConfig = &known_entities::get_entity_config_by_oid(&*self.known_entities, &entity.oid).unwrap();
             if entity_config.duplicates_allowed {
                 // nothing to check, just insert it
                 self.entities.push(entity);
@@ -238,4 +315,19 @@ pub enum PkixAttestErrorCode {
 
     /// An Attribute was attempted to be added to an Entity type to which it cannot belong.
     AttributeEntityMismatch,
+
+    /// The provided Entity is not in the list of known Entities, perhaps you need to load its config first?
+    EntityTypeUnknown,
+
+    /// The provided Attribute is not in the list of known Attributes, perhaps you need to load its config first?
+    AttributeTypeUnknown,
+
+    /// Some other error occured, description contained inside.
+    OtherError(String),
 }
+
+
+
+// TODO -- tests
+// test add custom Entity and Attribute by OID
+// test add custom Entity and Attribute by name

@@ -24,7 +24,7 @@ fn test_json_encode() {
 
     let r: Vec<u8> = attester.encode(&formats::SupportedFormat::PlainJSON).unwrap();
 
-    let expected_result: &str = r#"{"claims":{"hwmodel":"AttestTool HSM Simulator 3000","swname":"mod attester unit tests"}}"#;
+    let expected_result: &str = r#"{"claims":{"hwmodel":"AttestTool HSM Simulator 3000","swname":"mod attester unit tests"},"signature":null}"#;
     assert_eq!(String::from_utf8(r).unwrap(), expected_result);
 }
 
@@ -32,7 +32,7 @@ fn test_json_encode() {
 // test attester::from_json(..)
 #[test]
 fn test_json_decode() {
-    let testjson = r#"{"claims":{"hwmodel":"AttestTool Sample Input","swname":"attesttool cli","iat":1760318334}}"#;
+    let testjson = r#"{"claims":{"hwmodel":"AttestTool Sample Input","swname":"attesttool cli","iat":1760318334},"signature":null}"#;
 
     let mut attester = attester::Attester::from_json(testjson.to_string());
 

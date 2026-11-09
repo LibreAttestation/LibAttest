@@ -1,17 +1,18 @@
-use std::{fs, io};
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use crate::{AvailableSims, SupportedFormat, hsm_sim};
 use attest::attester::Attester;
 use attest::formats;
 use attest::formats::FormatError;
 use attest::formats::FormatError::EncodingError;
-use crate::{hsm_sim, AvailableSims, SupportedFormat};
-
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
+use std::{fs, io};
 
 pub fn perform_sim(sim: &AvailableSims, format: Option<formats::SupportedFormat>, verbose: &bool) {
     match sim {
         AvailableSims::HsmSim => {
-            if *verbose { println!("Generating simulated output with hsm_sim with format: {:?}", format); }
+            if *verbose {
+                println!("Generating simulated output with hsm_sim with format: {:?}", format);
+            }
             let fmt = format.unwrap_or(formats::SupportedFormat::PlainJSON);
             match hsm_sim::do_basic_attest(&fmt) {
                 Ok(r) => output(r, &fmt),
@@ -22,7 +23,9 @@ pub fn perform_sim(sim: &AvailableSims, format: Option<formats::SupportedFormat>
 }
 
 pub fn parse_input(infile: &Option<String>, format: Option<formats::SupportedFormat>, verbose: &bool) {
-    if *verbose { println!("Parsing input with format: {:?}", format); }
+    if *verbose {
+        println!("Parsing input with format: {:?}", format);
+    }
 
     let mut buffer = String::new();
     match infile {
@@ -32,7 +35,7 @@ pub fn parse_input(infile: &Option<String>, format: Option<formats::SupportedFor
             // TODO: this is a bit of a gnarly error / panic if the file doesn't exist,
             // TODO: but I don't know enough yet about Rust error handling to do this cleanly.
             // TODO: cleanly would be to eprintln! something and return.
-        },
+        }
         None => {
             // grab the input from stdin
             let stdin = io::stdin(); // We get `Stdin` here.
@@ -53,10 +56,10 @@ fn output(data: Vec<u8>, fmt: &formats::SupportedFormat) {
     match fmt {
         formats::SupportedFormat::PlainJSON => {
             println!("{}", String::from_utf8(data).unwrap());
-        },
+        }
         _ => {
             // everything else is probably binary, so base64 it first.
             println!("{:?}", BASE64_STANDARD.encode(&data));
-        },
+        }
     };
 }

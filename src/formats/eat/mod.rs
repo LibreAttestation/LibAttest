@@ -1,6 +1,5 @@
 //! Implements draft-ietf-rats-eat-31
 
-
 // This list is cross-used by the pkixattest module
 pub const EAT_NONCE_NAME: &str = "nonce";
 pub const EAT_UEID_NAME: &str = "ueid";
@@ -23,4 +22,3 @@ pub const EAT_SUBMODS_NAME: &str = "submods";
 pub const EAT_IAT_NAME: &str = "iat";
 pub const EAT_EAT_PROFILE_NAME: &str = "eat_profile";
 pub const EAT_INTUSE_NAME: &str = "intuse";
-

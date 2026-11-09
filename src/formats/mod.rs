@@ -8,8 +8,8 @@ use std::fmt;
 
 use std::io;
 
-pub mod pkixattest;
 pub mod eat;
+pub mod pkixattest;
 pub mod plainjson;
 // pub mod format_sniffer;
 

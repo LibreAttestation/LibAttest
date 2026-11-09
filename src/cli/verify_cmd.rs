@@ -26,27 +26,26 @@ use base64::prelude::*;
 
 //     let bytes = BASE64_STANDARD.decode(input);
 
-
 //     let mut attr: SupportedFormat;
-    // match format.as_str() {  // compile error: method not found in `Option<std::string::String>`
-    //   Some("dummyattest") => {
-    //     attr = DummyAttest::decode(bytes);
-    //     // TODO handle error
-    //   }
-    //   Some(f) => {
-    //     eprintln!("Format {} not supported. Options are: \n\t\"dummyattest\"", f);
-    //     std::process::exit(-1);
-    //   }
-    //   // if format is empty, then sniff
-    //   None => {
-    //     attr = format_sniffer::decode_with_sniffer(bytes)
-    //                     .unwrap_or_else(|| {
-    //                       eprintln!("Could not decode input using the format sniffer. If you know what format it is, try again with an explicit format.");
-    //                       std::process::exit(-1);
-    //                     } )
-    //   }
-    // }
+// match format.as_str() {  // compile error: method not found in `Option<std::string::String>`
+//   Some("dummyattest") => {
+//     attr = DummyAttest::decode(bytes);
+//     // TODO handle error
+//   }
+//   Some(f) => {
+//     eprintln!("Format {} not supported. Options are: \n\t\"dummyattest\"", f);
+//     std::process::exit(-1);
+//   }
+//   // if format is empty, then sniff
+//   None => {
+//     attr = format_sniffer::decode_with_sniffer(bytes)
+//                     .unwrap_or_else(|| {
+//                       eprintln!("Could not decode input using the format sniffer. If you know what format it is, try again with an explicit format.");
+//                       std::process::exit(-1);
+//                     } )
+//   }
+// }
 
-    // TODO: add a ::verify() to `impl DummyAttest`
+// TODO: add a ::verify() to `impl DummyAttest`
 
 // }

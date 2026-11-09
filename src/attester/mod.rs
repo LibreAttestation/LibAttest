@@ -135,6 +135,7 @@ impl Attester {
                         _ => return Err(formats::FormatError::EncodingError("Unsupported claim type for Json".to_string())),
                     }
                 }
+                Err(formats::FormatError::EncodingError("PkixAttest encoding not yet implemented".to_string()))
             }
 
             _ => Err(formats::FormatError::FormatNotSupportedError),

@@ -190,12 +190,10 @@ impl PkixAttest {
     /// add it with PkixAttest.add_entity().
     pub fn add_attribute_by_name(&mut self, attr_name: String, value: Option<formats::ClaimValue>) -> Result<(), PkixAttestErrorCode> {
         // look up the OID, then call add_attribute_by_oid()
-        match (known_attributes::get_attribute_config_by_name(&*self.known_attributes, attr_name.as_str())) {
-            Some(attr_config) => { return self.add_attribute_by_oid(attr_config.oid, value, true) },
-            None => return Err(PkixAttestErrorCode::AttributeTypeUnknown),
+        match known_attributes::get_attribute_config_by_name(&*self.known_attributes, attr_name.as_str()) {
+            Some(attr_config) => self.add_attribute_by_oid(attr_config.oid.clone(), value, true),
+            None => Err(PkixAttestErrorCode::AttributeTypeUnknown),
         }
-
-        Err(PkixAttestErrorCode::NotImplemented)
     }
 
     /// General method for adding Attributes based on OID.
@@ -203,32 +201,31 @@ impl PkixAttest {
     /// But if this is a custom OID, then we need to be told the entity_type.
     pub fn add_attribute_by_oid(&mut self, oid: ObjectIdentifier, value: Option<formats::ClaimValue>, replace_if_dup: bool) -> Result<(), PkixAttestErrorCode> {
                 // Look up the Entity and add this Attribute to it
-        let attr_config = match (known_attributes::get_attribute_config_by_oid(&*self.known_attributes, &oid)) {
+        let attr_config = match known_attributes::get_attribute_config_by_oid(&*self.known_attributes, &oid) {
             Some(config) => config,
             None => return Err(PkixAttestErrorCode::AttributeTypeUnknown),
         };
 
-        let entity_config = match (known_entities::get_entity_config_by_oid(&*self.known_entities, &attr_config.entity_type)) {
+        let entity_config = match known_entities::get_entity_config_by_oid(&*self.known_entities, &attr_config.entity_type) {
             Some(config) => config,
             None => return Err(PkixAttestErrorCode::EntityTypeUnknown),
         };
 
         // Convert the generic formats::ClaimValua to the corresponding asn1 type
-        let asn1value: Option<asn1::AttributeValue> = match(value) {
+        let asn1value: Option<asn1::AttributeValue> = match value {
             Some(v) => Some(asn1::AttributeValue::from(v)),
             None => None,
         };
         let attr_to_add = asn1::ReportedAttribute{ attribute_type: oid, value: asn1value};
 
         // See if we already have one of those Entities, or if we need to create a new one.
-        // TODO: when I have internet, look up how to do Vec.find that returns a mutable ref
-        match (self.entities.iter().find(|e: &mut Entity | e.oid == entity_config.oid)) {
-            Some(&mut e) => { e.attributes.push(attr_to_add); }
+        match self.entities.iter_mut().find(|e| e.oid == entity_config.oid) {
+            Some(e) => { e.attributes.push(attr_to_add); }
             None => {
                 // We need to create a new Entity first
-                let entity_to_add: &mut Entity = &mut Entity::new_from_oid(entity_config.oid);
-                match (self.add_attribute_to_entity(entity_to_add, attr_to_add)) {
-                    Ok(()) => {self.add_entity(*entity_to_add);},
+                let mut entity_to_add = Entity::new_from_oid(entity_config.oid.clone());
+                match self.add_attribute_to_entity(&mut entity_to_add, attr_to_add) {
+                    Ok(()) => { self.add_entity(entity_to_add)?; },
                     Err(e) => return Err(e),
                 }
             }
@@ -328,6 +325,51 @@ pub enum PkixAttestErrorCode {
 
 
 
-// TODO -- tests
-// test add custom Entity and Attribute by OID
-// test add custom Entity and Attribute by name
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_add_attribute_by_name() {
+        let mut pkix = PkixAttest::new();
+        let res = pkix.add_attribute_by_name("key_identifier".to_string(), Some(formats::ClaimValue::String("test-key".to_string())));
+        assert!(res.is_ok());
+        assert_eq!(pkix.entities.len(), 1);
+        assert_eq!(pkix.entities[0].attributes.len(), 1);
+    }
+
+    #[test]
+    fn test_add_multiple_attributes_same_entity() {
+        let mut pkix = PkixAttest::new();
+        let res1 = pkix.add_attribute_by_name("key_identifier".to_string(), Some(formats::ClaimValue::String("key-1".to_string())));
+        assert!(res1.is_ok());
+        let res2 = pkix.add_attribute_by_name("key_identifier".to_string(), Some(formats::ClaimValue::String("key-2".to_string())));
+        assert!(res2.is_ok());
+        assert_eq!(pkix.entities.len(), 1);
+        assert_eq!(pkix.entities[0].attributes.len(), 2);
+    }
+
+    #[test]
+    fn test_add_attribute_unknown_name() {
+        let mut pkix = PkixAttest::new();
+        let res = pkix.add_attribute_by_name("nonexistent_attribute".to_string(), None);
+        assert!(matches!(res, Err(PkixAttestErrorCode::AttributeTypeUnknown)));
+    }
+
+    #[test]
+    fn test_add_attribute_various_claim_values() {
+        let mut pkix = PkixAttest::new();
+        assert!(pkix.add_attribute_by_name("key_extractable".to_string(), Some(formats::ClaimValue::Bool(false))).is_ok());
+        assert!(pkix.add_attribute_by_name("key_expiry".to_string(), Some(formats::ClaimValue::Time(1700000000))).is_ok());
+        assert!(pkix.add_attribute_by_name("key_protection".to_string(), Some(formats::ClaimValue::Bytes(vec![0x01, 0x02]))).is_ok());
+    }
+
+    #[test]
+    fn test_add_attribute_by_oid() {
+        let mut pkix = PkixAttest::new();
+        let res = pkix.add_attribute_by_oid(oids::ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_IDENTIFIER.clone(), Some(formats::ClaimValue::String("my-key".to_string())), false);
+        assert!(res.is_ok());
+        assert_eq!(pkix.entities.len(), 1);
+        assert_eq!(pkix.entities[0].attributes.len(), 1);
+    }
+}

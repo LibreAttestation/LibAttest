@@ -40,15 +40,19 @@ pub enum AttributeValue {
 
 impl From<ClaimValue> for AttributeValue {
     fn from(claim_value: ClaimValue) -> Self {
-        match (claim_value) {
-            ClaimValue::String(_) => { Self::from(claim_value) },
-            ClaimValue::Bytes(_) => { Self::from(claim_value) },
-            ClaimValue::Bool(_) => { Self::from(claim_value) },
-            ClaimValue::Int(_) => { Self::from(claim_value) },
-            ClaimValue::Time(_) => { Self::from(claim_value) },
+        match claim_value {
+            ClaimValue::String(s) => Self::from(Utf8String::from(s)),
+            ClaimValue::Bytes(b) => Self::from(OctetString::from(b)),
+            ClaimValue::Bool(b) => Self::from(b),
+            ClaimValue::Int(i) => Self::from(Integer::from(i)),
+            ClaimValue::Time(t) => {
+                let datetime = std::time::UNIX_EPOCH + std::time::Duration::from_secs(t);
+                let utc: chrono::DateTime<chrono::Utc> = datetime.into();
+                Self::from(GeneralizedTime::from(utc))
+            }
             // ClaimValue::Array(_) => {}
-            ClaimValue::Null => { Self::Null(()) },
-            _ => Self::Null(())
+            ClaimValue::Null => Self::Null(()),
+            _ => Self::Null(()),
         }
     }
 }

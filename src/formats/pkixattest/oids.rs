@@ -5,57 +5,87 @@ use std::sync::LazyLock;
 
 // MikeO: There has gotta be a more elegant way to do this with match expressions,
 // MikeO: instead of essentially building the list three times.
-pub const ID_PKIX_EVIDENCE_NAME: &str = "id-pkix-evidence";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_NAME: &str = "id-pkix-evidence-attribute";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NAME: &str = "id-pkix-evidence-attribute-key";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXPIRY_NAME: &str = "id-pkix-evidence-attribute-key-expiry";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXTRACTABLE_NAME: &str = "id-pkix-evidence-attribute-key-extractable";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_IDENTIFIER_NAME: &str = "id-pkix-evidence-attribute-key-identifier";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_LOCAL_NAME: &str = "id-pkix-evidence-attribute-key-local";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NEVER_EXTRACTABLE_NAME: &str =
-    "id-pkix-evidence-attribute-key-never-extractable";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE_NAME: &str = "id-pkix-evidence-attribute-key-purpose";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE_NAME: &str = "id-pkix-evidence-attribute-key-sensitive";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME: &str = "id-pkix-evidence-attribute-key-spki";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION_NAME: &str = "id-pkix-evidence-attribute-key-protection";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME: &str = "id-pkix-evidence-attribute-platform";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT_NAME: &str = "id-pkix-evidence-attribute-platform-bootcount";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT_NAME: &str = "id-pkix-evidence-attribute-platform-debugstat";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSBOOT_NAME: &str = "id-pkix-evidence-attribute-platform-fipsboot";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSLEVEL_NAME: &str = "id-pkix-evidence-attribute-platform-fipslevel";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSMODULE_NAME: &str = "id-pkix-evidence-attribute-platform-fipsmodule";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSVER_NAME: &str = "id-pkix-evidence-attribute-platform-fipsver";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWMODEL_NAME: &str = "id-pkix-evidence-attribute-platform-hwmodel";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWSERIAL_NAME: &str = "id-pkix-evidence-attribute-platform-hwserial";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWVERSION_NAME: &str = "id-pkix-evidence-attribute-platform-hwversion";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_OEMID_NAME: &str = "id-pkix-evidence-attribute-platform-oemid";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWNAME_NAME: &str = "id-pkix-evidence-attribute-platform-swname";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWVERSION_NAME: &str = "id-pkix-evidence-attribute-platform-swversion";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME_NAME: &str = "id-pkix-evidence-attribute-platform-uptime";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_USERMODS_NAME: &str = "id-pkix-evidence-attribute-platform-usermods";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR_NAME: &str = "id-pkix-evidence-attribute-platform-vendor";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NAME: &str = "id-pkix-evidence-attribute-transaction";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_AK_SPKI_NAME: &str = "id-pkix-evidence-attribute-transaction-ak-spki";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NONCE_NAME: &str = "id-pkix-evidence-attribute-transaction-nonce";
-pub const ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_TIMESTAMP_NAME: &str =
-    "id-pkix-evidence-attribute-transaction-timestamp";
-pub const ID_PKIX_EVIDENCE_ENTITY_KEY_NAME: &str = "id-pkix-evidence-entity-key";
-pub const ID_PKIX_EVIDENCE_ENTITY_PLATFORM_NAME: &str = "id-pkix-evidence-entity-platform";
-pub const ID_PKIX_EVIDENCE_ENTITY_TRANSACTION_NAME: &str = "id-pkix-evidence-entity-transaction";
-pub const ID_PKIX_EVIDENCE_ENTITY_NAME: &str = "id-pkix-evidence-entity";
-pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_NAME: &str = "id-pkix-evidence-key-capability";
-pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECRYPT_NAME: &str = "id-pkix-evidence-key-capability-decrypt";
-pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_DERIVE_NAME: &str = "id-pkix-evidence-key-capability-derive";
-pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCRYPT_NAME: &str = "id-pkix-evidence-key-capability-encrypt";
-pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_SIGN_NAME: &str = "id-pkix-evidence-key-capability-sign";
-pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_SIGN_RECOVER_NAME: &str = "id-pkix-evidence-key-capability-sign-recover";
-pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_UNWRAP_NAME: &str = "id-pkix-evidence-key-capability-unwrap";
-pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_VERIFY_NAME: &str = "id-pkix-evidence-key-capability-verify";
-pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_VERIFY_RECOVER_NAME: &str = "id-pkix-evidence-key-capability-verify-recover";
-pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP_NAME: &str = "id-pkix-evidence-key-capability-wrap";
+pub const ID_PKIX_EVIDENCE_NAME: &str = "id-evidence";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_NAME: &str = "id-evidence-claim";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NAME: &str = "id-evidence-claim-key";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXPIRY_NAME: &str = "id-evidence-claim-key-expiry";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXTRACTABLE_NAME: &str = "id-evidence-claim-key-extractable";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_IDENTIFIER_NAME: &str = "id-evidence-claim-key-identifier";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_LOCAL_NAME: &str = "id-evidence-claim-key-local";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NEVER_EXTRACTABLE_NAME: &str = "id-evidence-claim-key-never-extractable";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE_NAME: &str = "id-evidence-claim-key-purpose";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE_NAME: &str = "id-evidence-claim-key-sensitive";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME: &str = "id-evidence-claim-key-spki";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME: &str = "id-evidence-claim-platform";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT_NAME: &str = "id-evidence-claim-platform-bootcount";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT_NAME: &str = "id-evidence-claim-platform-dbgstat";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSBOOT_NAME: &str = "id-evidence-claim-platform-fipsboot";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSLEVEL_NAME: &str = "id-evidence-claim-platform-fipslevel";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSMODULE_NAME: &str = "id-evidence-claim-platform-fipsmodule";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSVER_NAME: &str = "id-evidence-claim-platform-fipsver";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWMODEL_NAME: &str = "id-evidence-claim-platform-hwmodel";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWSERIAL_NAME: &str = "id-evidence-claim-platform-hwserial";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWVERSION_NAME: &str = "id-evidence-claim-platform-hwversion";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_OEMID_NAME: &str = "id-evidence-claim-platform-oemid";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWNAME_NAME: &str = "id-evidence-claim-platform-swname";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWVERSION_NAME: &str = "id-evidence-claim-platform-swversion";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME_NAME: &str = "id-evidence-claim-platform-uptime";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR_NAME: &str = "id-evidence-claim-platform-vendor";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NAME: &str = "id-evidence-claim-transaction";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_AK_SPKI_NAME: &str = "id-evidence-claim-transaction-ak-spki";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NONCE_NAME: &str = "id-evidence-claim-transaction-nonce";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_TIMESTAMP_NAME: &str = "id-evidence-claim-transaction-timestamp";
+pub const ID_PKIX_EVIDENCE_ENTITY_KEY_NAME: &str = "id-evidence-element-key";
+pub const ID_PKIX_EVIDENCE_ENTITY_PLATFORM_NAME: &str = "id-evidence-element-platform";
+pub const ID_PKIX_EVIDENCE_ENTITY_TRANSACTION_NAME: &str = "id-evidence-element-transaction";
+pub const ID_PKIX_EVIDENCE_ENTITY_NAME: &str = "id-evidence-element";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_NAME: &str = "id-evidence-key-capability";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECRYPT_NAME: &str = "id-evidence-key-capability-decrypt";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_DERIVE_NAME: &str = "id-evidence-key-capability-derive";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCRYPT_NAME: &str = "id-evidence-key-capability-encrypt";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_SIGN_NAME: &str = "id-evidence-key-capability-sign";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_SIGN_RECOVER_NAME: &str = "id-evidence-key-capability-sign-recover";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_UNWRAP_NAME: &str = "id-evidence-key-capability-unwrap";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_VERIFY_NAME: &str = "id-evidence-key-capability-verify";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_VERIFY_RECOVER_NAME: &str = "id-evidence-key-capability-verify-recover";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP_NAME: &str = "id-evidence-key-capability-wrap";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCMODULEID_NAME: &str = "id-evidence-claim-platform-ccmoduleid";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCBOOT_NAME: &str = "id-evidence-claim-platform-ccboot";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCSCHEME_NAME: &str = "id-evidence-claim-platform-ccscheme";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCREQUIREMENT_NAME: &str = "id-evidence-claim-platform-ccrequirement";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCEALLEVEL_NAME: &str = "id-evidence-claim-platform-cceallevel";
+pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_DEVICE_BOUND_NAME: &str = "id-evidence-claim-key-device-bound";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECAPSULATE_NAME: &str = "id-evidence-key-capability-decapsulate";
+pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE_NAME: &str = "id-evidence-key-capability-encapsulate";
+
+/// Local placeholder arc used until IANA assigns the draft's `id-evidence` root.
+/// Replace this arc when the draft's TBDMOD3 value is assigned; it is not standardized.
+pub const PROVISIONAL_ID_EVIDENCE_ARC: u32 = 99999;
+
+/// Rebase a draft-defined OID onto a caller-selected `id-evidence` root.
+pub fn rebase_oid(oid: &ObjectIdentifier, root: &ObjectIdentifier) -> Option<ObjectIdentifier> {
+    rebase_oid_between(oid, &ID_PKIX_EVIDENCE, root)
+}
+
+pub(super) fn rebase_oid_between(
+    oid: &ObjectIdentifier,
+    from: &ObjectIdentifier,
+    to: &ObjectIdentifier,
+) -> Option<ObjectIdentifier> {
+    if !super::valid_oid_arcs(from.as_ref()) || !super::valid_oid_arcs(to.as_ref()) {
+        return None;
+    }
+    let suffix = oid.as_ref().strip_prefix(from.as_ref())?;
+    let arcs = [to.as_ref(), suffix].concat();
+    Oid::new(&arcs).map(|oid| oid.to_owned())
+}
 
 pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
     match name.as_str() {
+        ID_PKIX_EVIDENCE_NAME => Some(&*ID_PKIX_EVIDENCE),
+        ID_PKIX_EVIDENCE_ATTRIBUTE_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE),
+        ID_PKIX_EVIDENCE_ENTITY_NAME => Some(&*ID_PKIX_EVIDENCE_ENTITY_TYPE),
+        ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION),
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY),
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXPIRY_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXPIRY),
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXTRACTABLE_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXTRACTABLE),
@@ -67,7 +97,6 @@ pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE),
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE),
         ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI),
-        ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION),
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM),
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT),
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT),
@@ -82,14 +111,23 @@ pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWNAME_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWNAME),
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWVERSION_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWVERSION),
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME),
-        ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_USERMODS_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_USERMODS),
         ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR),
+        ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCMODULEID_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCMODULEID),
+        ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCBOOT_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCBOOT),
+        ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCSCHEME_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCSCHEME),
+        ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCREQUIREMENT_NAME => {
+            Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCREQUIREMENT)
+        }
+        ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCEALLEVEL_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCEALLEVEL),
+        ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_DEVICE_BOUND_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_DEVICE_BOUND),
         ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_AK_SPKI_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_AK_SPKI),
         ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NONCE_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NONCE),
         ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_TIMESTAMP_NAME => {
             Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_TIMESTAMP)
         }
         ID_PKIX_EVIDENCE_ENTITY_KEY_NAME => Some(&*ID_PKIX_EVIDENCE_ENTITY_KEY),
+        ID_PKIX_EVIDENCE_ENTITY_PLATFORM_NAME => Some(&*ID_PKIX_EVIDENCE_ENTITY_PLATFORM),
+        ID_PKIX_EVIDENCE_ENTITY_TRANSACTION_NAME => Some(&*ID_PKIX_EVIDENCE_ENTITY_TRANSACTION),
         ID_PKIX_EVIDENCE_KEY_CAPABILITY_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY),
         ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECRYPT_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECRYPT),
         ID_PKIX_EVIDENCE_KEY_CAPABILITY_DERIVE_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY_DERIVE),
@@ -100,6 +138,8 @@ pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
         ID_PKIX_EVIDENCE_KEY_CAPABILITY_VERIFY_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY_VERIFY),
         ID_PKIX_EVIDENCE_KEY_CAPABILITY_VERIFY_RECOVER_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY_VERIFY_RECOVER),
         ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP),
+        ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECAPSULATE_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECAPSULATE),
+        ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE),
         _ => None,
     }
 }
@@ -116,7 +156,6 @@ pub fn map_eat_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
         eat::EAT_SWNAME_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWNAME),
         eat::EAT_SWVERSION_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWVERSION),
         eat::EAT_UPTIME_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME),
-        eat::EAT_SUBMODS_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_USERMODS),
         eat::EAT_NONCE_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NONCE),
         eat::EAT_IAT_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_TIMESTAMP),
         _ => None,
@@ -146,6 +185,8 @@ pub fn map_oid_to_name(oid: &ObjectIdentifier) -> Option<String> {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME.to_string())
+    } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_DEVICE_BOUND {
+        Some(ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_DEVICE_BOUND_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT {
@@ -174,10 +215,18 @@ pub fn map_oid_to_name(oid: &ObjectIdentifier) -> Option<String> {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWVERSION_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME_NAME.to_string())
-    } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_USERMODS {
-        Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_USERMODS_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR_NAME.to_string())
+    } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCMODULEID {
+        Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCMODULEID_NAME.to_string())
+    } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCBOOT {
+        Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCBOOT_NAME.to_string())
+    } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCSCHEME {
+        Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCSCHEME_NAME.to_string())
+    } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCREQUIREMENT {
+        Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCREQUIREMENT_NAME.to_string())
+    } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCEALLEVEL {
+        Some(ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCEALLEVEL_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION {
         Some(ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_AK_SPKI {
@@ -214,13 +263,20 @@ pub fn map_oid_to_name(oid: &ObjectIdentifier) -> Option<String> {
         Some(ID_PKIX_EVIDENCE_KEY_CAPABILITY_VERIFY_RECOVER_NAME.to_string())
     } else if oid == &*ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP {
         Some(ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP_NAME.to_string())
+    } else if oid == &*ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECAPSULATE {
+        Some(ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECAPSULATE_NAME.to_string())
+    } else if oid == &*ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE {
+        Some(ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE_NAME.to_string())
     } else {
         None
     }
 }
 
-pub static ID_PKIX_EVIDENCE: LazyLock<ObjectIdentifier> =
-    LazyLock::new(|| Oid::const_new(&[1u32, 2u32, 3u32, 999u32]).to_owned());
+pub static ID_PKIX_EVIDENCE: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
+    Oid::new(&[1u32, 3u32, 6u32, 1u32, 5u32, 5u32, PROVISIONAL_ID_EVIDENCE_ARC])
+        .unwrap()
+        .to_owned()
+});
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE: LazyLock<ObjectIdentifier> =
     LazyLock::new(|| Oid::new(&[&***ID_PKIX_EVIDENCE, &[1u32]].concat()).unwrap().to_owned());
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
@@ -234,7 +290,7 @@ pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXPIRY: LazyLock<ObjectIdentifier> = L
         .to_owned()
 });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXTRACTABLE: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[3u32]].concat())
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[2u32]].concat())
         .unwrap()
         .to_owned()
 });
@@ -254,12 +310,12 @@ pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NEVER_EXTRACTABLE: LazyLock<ObjectIden
         .to_owned()
 });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[2u32]].concat())
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[7u32]].concat())
         .unwrap()
         .to_owned()
 });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[8u32]].concat())
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[3u32]].concat())
         .unwrap()
         .to_owned()
 });
@@ -267,13 +323,12 @@ pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI: LazyLock<ObjectIdentifier> = Laz
     Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[1u32]].concat())
         .unwrap()
         .to_owned()
-    });
-pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PROTECTION: LazyLock<ObjectIdentifier> =
-    LazyLock::new(|| {
-        Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[7u32]].concat())
-            .unwrap()
-            .to_owned()
-    });
+});
+pub static ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_DEVICE_BOUND: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_KEY, &[8u32]].concat())
+        .unwrap()
+        .to_owned()
+});
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
     Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE, &[1u32]].concat())
         .unwrap()
@@ -290,22 +345,22 @@ pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT: LazyLock<ObjectIdentif
         .to_owned()
 });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSBOOT: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[11u32]].concat())
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[10u32]].concat())
         .unwrap()
         .to_owned()
 });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSLEVEL: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[13u32]].concat())
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[12u32]].concat())
         .unwrap()
         .to_owned()
 });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSMODULE: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[14u32]].concat())
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[13u32]].concat())
         .unwrap()
         .to_owned()
 });
 pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSVER: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[12u32]].concat())
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[11u32]].concat())
         .unwrap()
         .to_owned()
 });
@@ -344,13 +399,33 @@ pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME: LazyLock<ObjectIdentifier
         .unwrap()
         .to_owned()
 });
-pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_USERMODS: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[10u32]].concat())
+pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[0u32]].concat())
         .unwrap()
         .to_owned()
 });
-pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
-    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[0u32]].concat())
+pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCMODULEID: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[14u32]].concat())
+        .unwrap()
+        .to_owned()
+});
+pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCBOOT: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[15u32]].concat())
+        .unwrap()
+        .to_owned()
+});
+pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCSCHEME: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[16u32]].concat())
+        .unwrap()
+        .to_owned()
+});
+pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCREQUIREMENT: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[17u32]].concat())
+        .unwrap()
+        .to_owned()
+});
+pub static ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCEALLEVEL: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
+    Oid::new(&[&***ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM, &[18u32]].concat())
         .unwrap()
         .to_owned()
 });
@@ -438,5 +513,109 @@ pub static ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP: LazyLock<ObjectIdentifier> = La
         .unwrap()
         .to_owned()
 });
+pub static ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECAPSULATE: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
+    Oid::new(&[&***ID_PKIX_EVIDENCE_KEY_CAPABILITY, &[9u32]].concat())
+        .unwrap()
+        .to_owned()
+});
+pub static ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE: LazyLock<ObjectIdentifier> = LazyLock::new(|| {
+    Oid::new(&[&***ID_PKIX_EVIDENCE_KEY_CAPABILITY, &[10u32]].concat())
+        .unwrap()
+        .to_owned()
+});
 
+pub use ID_PKIX_EVIDENCE as ID_EVIDENCE;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE as ID_EVIDENCE_CLAIM;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_KEY as ID_EVIDENCE_CLAIM_KEY;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_DEVICE_BOUND as ID_EVIDENCE_CLAIM_KEY_DEVICE_BOUND;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXPIRY as ID_EVIDENCE_CLAIM_KEY_EXPIRY;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXTRACTABLE as ID_EVIDENCE_CLAIM_KEY_EXTRACTABLE;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_IDENTIFIER as ID_EVIDENCE_CLAIM_KEY_IDENTIFIER;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_LOCAL as ID_EVIDENCE_CLAIM_KEY_LOCAL;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NEVER_EXTRACTABLE as ID_EVIDENCE_CLAIM_KEY_NEVER_EXTRACTABLE;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE as ID_EVIDENCE_CLAIM_KEY_PURPOSE;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE as ID_EVIDENCE_CLAIM_KEY_SENSITIVE;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI as ID_EVIDENCE_CLAIM_KEY_SPKI;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM as ID_EVIDENCE_CLAIM_PLATFORM;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT as ID_EVIDENCE_CLAIM_PLATFORM_BOOTCOUNT;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCBOOT as ID_EVIDENCE_CLAIM_PLATFORM_CCBOOT;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCEALLEVEL as ID_EVIDENCE_CLAIM_PLATFORM_CCEALLEVEL;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCMODULEID as ID_EVIDENCE_CLAIM_PLATFORM_CCMODULEID;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCREQUIREMENT as ID_EVIDENCE_CLAIM_PLATFORM_CCREQUIREMENT;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCSCHEME as ID_EVIDENCE_CLAIM_PLATFORM_CCSCHEME;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT as ID_EVIDENCE_CLAIM_PLATFORM_DBGSTAT;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSBOOT as ID_EVIDENCE_CLAIM_PLATFORM_FIPSBOOT;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSLEVEL as ID_EVIDENCE_CLAIM_PLATFORM_FIPSLEVEL;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSMODULE as ID_EVIDENCE_CLAIM_PLATFORM_FIPSMODULE;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSVER as ID_EVIDENCE_CLAIM_PLATFORM_FIPSVER;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWMODEL as ID_EVIDENCE_CLAIM_PLATFORM_HWMODEL;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWSERIAL as ID_EVIDENCE_CLAIM_PLATFORM_HWSERIAL;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWVERSION as ID_EVIDENCE_CLAIM_PLATFORM_HWVERSION;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_OEMID as ID_EVIDENCE_CLAIM_PLATFORM_OEMID;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWNAME as ID_EVIDENCE_CLAIM_PLATFORM_SWNAME;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWVERSION as ID_EVIDENCE_CLAIM_PLATFORM_SWVERSION;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME as ID_EVIDENCE_CLAIM_PLATFORM_UPTIME;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR as ID_EVIDENCE_CLAIM_PLATFORM_VENDOR;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION as ID_EVIDENCE_CLAIM_TRANSACTION;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_AK_SPKI as ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NONCE as ID_EVIDENCE_CLAIM_TRANSACTION_NONCE;
+pub use ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_TIMESTAMP as ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP;
+pub use ID_PKIX_EVIDENCE_ENTITY_KEY as ID_EVIDENCE_ELEMENT_KEY;
+pub use ID_PKIX_EVIDENCE_ENTITY_PLATFORM as ID_EVIDENCE_ELEMENT_PLATFORM;
+pub use ID_PKIX_EVIDENCE_ENTITY_TRANSACTION as ID_EVIDENCE_ELEMENT_TRANSACTION;
+pub use ID_PKIX_EVIDENCE_ENTITY_TYPE as ID_EVIDENCE_ELEMENT;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY as ID_EVIDENCE_KEY_CAPABILITY;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECAPSULATE as ID_EVIDENCE_KEY_CAPABILITY_DECAPSULATE;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECRYPT as ID_EVIDENCE_KEY_CAPABILITY_DECRYPT;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY_DERIVE as ID_EVIDENCE_KEY_CAPABILITY_DERIVE;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE as ID_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCRYPT as ID_EVIDENCE_KEY_CAPABILITY_ENCRYPT;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY_SIGN as ID_EVIDENCE_KEY_CAPABILITY_SIGN;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY_SIGN_RECOVER as ID_EVIDENCE_KEY_CAPABILITY_SIGN_RECOVER;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY_UNWRAP as ID_EVIDENCE_KEY_CAPABILITY_UNWRAP;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY_VERIFY as ID_EVIDENCE_KEY_CAPABILITY_VERIFY;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY_VERIFY_RECOVER as ID_EVIDENCE_KEY_CAPABILITY_VERIFY_RECOVER;
+pub use ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP as ID_EVIDENCE_KEY_CAPABILITY_WRAP;
 
+pub use ID_EVIDENCE_CLAIM_PLATFORM_DBGSTAT as ID_EVIDENCE_CLAIM_PLATFORM_DEBUGSTAT;
+pub use ID_EVIDENCE_ELEMENT as ID_EVIDENCE_ELEMENT_TYPE;
+
+pub const ID_EVIDENCE_CLAIM_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_NAME;
+pub const ID_EVIDENCE_CLAIM_KEY_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NAME;
+pub const ID_EVIDENCE_CLAIM_KEY_EXPIRY_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXPIRY_NAME;
+pub const ID_EVIDENCE_CLAIM_KEY_EXTRACTABLE_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_EXTRACTABLE_NAME;
+pub const ID_EVIDENCE_CLAIM_KEY_IDENTIFIER_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_IDENTIFIER_NAME;
+pub const ID_EVIDENCE_CLAIM_KEY_LOCAL_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_LOCAL_NAME;
+pub const ID_EVIDENCE_CLAIM_KEY_NEVER_EXTRACTABLE_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NEVER_EXTRACTABLE_NAME;
+pub const ID_EVIDENCE_CLAIM_KEY_PURPOSE_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_PURPOSE_NAME;
+pub const ID_EVIDENCE_CLAIM_KEY_SENSITIVE_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SENSITIVE_NAME;
+pub const ID_EVIDENCE_CLAIM_KEY_SPKI_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_SPKI_NAME;
+pub const ID_EVIDENCE_CLAIM_KEY_DEVICE_BOUND_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_DEVICE_BOUND_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_BOOTCOUNT_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_DEBUGSTAT_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_FIPSBOOT_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSBOOT_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_FIPSLEVEL_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSLEVEL_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_FIPSMODULE_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSMODULE_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_FIPSVER_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_FIPSVER_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_HWMODEL_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWMODEL_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_HWSERIAL_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWSERIAL_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_HWVERSION_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWVERSION_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_OEMID_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_OEMID_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_SWNAME_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWNAME_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_SWVERSION_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWVERSION_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_UPTIME_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_VENDOR_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_VENDOR_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_CCMODULEID_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCMODULEID_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_CCBOOT_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCBOOT_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_CCSCHEME_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCSCHEME_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_CCREQUIREMENT_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCREQUIREMENT_NAME;
+pub const ID_EVIDENCE_CLAIM_PLATFORM_CCEALLEVEL_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_CCEALLEVEL_NAME;
+pub const ID_EVIDENCE_CLAIM_TRANSACTION_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NAME;
+pub const ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_AK_SPKI_NAME;
+pub const ID_EVIDENCE_CLAIM_TRANSACTION_NONCE_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NONCE_NAME;
+pub const ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP_NAME: &str = ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_TIMESTAMP_NAME;
+pub const ID_EVIDENCE_ELEMENT_NAME: &str = ID_PKIX_EVIDENCE_ENTITY_NAME;
+pub const ID_EVIDENCE_ELEMENT_KEY_NAME: &str = ID_PKIX_EVIDENCE_ENTITY_KEY_NAME;
+pub const ID_EVIDENCE_ELEMENT_PLATFORM_NAME: &str = ID_PKIX_EVIDENCE_ENTITY_PLATFORM_NAME;
+pub const ID_EVIDENCE_ELEMENT_TRANSACTION_NAME: &str = ID_PKIX_EVIDENCE_ENTITY_TRANSACTION_NAME;

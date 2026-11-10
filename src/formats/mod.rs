@@ -79,8 +79,8 @@ pub struct Claim {
 pub enum ClaimType {
     String(String),
     BinTag(Vec<u8>),
-    PkixAttribute(rasn::types::ObjectIdentifier),
-    PkixEntity(pkixattest::Entity), // this is not right. Needs something that holds a list of attributes.
+    PkixClaim(rasn::types::ObjectIdentifier),
+    PkixElement(pkixattest::Element), // this is not right. Needs something that holds a list of claims.
 }
 
 /// General abstract data types supported by attestation formats.

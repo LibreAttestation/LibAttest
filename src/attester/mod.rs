@@ -30,7 +30,7 @@ impl Attester {
                 serde_json::Value::String(value) => ClaimValue::String(value.to_string()),
                 serde_json::Value::Number(value) => ClaimValue::Int(value.as_i64().unwrap()),
                 serde_json::Value::Bool(value) => ClaimValue::Bool(*value),
-                // serde_json::Value::Array()  // TODO -- I'll need this for PkixAttest Entities
+                // serde_json::Value::Array()  // TODO -- I'll need this for PkixAttest elements
                 serde_json::Value::Null => ClaimValue::Null,
                 _ => {
                     /* skip / ignore */
@@ -128,9 +128,8 @@ impl Attester {
 
                             // First, try to see if this is a known type that the formats::pkixattest will just accept.
 
-                            // If not, try parsing it as a known Entity. Corollary of doing it this way is that
-                            // any custom Entities and Attributes are not accepted unless accompanied by a config.
-
+                            // If not, try parsing it as a known element type. Custom elements and claims
+                            // are not accepted unless accompanied by a config.
                         },
                         _ => return Err(formats::FormatError::EncodingError("Unsupported claim type for Json".to_string())),
                     }
@@ -143,14 +142,14 @@ impl Attester {
     }
 }
 
-// pub struct PkixAttestEntity {
-//     t: pkixattest::Entity,
+// pub struct PkixAttestElement {
+//     t: pkixattest::Element,
 //     v: Vec<ClaimValue>,
 // }
 
-// impl PkixAttestEntity {
-//     pub fn add_attribute(&mut self, value: ClaimValue) {
-//         // block recursive PkixAttestEntity
+// impl PkixAttestElement {
+//     pub fn add_claim(&mut self, value: ClaimValue) {
+//         // block recursive PkixAttestElement
 //     }
 // }
 

@@ -5,34 +5,34 @@ use rasn::prelude::ObjectIdentifier;
 use serde::{Deserialize, Serialize};
 use serde_json;
 
-struct CustomEntity {
-    /// The name to associate with the custom Entity for lookup purposes.
+struct CustomElement {
+    /// The name to associate with the custom Element for lookup purposes.
     /// Will usually be the string name of the OID.
     pub name: String,
 
-    /// The OID for the custom Entity.
+    /// The OID for the custom Element.
     pub oid: ObjectIdentifier,
 
-    /// Whether this Entity is allowed to appear multiple times.
+    /// Whether this Element is allowed to appear multiple times.
     pub duplicates_allowed: bool,
 }
 
-struct CustomAttribute {
-    /// The name to associate with the custom Attribute for lookup purposes.
+struct CustomClaim {
+    /// The name to associate with the custom Claim for lookup purposes.
     /// Will usually be the string name of the OID.
     pub name: String,
 
-    /// The OID for the custom Attribute.
+    /// The OID for the custom Claim.
     pub oid: ObjectIdentifier,
 
-    /// The data type of this custom attribute.
-    pub value_type: AttributeValueType,
+    /// The data type of this custom claim.
+    pub value_type: ClaimValueType,
 
-    /// Whether this Attribute is allowed to appear multiple times.
+    /// Whether this Claim is allowed to appear multiple times.
     pub duplicates_allowed: bool,
 }
 
-pub enum AttributeValueType {
+pub enum ClaimValueType {
     Bytes,
     Utf8String,
     Bool,
@@ -42,19 +42,17 @@ pub enum AttributeValueType {
     Null,
 }
 
-
 struct Config {
-    pub custom_entities: Option<Vec<CustomEntity>>,
+    pub custom_elements: Option<Vec<CustomElement>>,
 
-    pub custom_attributes: Option<Vec<CustomAttribute>>,
+    pub custom_claims: Option<Vec<CustomClaim>>,
 }
 
 impl Config {
-
     pub fn new() -> Self {
         Config {
-            custom_entities: Some(Vec::new()),
-            custom_attributes: Some(Vec::new()),
+            custom_elements: Some(Vec::new()),
+            custom_claims: Some(Vec::new()),
         }
     }
 
@@ -70,5 +68,4 @@ impl Config {
     }
 
     // TODO: manually implement Debug trait either calling ::to_json() if #[cfg(json)], or else using default Debug trait
-
 }

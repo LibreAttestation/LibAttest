@@ -8,19 +8,21 @@ mod config;
 mod known_claims;
 mod known_elements;
 pub mod oids;
+pub mod signing;
+
+pub use signing::mldsa_signer::MlDsaSigner;
+use signing::{EvidenceSigner, SigningError};
 
 use chrono::Datelike;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Oid, Utf8String};
 use rasn_pkix::SubjectPublicKeyInfo;
 use std::collections::HashSet;
 
-// MikeO: figure out what this is, and whether it can be removed for a no_std implementation.
-// MikeO: I think it's a guard to prevent complex static constants from being instantiated on library load,
-// MikeO: but instead on the first time they are accessed.
 use crate::formats;
 use crate::formats::pkixattest::known_claims::KNOWN_CLAIMS;
 use crate::formats::pkixattest::known_elements::KNOWN_ELEMENTS;
 use std::sync::LazyLock;
+use crate::formats::pkixattest::signing::mldsa_signer;
 
 fn encode_any<T: rasn::Encode>(value: &T) -> Result<Any, PkixAttestErrorCode> {
     rasn::der::encode(value)
@@ -570,6 +572,17 @@ impl PkixAttest {
         Ok(tbs)
     }
 
+    /// Create a single-signer evidence object using the supplied certificate's DER encoding.
+    /// The certificate is parsed for inclusion only; this does not establish trust or key
+    /// matching. The signature covers the DER-encoded TBS evidence only.
+    pub fn sign(
+        &self,
+        signer: &dyn EvidenceSigner,
+        certificate_der: &[u8],
+    ) -> Result<asn1::Evidence, SigningError> {
+        signing::sign(self, signer, certificate_der)
+    }
+
     pub fn add_element(&mut self, element: Element) -> Result<(), PkixAttestErrorCode> {
         if !valid_oid_arcs(element.oid.as_ref()) {
             return Err(PkixAttestErrorCode::InvalidObjectIdentifier);
@@ -718,6 +731,18 @@ pub enum PkixAttestErrorCode {
 #[cfg(test)]
 #[path = "tests/draft08_tests.rs"]
 mod draft08_tests;
+
+#[cfg(test)]
+#[path = "tests/signing_tests.rs"]
+mod signing_tests;
+
+#[cfg(test)]
+#[path = "tests/mldsa_signer_tests.rs"]
+mod mldsa_signer_tests;
+
+#[cfg(test)]
+#[path = "tests/create_ak.rs"]
+mod create_ak;
 
 #[cfg(test)]
 mod tests {

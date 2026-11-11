@@ -40,6 +40,49 @@ after decoding and before encoding; Rasn's DER codec does not invoke these
 checks automatically. When using a non-default root, call the corresponding
 `validate_with_oid_root` method.
 
+## Signing
+
+`PkixAttest::sign` accepts an `EvidenceSigner` and one complete DER certificate,
+and produces one signature block. `MlDsaSigner` supports ML-DSA-44, -65, and
+-87 through the local Bouncy Castle Rust implementation. `MlDsaSigner::from_bytes`
+requires an explicit `SigningAlg` and accepts either a 32-byte seed or the
+selected algorithm's standard encoded private-key length; `MlDsaSigner::from_key`
+borrows a generated `SigningKey` without serializing or copying it. Signing is
+randomized pure ML-DSA with an empty context.
+
+The certificate must be one complete canonical DER certificate. It is parsed
+for inclusion only: signing does not verify the certificate, establish trust,
+or check that its public key matches the private key. Evidence signatures cover
+the DER-encoded TBS evidence, not the signature block or certificate. Public
+signature verification and certificate/path validation are not implemented.
+
+Building requires Rust 1.88 or newer and the local checkout at
+`../../bouncycastle/bc-rust` relative to this repository. The Cargo dependencies
+use that checkout directly, so another environment must provide it at the same
+relative path or adjust the dependency source.
+
+## Test CA and attestation-key certificates
+
+The unit-test-only helpers in `src/formats/pkixattest/tests/create_ak.rs`
+construct an ML-DSA CA and a separately keyed attestation-key end-entity
+certificate using RustCrypto's X.509 structures. Both certificate TBS values
+are signed with the same Bouncy Castle ML-DSA adapter used for evidence. The
+end-entity profile includes critical `digitalSignature` key usage and a critical
+EKU containing only the attestation-key purpose placeholder.
+
+Draft-08 does not assign a numeric OID to `id-kp-attestationKey`. The tests use
+`1.3.6.1.4.1.32473.100.1` as a clearly labeled placeholder under an
+example/private enterprise arc. It is not a standardized or interoperable
+assignment and must be replaced when the final identifier is assigned; it is
+distinct from the provisional evidence OID root above.
+
+These helpers are fixtures, not a production CA: they do not represent real
+attester endorsement and do not implement certificate/private-key matching,
+trust, revocation, path validation, or appraisal. Parsing a certificate and
+verifying a signature do not establish trust or key ownership. Treat every
+`SigningKey` and seed as secret, use unpredictable seeds, and avoid logging or
+unnecessary copies of key material.
+
 ## Element and claim API names
 
 The builder and ASN.1 model use the draft's `Element` and `Claim` terminology.
@@ -58,6 +101,6 @@ access and enum matches when migrating. The old error variants
 available for source compatibility, but builder operations return
 `ClaimElementMismatch`, `ElementTypeUnknown`, and `ClaimTypeUnknown` instead.
 
-This module does **not** create or verify signatures, establish trust in
+This module does **not** verify evidence signatures, establish trust in
 certificates, check freshness, or implement the separate generic `Attester`
 export. Callers must perform those security checks themselves.

@@ -42,6 +42,10 @@ enum Subcommands {
         #[arg(short, long)]
         /// Outputs additional details.
         verbose: bool,
+        
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
     },
 
     /// Perform Verifier actions
@@ -67,11 +71,11 @@ enum SupportedFormat {
     PkixAttest,
 }
 
-fn map_format(format: &Option<SupportedFormat>) -> Option<crate::formats::SupportedFormat> {
+fn map_format(format: &Option<SupportedFormat>) -> Option<formats::SupportedFormat> {
     match format {
         None => None,
-        Some(SupportedFormat::PlainJSON) => Some(crate::formats::SupportedFormat::PlainJSON),
-        Some(SupportedFormat::PkixAttest) => Some(crate::formats::SupportedFormat::PkixAttest),
+        Some(SupportedFormat::PlainJSON) => Some(formats::SupportedFormat::PlainJSON),
+        Some(SupportedFormat::PkixAttest) => Some(formats::SupportedFormat::PkixAttest),
     }
 }
 
@@ -84,12 +88,13 @@ fn main() {
             infile,
             format,
             verbose,
+            x,
         }) => {
             // If a sim was specified, then run that before processing any input.
             if let Some(sim) = sim {
-                attest_cmd::perform_sim(sim, map_format(format), verbose);
+                attest_cmd::perform_sim(sim, map_format(format), *verbose, *x);
             } else {
-                attest_cmd::parse_input(infile, map_format(format), verbose);
+                attest_cmd::parse_input(infile, map_format(format), *verbose, *x);
             }
         }
 

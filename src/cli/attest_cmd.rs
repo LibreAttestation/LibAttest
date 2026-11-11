@@ -7,23 +7,29 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use std::{fs, io};
 
-pub fn perform_sim(sim: &AvailableSims, format: Option<formats::SupportedFormat>, verbose: &bool) {
+pub fn perform_sim(sim: &AvailableSims, format: Option<formats::SupportedFormat>, verbose: bool, output_hex: bool) {
     match sim {
         AvailableSims::HsmSim => {
-            if *verbose {
+            if verbose {
                 println!("Generating simulated output with hsm_sim with format: {:?}", format);
             }
             let fmt = format.unwrap_or(formats::SupportedFormat::PlainJSON);
             match hsm_sim::do_basic_attest(&fmt) {
-                Ok(r) => output(r, &fmt),
+                Ok(r) => output(r, &fmt, output_hex),
                 Err(e) => eprintln!("Error during encoding: {:?}.", e),
             }
         }
     }
 }
 
-pub fn parse_input(infile: &Option<String>, format: Option<formats::SupportedFormat>, verbose: &bool) {
-    if *verbose {
+/// Just here so that I can step through this in a debugger.
+#[test]
+fn debug_perform_sim() {
+    perform_sim(&AvailableSims::HsmSim, Some(formats::SupportedFormat::PkixAttest), false, true);
+}
+
+pub fn parse_input(infile: &Option<String>, format: Option<formats::SupportedFormat>, verbose: bool, output_hex: bool) {
+    if verbose {
         println!("Parsing input with format: {:?}", format);
     }
 
@@ -47,19 +53,23 @@ pub fn parse_input(infile: &Option<String>, format: Option<formats::SupportedFor
 
     let fmt = format.unwrap_or(formats::SupportedFormat::PlainJSON);
     match attester.encode(&fmt) {
-        Ok(r) => output(r, &fmt),
+        Ok(r) => output(r, &fmt, output_hex),
         Err(e) => eprintln!("Error during encoding: {:?}.", e),
     };
 }
 
-fn output(data: Vec<u8>, fmt: &formats::SupportedFormat) {
+fn output(data: Vec<u8>, fmt: &formats::SupportedFormat, output_hex: bool) {
     match fmt {
         formats::SupportedFormat::PlainJSON => {
             println!("{}", String::from_utf8(data).unwrap());
         }
         _ => {
             // everything else is probably binary, so base64 it first.
-            println!("{:?}", BASE64_STANDARD.encode(&data));
+            if output_hex {
+                println!("{:?}", BASE64_STANDARD.encode(&data));
+            } else {
+                println!("{:?}", data);
+            }
         }
     };
 }

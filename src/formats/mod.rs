@@ -7,6 +7,7 @@
 use std::fmt;
 
 use std::io;
+use crate::formats::pkixattest::PkixAttestErrorCode;
 
 pub mod eat;
 pub mod pkixattest;
@@ -118,4 +119,11 @@ pub struct FormatMetadata<'a> {
 pub enum FormatError {
     FormatNotSupportedError,
     EncodingError(String),
+    PkixAttestError(PkixAttestErrorCode),
+}
+
+impl From<PkixAttestErrorCode> for FormatError {
+    fn from(error: PkixAttestErrorCode) -> Self {
+        Self::PkixAttestError(error)
+    }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::formats::ClaimValue;
+use crate::formats::{eat, ClaimValue};
 
 const SPKI_DER: &[u8] = &[0x30, 0x0a, 0x30, 0x04, 0x06, 0x02, 0x2a, 0x03, 0x03, 0x02, 0x00, 0xaa];
 const CERT_DER: &[u8] = &[
@@ -362,6 +362,159 @@ fn complete_known_claim_catalog_matches_draft_08() {
 }
 
 #[test]
+fn known_claim_aliases_resolve_and_encode_transaction_timestamp() {
+    let root = oid(&[1, 3, 6, 1, 4, 1, 32473, 99]);
+    let mut builder = PkixAttest::with_oid_root(root.clone()).unwrap();
+    builder
+        .add_claim_by_name(eat::EAT_IAT_NAME.into(), Some(ClaimValue::Time(0)))
+        .unwrap();
+
+    let claim = &builder.elements[0].claims[0];
+    assert_eq!(
+        claim.claim_type,
+        oids::rebase_oid(&oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP, &root).unwrap()
+    );
+    let mut expected_time = vec![0x18, 0x0f];
+    expected_time.extend_from_slice(b"19700101000000Z");
+    assert_eq!(claim.value.as_bytes(), expected_time);
+}
+
+#[test]
+fn known_claims_have_only_the_configured_alternate_name() {
+    let builder = PkixAttest::new();
+    for config in builder.known_claims.iter() {
+        if config.oid == *oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP {
+            assert_eq!(config.alt_names, [eat::EAT_IAT_NAME]);
+        } else {
+            assert!(config.alt_names.is_empty(), "{}", config.name);
+        }
+    }
+}
+
+#[test]
+fn eat_claim_names_match_draft_names_without_redundant_aliases() {
+    let builder = PkixAttest::new();
+    let cases = [
+        (
+            eat::EAT_NONCE_NAME,
+            "nonce",
+            oids::ID_EVIDENCE_CLAIM_TRANSACTION_NONCE.clone(),
+        ),
+        (
+            eat::EAT_OEMID_NAME,
+            "oemid",
+            oids::ID_EVIDENCE_CLAIM_PLATFORM_OEMID.clone(),
+        ),
+        (
+            eat::EAT_HWMODEL_NAME,
+            "hwmodel",
+            oids::ID_EVIDENCE_CLAIM_PLATFORM_HWMODEL.clone(),
+        ),
+        (
+            eat::EAT_HWVERSION_NAME,
+            "hwversion",
+            oids::ID_EVIDENCE_CLAIM_PLATFORM_HWVERSION.clone(),
+        ),
+        (
+            eat::EAT_SWNAME_NAME,
+            "swname",
+            oids::ID_EVIDENCE_CLAIM_PLATFORM_SWNAME.clone(),
+        ),
+        (
+            eat::EAT_SWVERSION_NAME,
+            "swversion",
+            oids::ID_EVIDENCE_CLAIM_PLATFORM_SWVERSION.clone(),
+        ),
+        (
+            eat::EAT_DBGSTAT_NAME,
+            "dbgstat",
+            oids::ID_EVIDENCE_CLAIM_PLATFORM_DEBUGSTAT.clone(),
+        ),
+        (
+            eat::EAT_UPTIME_NAME,
+            "uptime",
+            oids::ID_EVIDENCE_CLAIM_PLATFORM_UPTIME.clone(),
+        ),
+        (
+            eat::EAT_BOOTCOUNT_NAME,
+            "bootcount",
+            oids::ID_EVIDENCE_CLAIM_PLATFORM_BOOTCOUNT.clone(),
+        ),
+    ];
+
+    for (eat_name, draft_name, expected_oid) in cases {
+        assert_eq!(eat_name, draft_name);
+        let config = super::known_claims::get_claim_config_by_name(&builder.known_claims, eat_name).unwrap();
+        assert_eq!(config.name, draft_name);
+        assert_eq!(config.oid, expected_oid);
+        assert!(config.alt_names.is_empty(), "{draft_name}");
+    }
+}
+
+#[test]
+fn custom_claim_aliases_resolve_without_shadowing_canonical_names() {
+    let mut builder = PkixAttest::new();
+    let mut custom = builder
+        .known_claims
+        .iter()
+        .find(|config| config.name == "key_identifier")
+        .unwrap()
+        .clone();
+    custom.alt_names = vec!["key-alias".into(), "vendor".into()];
+    builder.add_known_claim_config(custom);
+
+    builder
+        .add_claim_by_name("key-alias".into(), Some(ClaimValue::String("key".into())))
+        .unwrap();
+    builder
+        .add_claim_by_name("vendor".into(), Some(ClaimValue::String("vendor".into())))
+        .unwrap();
+
+    let claims = builder
+        .elements
+        .iter()
+        .flat_map(|element| element.claims.iter())
+        .collect::<Vec<_>>();
+    assert!(claims
+        .iter()
+        .any(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER));
+    assert!(claims
+        .iter()
+        .any(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_PLATFORM_VENDOR));
+}
+
+#[test]
+fn timestamp_alias_preserves_validation_and_duplicate_rules() {
+    let mut invalid = PkixAttest::new();
+    assert_eq!(
+        invalid.add_claim_by_name(eat::EAT_IAT_NAME.into(), Some(ClaimValue::Int(0))),
+        Err(PkixAttestErrorCode::InvalidClaimValue)
+    );
+
+    let mut duplicate = PkixAttest::new();
+    duplicate.set_replace_if_dup(false);
+    duplicate
+        .add_claim_by_name("timestamp".into(), Some(ClaimValue::Time(0)))
+        .unwrap();
+    assert_eq!(
+        duplicate.add_claim_by_name(eat::EAT_IAT_NAME.into(), Some(ClaimValue::Time(1))),
+        Err(PkixAttestErrorCode::DuplicateNotAllowed)
+    );
+}
+
+#[test]
+fn claim_config_constructor_starts_without_alternate_names() {
+    let config = ClaimConfig::new(
+        "custom",
+        oid(&[1, 2, 3]),
+        oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
+        ClaimValueType::Utf8String,
+        false,
+    );
+    assert!(config.alt_names.is_empty());
+}
+
+#[test]
 fn configured_root_rebases_known_oids_and_validation() {
     let root = oid(&[1, 3, 6, 1, 4, 1, 32473, 99]);
     let mut builder = PkixAttest::with_oid_root(root.clone()).unwrap();
@@ -456,7 +609,7 @@ fn renamed_api_and_legacy_aliases_refer_to_the_same_types_and_oids() {
         let mut legacy_by_oid = PkixAttest::new();
         legacy_by_oid
             .add_attribute_by_oid(
-                oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.clone(),
+                &oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.clone(),
                 Some(ClaimValue::String("key".into())),
                 false,
             )

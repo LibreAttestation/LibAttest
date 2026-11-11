@@ -75,7 +75,11 @@ impl Attester {
     /// Encodes to the requested format.
     /// If a signing key has been set, then the data will be signed.
     pub fn encode(&mut self, format: &formats::SupportedFormat) -> Result<Vec<u8>, formats::FormatError> {
-        if self.add_timestamp {
+        // Add a timestamp if there isn't already one.
+        if self.add_timestamp && !self.claims.iter().any(|claim| {
+            matches!(&claim.t, ClaimType::String(name) if name == formats::eat::EAT_IAT_NAME)
+        })
+        {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
             let timestamp_claim = Claim {
                 t: ClaimType::String(String::from(formats::eat::EAT_IAT_NAME)),
@@ -110,6 +114,8 @@ impl Attester {
                                 "Unsupported claim type for Json".to_string(),
                             ));
                         }
+
+                        // plain json carries no signature
                     }
                 }
                 match json.encode() {
@@ -122,25 +128,55 @@ impl Attester {
 
                 let mut pkixattest = formats::pkixattest::PkixAttest::new();
                 for claim in &self.claims {
-                    match &claim.t {
+                    let result = match &claim.t {
                         ClaimType::String(t) => {
-                            // the String could be a named type or an OID literal in String form.
-
-                            // First, try to see if this is a known type that the formats::pkixattest will just accept.
-
-                            // If not, try parsing it as a known element type. Custom elements and claims
-                            // are not accepted unless accompanied by a config.
+                            match pkixattest.add_claim_by_name(t.clone(), Some(claim.v.clone())) {
+                                Ok(()) => Ok(()),
+                                Err(formats::pkixattest::PkixAttestErrorCode::ClaimTypeUnknown) => {
+                                    // Try it as a dotted OID string instead
+                                    if t.contains('.') {
+                                        formats::pkixattest::parse_oid(t).and_then(|oid| {
+                                            pkixattest.add_claim_by_oid(
+                                                &oid,
+                                                Some(claim.v.clone()),
+                                            )
+                                        })
+                                    } else {
+                                        Err(formats::pkixattest::PkixAttestErrorCode::ClaimTypeUnknown)
+                                    }
+                                }
+                                Err(error) => Err(error),
+                            }
+                        }
+                        ClaimType::PkixClaim(oid) => {
+                            pkixattest.add_claim_by_oid(
+                                oid,
+                                Some(claim.v.clone()),
+                            )
+                        }
+                        ClaimType::PkixElement(element) => {
+                            pkixattest.add_element(element.clone())
                         },
-                        _ => return Err(formats::FormatError::EncodingError("Unsupported claim type for Json".to_string())),
+                        _ => { return Err(formats::FormatError::EncodingError("Claim not supported".to_string())) }
+                    };
+                    if let Err(error) = result {
+                        return Err(error.into());
                     }
                 }
-                Err(formats::FormatError::EncodingError("PkixAttest encoding not yet implemented".to_string()))
-            }
 
-            _ => Err(formats::FormatError::FormatNotSupportedError),
-        };
-    }
-}
+                // TODO DEBUG
+                let tbs = pkixattest.to_tbs_evidence()?;
+                rasn::der::encode(&tbs)
+                    .map_err(|error| formats::FormatError::EncodingError(error.to_string()))
+
+                // sign it
+                // todo
+
+                // return it
+            } // pkixattest
+        } // match format
+    } // fn encode()
+} // impl Attester
 
 // pub struct PkixAttestElement {
 //     t: pkixattest::Element,

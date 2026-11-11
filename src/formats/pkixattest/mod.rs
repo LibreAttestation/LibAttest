@@ -22,6 +22,7 @@ use crate::formats;
 use crate::formats::pkixattest::known_claims::KNOWN_CLAIMS;
 use crate::formats::pkixattest::known_elements::KNOWN_ELEMENTS;
 use std::sync::LazyLock;
+use crate::formats::ClaimValue;
 use crate::formats::pkixattest::signing::mldsa_signer;
 
 fn encode_any<T: rasn::Encode>(value: &T) -> Result<Any, PkixAttestErrorCode> {
@@ -49,7 +50,7 @@ fn valid_oid_arcs(arcs: &[u32]) -> bool {
     arcs.len() >= 2 && arcs[0] <= 2 && (arcs[0] == 2 || arcs[1] < 40)
 }
 
-fn parse_oid(value: &str) -> Result<ObjectIdentifier, PkixAttestErrorCode> {
+pub(crate) fn parse_oid(value: &str) -> Result<ObjectIdentifier, PkixAttestErrorCode> {
     let arcs = value
         .split('.')
         .map(|arc| arc.parse::<u32>().map_err(|_| PkixAttestErrorCode::InvalidClaimValue))
@@ -67,6 +68,7 @@ fn encode_claim_value(value_type: &ClaimValueType, value: formats::ClaimValue) -
 
     match (value_type, value) {
         (ClaimValueType::Bytes, ClaimValue::Bytes(bytes)) => encode_any(&OctetString::from(bytes)),
+        (ClaimValueType::Bytes, ClaimValue::String(value)) => encode_any(&OctetString::from(value.as_bytes())),
         (ClaimValueType::Utf8String, ClaimValue::String(value)) => encode_any(&Utf8String::from(value)),
         (ClaimValueType::Bool, ClaimValue::Bool(value)) => encode_any(&value),
         (ClaimValueType::Int, ClaimValue::Int(value)) => encode_any(&Integer::from(value)),
@@ -248,6 +250,8 @@ pub type Entity = Element;
 /// The main public interface for the PkixAttest format
 pub struct PkixAttest {
     elements: Vec<Element>,
+
+    // todo: what is this and what is it for?
     oid_root: ObjectIdentifier,
 
     // LazyLock so that
@@ -286,7 +290,7 @@ impl PkixAttest {
                 claims
             }),
 
-            replace_if_dup: false,
+            replace_if_dup: true,
         }
     }
 
@@ -440,8 +444,8 @@ impl PkixAttest {
         self.add_claim_to_element(entity, attribute)
     }
 
-    /// A simple method for adding Claims based on the String name of the OID;
-    /// the proper OID value will be looked up in internal mapping tables.
+    /// Add a Claim using its canonical name or one of its configured alternate names.
+    /// The proper OID value will be looked up in the internal mapping tables.
     ///
     /// This function automatically assigns claims to elements.
     /// To explicitly specify an OID, use add_claim_by_oid().
@@ -453,7 +457,25 @@ impl PkixAttest {
         value: Option<formats::ClaimValue>,
     ) -> Result<(), PkixAttestErrorCode> {
         match known_claims::get_claim_config_by_name(&*self.known_claims, claim_name.as_str()) {
-            Some(claim_config) => self.add_claim_by_oid(claim_config.oid.clone(), value, self.replace_if_dup),
+            Some(claim_config) => self.add_claim_by_config(&claim_config, value, self.replace_if_dup),
+            None => Err(PkixAttestErrorCode::ClaimTypeUnknown),
+        }
+    }
+
+    /// A simple method for adding Claims based on the String name of the claim;
+    /// the proper OID value will be looked up in internal mapping tables.
+    ///
+    /// This function automatically assigns claims to elements.
+    /// To explicitly specify an OID, use add_claim_by_oid().
+    /// For more complex control over assigning claims to elements, manually construct the Element and then
+    /// add it with PkixAttest.add_element().
+    pub fn add_claim_by_oid(
+        &mut self,
+        oid: &ObjectIdentifier,
+        value: Option<formats::ClaimValue>,
+    ) -> Result<(), PkixAttestErrorCode> {
+        match known_claims::get_claim_config_by_oid(&*self.known_claims, oid) {
+            Some(claim_config) => self.add_claim_by_config(&claim_config, value, self.replace_if_dup),
             None => Err(PkixAttestErrorCode::ClaimTypeUnknown),
         }
     }
@@ -470,26 +492,27 @@ impl PkixAttest {
     /// General method for adding Claims based on OID.
     /// If this is a standard OID from the internal table, its element type is inferred.
     /// For a custom OID, the element type must be configured as well.
-    pub fn add_claim_by_oid(
+    fn add_claim_by_config(
         &mut self,
-        oid: ObjectIdentifier,
+        claim_config: &ClaimConfig,
         value: Option<formats::ClaimValue>,
         replace_if_dup: bool,
     ) -> Result<(), PkixAttestErrorCode> {
-        let claim_config = match known_claims::get_claim_config_by_oid(&*self.known_claims, &oid) {
-            Some(config) => config,
-            None => return Err(PkixAttestErrorCode::ClaimTypeUnknown),
-        };
-
         let element_config =
             match known_elements::get_element_config_by_oid(&*self.known_elements, &claim_config.element_type) {
                 Some(config) => config,
                 None => return Err(PkixAttestErrorCode::ElementTypeUnknown),
             };
 
-        let value = value.ok_or(PkixAttestErrorCode::MissingClaimValue)?;
+        // todo: isn't it ok for some claims to have no value?
+        let value = if claim_config.valuetype == ClaimValueType::Null {
+            // If this claim doesn't take a value, then ignore one, even if it was provided.
+            ClaimValue::Null
+        } else {
+            value.ok_or(PkixAttestErrorCode::MissingClaimValue)?
+        };
         let der_value = encode_claim_value(&claim_config.valuetype, value)?;
-        let claim = asn1::ReportedClaim::new(oid, der_value);
+        let claim = asn1::ReportedClaim::new(claim_config.oid.clone(), der_value);
 
         match self.elements.iter_mut().find(|e| e.oid == element_config.oid) {
             Some(element) => {
@@ -513,11 +536,11 @@ impl PkixAttest {
     #[deprecated(note = "use add_claim_by_oid")]
     pub fn add_attribute_by_oid(
         &mut self,
-        oid: ObjectIdentifier,
+        oid: &ObjectIdentifier,
         value: Option<formats::ClaimValue>,
         replace_if_dup: bool,
     ) -> Result<(), PkixAttestErrorCode> {
-        self.add_claim_by_oid(oid, value, replace_if_dup)
+        self.add_claim_by_oid(oid, value)
     }
 
     /// Add a custom claim whose value is already encoded as one complete DER value.
@@ -543,7 +566,7 @@ impl PkixAttest {
         }
     }
 
-    /// Build the version-1 TBS section. Signatures are supplied separately by callers.
+    /// Build the version-1 TBS structure.
     pub fn to_tbs_evidence(&self) -> Result<asn1::TbsEvidence, PkixAttestErrorCode> {
         if self.elements.is_empty() {
             return Err(PkixAttestErrorCode::NoReportedElements);
@@ -654,6 +677,9 @@ pub struct ClaimConfig {
     /// Where this is a port of an EAT claim, this is the EAT name of the claim.
     pub name: String,
 
+    /// Alternative names by which the claim is known, for example as known in different specifications.
+    pub alt_names: Vec<String>,
+
     /// OID of this claim.
     pub oid: ObjectIdentifier,
 
@@ -677,6 +703,7 @@ impl ClaimConfig {
     ) -> Self {
         Self {
             name: name.into(),
+            alt_names: Vec::new(),
             oid,
             element_type,
             valuetype,
@@ -796,9 +823,8 @@ mod tests {
     fn test_add_claim_by_oid() {
         let mut pkix = PkixAttest::new();
         let res = pkix.add_claim_by_oid(
-            oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.clone(),
+            &oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER,
             Some(formats::ClaimValue::String("my-key".to_string())),
-            false,
         );
         assert!(res.is_ok());
         assert_eq!(pkix.elements.len(), 1);

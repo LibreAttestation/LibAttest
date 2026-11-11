@@ -33,6 +33,14 @@ claims can be added with `add_custom_claim_der`, preserving their complete DER
 value without an OCTET STRING wrapper. The caller is responsible for validating
 the semantics and canonical encoding of unknown claim types.
 
+`add_claim_by_name` accepts both each claim's canonical name and configured
+alternate names. Canonical names take precedence if an alternate name collides;
+the known transaction timestamp claim also accepts the EAT `iat` name, since
+draft-08 calls that claim `timestamp`. EAT names that already match the
+corresponding draft-08 claim names do not add redundant alternate names. New
+`ClaimConfig` values start with no alternate names, which can be added via the
+public `alt_names` field.
+
 `to_tbs_evidence` validates the completed TBS structure, including required key
 identifiers and duplicate restrictions. Direct users of the public `asn1`
 structures must call `TbsEvidence::validate` or `Evidence::validate` explicitly

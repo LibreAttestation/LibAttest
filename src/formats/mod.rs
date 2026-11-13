@@ -7,6 +7,7 @@
 use std::fmt;
 
 use std::io;
+use crate::formats::pkixattest::PkixAttestErrorCode;
 
 pub mod eat;
 pub mod pkixattest;
@@ -15,6 +16,30 @@ pub mod plainjson;
 
 struct FormatVerificationError {
     reason: String,
+}
+
+/// A format profile a caller selects when creating keys, CSRs or certificates. Distinct values can
+/// be combined, so each future format adds a variant rather than a boolean.
+///
+/// This enum is `#[non_exhaustive]`: downstream matches must include a wildcard arm, so new
+/// profiles can be added without breaking them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FormatProfile {
+    PkixAttest,
+}
+
+/// The extensions required by the selected profiles. Repeated entries do not duplicate extensions;
+/// with no profiles nothing is requested. Rules for resolving conflicts between different profiles
+/// are deferred until a second profile exists.
+pub fn extension_requests(profiles: &[FormatProfile]) -> crate::crypto::ExtensionRequests {
+    let mut requests = crate::crypto::ExtensionRequests::default();
+    for profile in profiles {
+        match profile {
+            FormatProfile::PkixAttest => requests.add(&pkixattest::extension_requests()),
+        }
+    }
+    requests
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +86,7 @@ pub trait AttestationFormat {
     */
 }
 
+#[derive(Clone, Debug)]
 pub enum SupportedEncoding {
     Raw,
     Der,
@@ -68,15 +94,38 @@ pub enum SupportedEncoding {
     Cbor,
 }
 
-impl fmt::Display for SupportedEncoding {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match *self {
-            SupportedEncoding::Raw => write!(f, "{}", "Raw"),
-            SupportedEncoding::Der => write!(f, "{}", "DER"),
-            SupportedEncoding::Json => write!(f, "{}", "JSON"),
-            SupportedEncoding::Cbor => write!(f, "{}", "CBOR"),
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Claim {
+    pub t: ClaimType,
+    pub v: ClaimValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaimType {
+    String(String),
+    BinTag(Vec<u8>),
+    PkixClaim(rasn::types::ObjectIdentifier),
+    PkixElement(pkixattest::Element), // this is not right. Needs something that holds a list of claims.
+}
+
+/// General abstract data types supported by attestation formats.
+/// Not all types will be supported by all
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaimValue {
+    String(String),
+    Bytes(Vec<u8>),
+    Bool(bool),
+    Int(i64),
+
+    /// unix time -- is there a more rust-native way to handle time?
+    Time(u64),
+
+    Array(Vec<ClaimValue>),
+
+    /// A measurement value of NULL means that this measurement carries no value;
+    /// IE it is a flag.
+    /// The exact semantic will vary depending on the format being encoded.
+    Null,
 }
 
 pub struct FormatMetadata<'a> {
@@ -94,27 +143,11 @@ pub struct FormatMetadata<'a> {
 pub enum FormatError {
     FormatNotSupportedError,
     EncodingError(String),
+    PkixAttestError(PkixAttestErrorCode),
 }
 
-/** TESTS **/
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// This is really just for my learning how to code / decode DER.
-    #[test]
-    fn supported_format_display() {
-        let raw = SupportedEncoding::Raw;
-        assert_eq!(format!("{}", raw), "Raw");
-
-        let der = SupportedEncoding::Der;
-        assert_eq!(format!("{}", der), "DER");
-
-        let json = SupportedEncoding::Json;
-        assert_eq!(format!("{}", json), "JSON");
-
-        let cbor = SupportedEncoding::Cbor;
-        assert_eq!(format!("{}", cbor), "CBOR");
+impl From<PkixAttestErrorCode> for FormatError {
+    fn from(error: PkixAttestErrorCode) -> Self {
+        Self::PkixAttestError(error)
     }
 }

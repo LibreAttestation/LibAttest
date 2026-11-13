@@ -5,12 +5,55 @@
 #![allow(unused_variables)]
 
 use attest::formats;
-use clap::ArgAction;
 use clap::{Parser, Subcommand, ValueEnum};
 
 mod attest_cmd;
+mod create_ak_cmd;
 mod hsm_sim;
 mod verify_cmd;
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum SigAlg {
+    Mldsa44,
+    Mldsa65,
+    Mldsa87,
+}
+
+impl From<SigAlg> for attest::SigningAlg {
+    fn from(alg: SigAlg) -> Self {
+        match alg {
+            SigAlg::Mldsa44 => attest::SigningAlg::MlDsa44,
+            SigAlg::Mldsa65 => attest::SigningAlg::MlDsa65,
+            SigAlg::Mldsa87 => attest::SigningAlg::MlDsa87,
+        }
+    }
+}
+
+#[derive(ValueEnum, Clone, Debug)]
+enum AvailableSims {
+    HsmSim,
+}
+
+#[derive(ValueEnum, Clone, Debug)]
+enum SupportedFormat {
+    PlainJSON,
+    PkixAttest,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum OutputEncoding {
+    Raw,
+    Hex,
+    Base64,
+}
+
+fn map_format(format: &Option<SupportedFormat>) -> Option<formats::SupportedFormat> {
+    match format {
+        None => None,
+        Some(SupportedFormat::PlainJSON) => Some(formats::SupportedFormat::PlainJSON),
+        Some(SupportedFormat::PkixAttest) => Some(formats::SupportedFormat::PkixAttest),
+    }
+}
 
 #[derive(Parser)]
 #[command(version, about, long_about=None, arg_required_else_help=true)]
@@ -33,15 +76,68 @@ enum Subcommands {
 
         #[arg(short, long)]
         /// File from which to read the JSON input. Accepts relative paths.
-        infile: Option<String>,
+        in_file: Option<String>,
 
         #[arg(short, long)]
-        /// Output fomat.
+        /// Output format.
         format: Option<SupportedFormat>,
 
         #[arg(short, long)]
-        /// Outputs additional details.
+        /// Outputs additional details to stderr.
         verbose: bool,
+
+        #[arg(long)]
+        /// Do not perform the signing step, instead output the to-be-signed structure that would have been signed.
+        /// This is intended for debugging or chaining to an external signing service.
+        /// Any provided key or certificate inputs are ignored.
+        tbs_only: bool,
+
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "", action = clap::ArgAction::Append)]
+        /// Starts a signer group. Each group takes the --sig-alg, --ak-key, --ak-cert-file, --key-id
+        /// and --cert-chain-file options that follow it, up to the next --signer. Every group needs
+        /// --ak-key and one of --sig-alg or --ak-cert-file; groups get no default key or certificate. Do not mix grouped and
+        /// ungrouped signer options. Without any --signer, a single signer is configured by the
+        /// ungrouped options.
+        signer: Vec<String>,
+
+        #[arg(long)]
+        /// Signature algorithm of the signer's key (a raw private key does not identify its parameter
+        /// set). Mutually exclusive with --ak-cert-file, whose certificate determines the algorithm;
+        /// every signer needs one of the two.
+        sig_alg: Vec<SigAlg>,
+
+        #[arg(long)]
+        /// File holding the signer's raw ML-DSA private key (32-byte seed or full key). For the
+        /// ungrouped signer this defaults to ./ak.priv (create it with `attesttool attest create-ak`).
+        ak_key: Vec<String>,
+
+        #[arg(long)]
+        /// The signer's AK certificate (a single DER or PEM certificate), checked against the key. For
+        /// the ungrouped signer, ./ak.crt is used when present and neither this nor --sig-alg is given. A
+        /// certificate that conflicts with the key (or, with several signers, with the other signers'
+        /// subjects) is an error.
+        ak_cert_file: Vec<String>,
+
+        #[arg(long)]
+        /// File of supporting certificates (DER certificate, PEM certificate or PEM bundle) included as
+        /// intermediate certificates. May be repeated; belongs to the current signer.
+        cert_chain_file: Vec<String>,
+
+        #[arg(long)]
+        /// Key ID of the signer as hexadecimal (case-insensitive, e.g. 00A1fF), included in the signer
+        /// identifier. At most once per signer. Suppresses the derived SPKI, not the certificate.
+        key_id: Vec<String>,
+
+        #[arg(short = 'x', conflicts_with = "base64")]
+        /// Encode the output as lowercase hexadecimal.
+        hex: bool,
+
+        #[arg(short = 'b', conflicts_with = "hex")]
+        /// Encode the output as Base64.
+        base64: bool,
+
+        #[command(subcommand)]
+        command: Option<AttestCommands>,
     },
 
     /// Perform Verifier actions
@@ -56,39 +152,145 @@ enum Subcommands {
     },
 }
 
-#[derive(ValueEnum, Clone, Debug)]
-enum AvailableSims {
-    HsmSim,
+#[derive(Subcommand)]
+enum AttestCommands {
+    /// Create an attestation key (AK) and either a signed CSR or, with --create-test-ca, a test CA and AK
+    /// certificate. Writes ./ak.priv (unless --priv-key-file is given) and either ./ak.csr, or
+    /// ./ca.priv, ./ca.crt and ./ak.crt. Certificates and the CSR are DER. For testing only.
+    CreateAk {
+        #[arg(long, default_value = "mldsa44")]
+        /// Signature algorithm of the AK (and CA).
+        sig_alg: SigAlg,
+
+        #[arg(long)]
+        /// Existing raw private key (seed or full key) to use instead of generating one. It is
+        /// never modified and no ak.priv is written.
+        priv_key_file: Option<String>,
+
+        #[arg(long, default_value = "CN=Attestation Key")]
+        /// RFC 4514 distinguished name of the AK.
+        ak_dn: String,
+
+        #[arg(long)]
+        /// For development testing only: issue ak.crt from a newly generated, untrusted test CA instead
+        /// of creating a CSR.
+        create_test_ca: bool,
+
+        #[arg(long, default_value = "CN=TEST CA -- DO NOT TRUST")]
+        /// RFC 4514 distinguished name of the test CA (with --create-test-ca).
+        ca_dn: String,
+
+        #[arg(long)]
+        /// Select the PKIX attestation AK certificate profile (KU/EKU extensions). May be combined
+        /// with future profile flags.
+        pkix_attest: bool,
+
+        #[arg(long)]
+        /// Replace existing output files.
+        force: bool,
+    },
 }
 
-#[derive(ValueEnum, Clone, Debug)]
-enum SupportedFormat {
-    PlainJSON,
-    // PkixAttest,
-}
-
-fn map_format(format: &Option<SupportedFormat>) -> Option<crate::formats::SupportedFormat> {
-    match format {
-        None => None,
-        Some(SupportedFormat::PlainJSON) => Some(crate::formats::SupportedFormat::PlainJSON),
+/// Collects the signer-related options of `attest` in command-line order.
+fn signer_events(m: &clap::ArgMatches) -> Vec<attest_cmd::Opt> {
+    use attest_cmd::Opt;
+    let mut events: Vec<(usize, Opt)> = Vec::new();
+    fn indices(m: &clap::ArgMatches, id: &str) -> Vec<usize> {
+        m.indices_of(id).map(|i| i.collect()).unwrap_or_default()
     }
+    for i in indices(m, "signer") {
+        events.push((i, Opt::Signer));
+    }
+    if let Some(vals) = m.get_many::<SigAlg>("sig_alg") {
+        for (i, v) in indices(m, "sig_alg").into_iter().zip(vals) {
+            events.push((i, Opt::SigAlg((*v).into())));
+        }
+    }
+    let strings: [(&str, fn(String) -> Opt); 4] = [
+        ("ak_key", Opt::AkKey),
+        ("ak_cert_file", Opt::AkCertFile),
+        ("cert_chain_file", Opt::CertChainFile),
+        ("key_id", Opt::KeyId),
+    ];
+    for (id, make) in strings {
+        if let Some(vals) = m.get_many::<String>(id) {
+            for (i, v) in indices(m, id).into_iter().zip(vals) {
+                events.push((i, make(v.clone())));
+            }
+        }
+    }
+    events.sort_by_key(|(i, _)| *i);
+    events.into_iter().map(|(_, e)| e).collect()
 }
 
 fn main() {
-    let cli = Cli::parse();
+    use clap::{CommandFactory, FromArgMatches};
+    let matches = Cli::command().get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
 
     match &cli.subcommands {
         Some(Subcommands::Attest {
+            command:
+                Some(AttestCommands::CreateAk {
+                    sig_alg,
+                    priv_key_file,
+                    ak_dn,
+                    create_test_ca,
+                    ca_dn,
+                    pkix_attest,
+                    force,
+                }),
+            ..
+        }) => {
+            let mut profiles = Vec::new();
+            if *pkix_attest {
+                profiles.push(formats::FormatProfile::PkixAttest);
+            }
+            let opts = create_ak_cmd::CreateAkOptions {
+                alg: (*sig_alg).into(),
+                priv_key_file: priv_key_file.clone(),
+                ak_dn: ak_dn.clone(),
+                create_test_ca: *create_test_ca,
+                ca_dn: ca_dn.clone(),
+                profiles,
+                force: *force,
+            };
+            if let Err(e) = create_ak_cmd::create_ak(&opts) {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        }
+
+        Some(Subcommands::Attest {
             sim,
-            infile,
+            in_file,
             format,
             verbose,
+            hex,
+            base64,
+            tbs_only,
+            ..
         }) => {
+            let output_encoding = if *hex {
+                OutputEncoding::Hex
+            } else if *base64 {
+                OutputEncoding::Base64
+            } else {
+                OutputEncoding::Raw
+            };
+
+            let signing = attest_cmd::SigningOptions {
+                tbs_only: *tbs_only,
+                events: matches
+                    .subcommand_matches("attest")
+                    .map(signer_events)
+                    .unwrap_or_default(),
+            };
             // If a sim was specified, then run that before processing any input.
             if let Some(sim) = sim {
-                attest_cmd::perform_sim(sim, map_format(format), verbose);
+                attest_cmd::perform_sim(sim, map_format(format), *verbose, output_encoding, signing);
             } else {
-                attest_cmd::parse_input(infile, map_format(format), verbose);
+                attest_cmd::parse_input(in_file, map_format(format), *verbose, output_encoding, signing);
             }
         }
 

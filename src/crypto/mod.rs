@@ -1,0 +1,189 @@
+//! Cryptographic algorithms and X.509 operations.
+//!
+//! This module is the *only* place in the crate that touches a cryptographic or X.509 backend
+//! (currently Bouncy Castle for ML-DSA and randomness, and RustCrypto's `x509-cert` for
+//! certificates and CSRs). Everything outside of it works with the backend-independent types and
+//! traits defined here ([`Signer`], [`SigningKey`], [`Certificate`], [`ExtensionRequests`]) and with
+//! complete DER encodings. Replacing a backend therefore requires no changes outside `src/crypto`.
+//!
+//! The crypto layer knows nothing about PKIX Evidence or any other attestation format. Formats
+//! declare the extensions they need as plain data ([`ExtensionRequests`]) and consume the DER
+//! produced here.
+
+mod mldsa;
+mod x509;
+
+pub use mldsa::SigningKey;
+pub use x509::{Certificate, create_test_ca_certificate, create_csr, issue_certificate, parse_certificates};
+
+use std::fmt;
+
+/// A supported signature algorithm. ML-DSA is used in its randomized pure form with an empty context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SigningAlg {
+    MlDsa44,
+    MlDsa65,
+    MlDsa87,
+}
+
+impl SigningAlg {
+    /// Arcs of the algorithm's object identifier.
+    pub fn oid_arcs(&self) -> &'static [u32] {
+        match self {
+            SigningAlg::MlDsa44 => &[2, 16, 840, 1, 101, 3, 4, 3, 17],
+            SigningAlg::MlDsa65 => &[2, 16, 840, 1, 101, 3, 4, 3, 18],
+            SigningAlg::MlDsa87 => &[2, 16, 840, 1, 101, 3, 4, 3, 19],
+        }
+    }
+
+    /// The algorithm's object identifier in dotted notation.
+    pub fn oid(&self) -> String {
+        self.oid_arcs().iter().map(u32::to_string).collect::<Vec<_>>().join(".")
+    }
+
+    /// The algorithm with the given dotted-notation object identifier, if supported.
+    pub fn from_oid(oid: &str) -> Option<SigningAlg> {
+        [SigningAlg::MlDsa44, SigningAlg::MlDsa65, SigningAlg::MlDsa87]
+            .into_iter()
+            .find(|alg| alg.oid() == oid)
+    }
+}
+
+/// Where the signature algorithm of an imported key comes from. The two sources are mutually
+/// exclusive by construction: either the caller names the algorithm, or it is taken from the
+/// AK certificate.
+#[derive(Debug, Clone, Copy)]
+pub enum AlgSource<'a> {
+    Explicit(SigningAlg),
+    FromCertificate(&'a Certificate),
+}
+
+impl AlgSource<'_> {
+    pub fn resolve(&self) -> Result<SigningAlg, CryptoError> {
+        match self {
+            AlgSource::Explicit(alg) => Ok(*alg),
+            AlgSource::FromCertificate(cert) => cert.signing_alg(),
+        }
+    }
+}
+
+impl fmt::Display for SigningAlg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            SigningAlg::MlDsa44 => "ML-DSA-44",
+            SigningAlg::MlDsa65 => "ML-DSA-65",
+            SigningAlg::MlDsa87 => "ML-DSA-87",
+        })
+    }
+}
+
+/// Errors from the crypto layer. Messages never contain secret material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CryptoError {
+    InvalidKeyLength { algorithm: SigningAlg, actual_length: usize },
+    InvalidPrivateKey,
+    KeyGeneration(String),
+    Signing(String),
+    /// Entropy / random number generator failure.
+    Randomness(String),
+    Encoding(String),
+    /// Malformed, non-canonical or otherwise unacceptable certificate input.
+    InvalidCertificate(String),
+    InvalidDistinguishedName(String),
+    /// The certificate's public-key algorithm is not a supported signature algorithm.
+    UnsupportedCertificateAlgorithm(String),
+    /// Two subject names could not be compared safely; this is not a match and not a mismatch.
+    DnComparison(String),
+    /// The certificate's public-key algorithm differs from the signing key's.
+    CertificateAlgorithmMismatch,
+    /// The certificate's public key is not the signing key's public key.
+    CertificateKeyMismatch,
+    /// The comparison could not be completed, so it fails closed.
+    CertificateKeyComparison(String),
+}
+
+impl fmt::Display for CryptoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidKeyLength { algorithm, actual_length } => {
+                write!(f, "invalid {algorithm} private-key length: {actual_length}")
+            }
+            Self::InvalidPrivateKey => f.write_str("invalid ML-DSA private key"),
+            Self::KeyGeneration(e) => write!(f, "key generation failed: {e}"),
+            Self::Signing(e) => write!(f, "signing failed: {e}"),
+            Self::Randomness(e) => write!(f, "random number generation failed: {e}"),
+            Self::Encoding(e) => write!(f, "encoding failed: {e}"),
+            Self::InvalidCertificate(e) => write!(f, "invalid certificate: {e}"),
+            Self::InvalidDistinguishedName(e) => write!(f, "invalid distinguished name: {e}"),
+            Self::UnsupportedCertificateAlgorithm(oid) => {
+                write!(f, "the certificate's public-key algorithm {oid} is not supported")
+            }
+            Self::DnComparison(e) => write!(f, "cannot compare distinguished names: {e}"),
+            Self::CertificateAlgorithmMismatch => {
+                f.write_str("the certificate's public-key algorithm does not match the signing key")
+            }
+            Self::CertificateKeyMismatch => f.write_str("the certificate's public key does not match the signing key"),
+            Self::CertificateKeyComparison(e) => write!(f, "cannot compare certificate and signing key: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for CryptoError {}
+
+/// A backend-independent signer. Implemented by [`SigningKey`]; tests may supply their own.
+pub trait Signer {
+    fn algorithm(&self) -> SigningAlg;
+
+    /// Complete DER `AlgorithmIdentifier` used for signatures made by this signer.
+    fn algorithm_identifier_der(&self) -> Vec<u8>;
+
+    /// Complete canonical DER `SubjectPublicKeyInfo` of the matching public key.
+    fn subject_public_key_info_der(&self) -> Result<Vec<u8>, CryptoError>;
+
+    /// Sign `message`; the result is the raw signature value.
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CryptoError>;
+}
+
+/// Key usage bits that a format may request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyUsageBit {
+    DigitalSignature,
+    KeyCertSign,
+}
+
+/// Backend-independent description of the extensions a format requires of a CSR or issued certificate.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtensionRequests {
+    pub key_usage: Vec<KeyUsageBit>,
+    /// Extended key usage OIDs in dotted notation.
+    pub extended_key_usage: Vec<String>,
+    /// Whether the extended key usage extension is marked critical.
+    pub extended_key_usage_critical: bool,
+}
+
+impl ExtensionRequests {
+    pub fn is_empty(&self) -> bool {
+        self.key_usage.is_empty() && self.extended_key_usage.is_empty()
+    }
+
+    /// Adds the requests of `other`, never duplicating a key usage bit or EKU.
+    pub fn add(&mut self, other: &ExtensionRequests) {
+        for bit in &other.key_usage {
+            if !self.key_usage.contains(bit) {
+                self.key_usage.push(*bit);
+            }
+        }
+        for oid in &other.extended_key_usage {
+            if !self.extended_key_usage.contains(oid) {
+                self.extended_key_usage.push(oid.clone());
+            }
+        }
+        self.extended_key_usage_critical |= other.extended_key_usage_critical;
+    }
+}
+
+/// Default validity of locally created test certificates.
+pub const DEFAULT_VALIDITY_DAYS: u32 = 30;
+
+#[cfg(test)]
+mod tests;

@@ -68,49 +68,59 @@ the rest of the code.
   explicit algorithm for each PKIX signer, including full keys: a 32-byte seed
   does not identify its ML-DSA parameter set. Add `--ak-file` for an AK private
   key, `--ak-cert-file` for its certificate, and repeatable `--cert-chain-file`
-  for its optional supporting certificates. A bad explicit path is an error,
-  never a reason to fall back. The certificate-free signer identifier policy
-  remains open in section 5.
+  for its optional supporting certificates. Add `--key-id` as a singleton
+  per-signer option and reject repeats. Decode it as case-insensitive
+  hexadecimal into the exact octets, retaining leading zeros; reject empty,
+  odd-length, or non-hexadecimal input before writing output. An invalid explicit
+  key or certificate path is an error, never a reason to fall back. A provided
+  `--key-id` supplies the key ID and suppresses only the derived SPKI; an
+  available AK certificate is still included, as specified in section 5.
 - Preserve the convenient ungrouped single-signer form: if `--ak-file` is
   omitted, look for `./ak.priv`, reporting an actionable error pointing to
   `attesttool attester create-ak` if it is missing. Load an explicitly supplied
-  AK certificate or, if none was specified, `./ak.cert` when present; its
-  absence alone is not an error. Repeated chain files belong to this signer.
-- For multiple signers, propose a repeatable `--signer` group marker. Each
+  AK certificate or, if none was specified, `./ak.crt` when present; its
+  absence alone is not an error. Apply this certificate loading and discovery
+  regardless of whether `--key-id` is provided. Include any loaded certificate
+  alongside the key ID and apply the certificate checks in section 5. Repeated
+  chain files belong to this signer.
+- For multiple signers, use a repeatable `--signer` group marker. Each
   marker starts a signer whose following `--sig-alg`, `--ak-file`, optional
-  `--ak-cert-file`, and zero or more `--cert-chain-file` options apply until
-  the next marker. Require an explicit algorithm and key file in every group;
-  do not apply the single-signer key or certificate defaults to groups. Allow
-  one explicit group as well as many, reject an empty group, repeated singleton
-  options within a group, or signer-specific options before the first marker
-  in grouped mode. Do not mix grouped and ungrouped signer options. Parse
-  occurrences in command-line order, including `--option=value`, rather than
-  zipping independent lists or associating certificates by their positions.
+  `--ak-cert-file`, optional `--key-id`, and zero or more `--cert-chain-file`
+  options apply until the next marker. Require an explicit algorithm and key
+  file in every group; do not apply the single-signer key or certificate
+  defaults to groups. Allow one explicit group as well as many, reject an empty
+  group, repeated singleton options within a group, or signer-specific options
+  before the first marker in grouped mode. Do not mix grouped and ungrouped
+  signer options. Parse occurrences in command-line order, including
+  `--option=value`, rather than zipping independent lists or associating
+  certificates by their positions.
   For example:
 
   ```sh
   attesttool attest --sim hsm-sim --format pkix-attest \
     --signer --sig-alg ml-dsa-44 --ak-file first.priv \
-    --ak-cert-file first.cert --cert-chain-file first-chain.pem \
+    --ak-cert-file first.crt --cert-chain-file first-chain.pem \
     --signer --sig-alg ml-dsa-65 --ak-file second.priv \
-    --ak-cert-file second.cert --cert-chain-file second-chain.pem
+    --ak-cert-file second.crt --key-id 00A1fF \
+    --cert-chain-file second-chain.pem
   ```
+
+  The second signer demonstrates that `--key-id` suppresses derived SPKI but
+  coexists with the supplied certificate; its identifier carries both the
+  decoded key-ID octets and certificate, and no derived SPKI.
 
   Global options may appear between signer options without changing the current
   group. Ignore signing options for `plain-json`, which has no signing
   implementation; `--output-tbs` does not load signing inputs. Document the
   grouping, defaults, and examples in CLI help and documentation.
 
-//TODO: Is the proposed repeatable `--signer` marker and per-group option
-// syntax acceptable, including requiring explicit key paths in grouped mode?
-
 - Accept a single DER or PEM certificate as the AK certificate. Accept DER
   certificates, single PEM certificates, and PEM bundles in each chain file;
   combine the certificates from repeatable options. Reject malformed input,
   unrelated PEM blocks, and multiple certificates in the AK certificate file
   rather than silently selecting or discarding data. Detect formats by content,
-  not filename; generated certificate files are DER even when named `.crt` or
-  `.cert`.
+  not filename; generated certificate files use the `.crt` extension and
+  contain DER, but explicit certificate paths are not restricted by extension.
 - Add `--output-tbs` as an explicit PKIX debugging mode that outputs unsigned
   DER `TbsEvidence`, not signed `Evidence`. It uses the validated TBS path
   and calls
@@ -151,10 +161,6 @@ the rest of the code.
   changing the interpretation of unrelated claims or silently replacing an
   invalid supplied `iat` with an automatic timestamp.
 
-//TODO: `create-ak --create-ca` writes `./ak.crt`, while the planned `attest`
-// default is `./ak.cert`. Should `attest` also discover `./ak.crt`, and which
-// file should take precedence when both exist?
-
 ## 2. CLI: AK and CSR creation
 
 - Add `attesttool attester create-ak` (clap's kebab-case spelling of
@@ -176,7 +182,7 @@ the rest of the code.
 - Without `--create-ca`, output a signed `./ak.csr` in raw DER. With
   `--create-ca`, do not create a CSR: generate a separate CA keypair with the
   selected algorithm, write its raw full private key to `./ca.priv` and its
-  self-signed certificate to `./ca.cert`, and issue `./ak.crt` for the AK.
+  self-signed certificate to `./ca.crt`, and issue `./ak.crt` for the AK.
   Both certificate files are raw DER. An unrelated pre-existing `ak.csr` is
   not deleted in CA mode; likewise, non-output files are not changed.
 - Unless `--force` is supplied, an existing intended output is an error with
@@ -204,13 +210,18 @@ the rest of the code.
   replacing the crypto or X.509 backend requires no changes outside
   `src/crypto`; explain this goal in a module doc comment in its `mod.rs`.
 - Define backend-independent traits and data contracts for key generation and
-  import, signing, public-key/SPKI access, CSR and certificate creation, and
-  certificate parsing/DER conversion as needed. Keep Bouncy Castle and
-  RustCrypto types inside their implementations rather than requiring them in
-  new `Attester`, CLI, or format-facing APIs. Support the selected algorithm,
-  signing errors, requested extensions, and complete DER through the boundary;
-  do not expose private-key bytes unnecessarily. Let the PKIX Evidence adapter
-  consume these contracts rather than implement ML-DSA or X.509 operations.
+  import, signing, public-key/SPKI derivation and access, CSR and certificate
+  creation, and certificate parsing/DER conversion as needed. For every
+  supported import, including seed and full-key inputs for all three ML-DSA
+  sets, derive the public key and expose its complete canonical DER
+  `SubjectPublicKeyInfo`. Keep Bouncy Castle and RustCrypto types inside their
+  implementations rather than requiring them in new `Attester`, CLI, or
+  format-facing APIs. Support the selected algorithm, signing errors, requested
+  extensions, and complete DER through the boundary; do not expose private-key
+  bytes unnecessarily. The PKIX adapter decodes the SPKI DER into
+  `rasn_pkix::SubjectPublicKeyInfo`; do not wrap the SPKI in an OCTET STRING.
+  Let the PKIX Evidence adapter consume these contracts rather than implement
+  ML-DSA or X.509 operations.
 - Represent draft-08 PKIX ASN.1 in the format module using the `rasn-pkix`
   wire types. Use a small PKIX adapter as needed to translate the
   backend-independent signer's algorithm identifier into the PKIX type and
@@ -311,20 +322,24 @@ the rest of the code.
 
   ```rust
   Attester::sign(self, format, key: &SigningKey,
-      ak_cert: Option<&Certificate>, ak_cert_chain: Option<&[&Certificate]>)
+      ak_cert: Option<&Certificate>, ak_cert_chain: Option<&[&Certificate]>,
+      key_id: Option<&[u8]>)
       -> Result<SignedAttestation, SignFailure>;
   SignedAttestation::sign(&mut self, key: &SigningKey,
-      ak_cert: Option<&Certificate>, ak_cert_chain: Option<&[&Certificate]>)
+      ak_cert: Option<&Certificate>, ak_cert_chain: Option<&[&Certificate]>,
+      key_id: Option<&[u8]>)
       -> Result<(), SigningError>;
   SignedAttestation::encode(&self) -> Result<Vec<u8>, FormatError>;
   SignedAttestation::remove_signature(self) -> Attester;
   ```
 
   Use the backend-independent `src/crypto` key and certificate contracts.
-  Borrow the key and certificates only for each signing call; do not clone or
-  retain the private key or retain borrowed references. The signed result may
-  own copies of public certificate data. Propagate structured errors without
-  hard-coding ML-DSA or an X.509 backend into the Evidence builder.
+  Borrow the key, certificates, and optional key-ID bytes only for each signing
+  call; do not clone or retain the private key or retain borrowed references.
+  The signed result may own copies of public certificate data and must own any
+  key-ID bytes stored in the ASN.1 `keyId` OCTET STRING. Propagate structured
+  errors without hard-coding ML-DSA or an X.509 backend into the Evidence
+  builder.
 - On successful first signing, freeze the claims, selected format, automatic
   timestamp, and exact TBS DER in the signed state. Expose no claim mutation
   API or mutable access to the frozen signed data. First-sign failure returns
@@ -342,18 +357,33 @@ the rest of the code.
   signing call instead of silently replacing its signature; `plain-json`
   remains unsigned and must reject signing.
 - [Draft-08 §§5 and 6.4](https://datatracker.ietf.org/doc/html/draft-ietf-rats-pkix-key-attestation-08)
-  require at least one signer identifier: a certificate,
-  `subjectPublicKeyInfo` (SPKI), or `keyId`. Section 5 encourages certificate
-  and SPKI identifiers; a `keyId` without either requires out-of-band public-key
-  resolution. Section 6.4 prefers certificate-based identification for PKIX
-  deployments. These are the draft's permitted forms and preferences, not a
-  mandate that the library implement every form. Without an AK certificate,
-  the library's choice remains open:
+  permit a signer identifier to carry a certificate, `subjectPublicKeyInfo`
+  (SPKI), and/or `keyId`, with at least one identifier present. A key ID does
+  not require a certificate, and a certificate and key ID may coexist. For
+  each signing call, include the exact supplied `key_id` bytes in
+  `SignerIdentifier.keyId` when present. Reject an empty supplied key ID before
+  invoking the signer, even when a certificate is present; do not treat it as
+  an omitted key ID or fall back to another identifier. On first-sign failure,
+  return the original unchanged Attester; on append failure, leave the signed
+  state unchanged. Also include the supplied or selected AK certificate when
+  present; the key ID suppresses only a derived SPKI, not the certificate. If
+  no key ID is supplied, include the certificate when available; derive and
+  include the complete SPKI only when neither a key ID nor certificate is
+  available. Apply these four combinations independently to each signer,
+  including every appended signature. Do not require a key ID to equal the
+  certificate's subject key identifier.
 
-  //TODO: Should certificate-free signing emit the public key's derived SPKI,
-  // or support a caller-provided key ID? SPKI is the simpler suggested default.
+  Section 5 describes key-ID resolution when no certificate or SPKI is
+  present, while §6.4 says a verifier must resolve every present key ID even
+  when another identifier is provided. Retain this wording difference and its
+  potential clarification question in
+  [draft-ambiguities.md](../draft-ambiguities.md). Public-key resolution,
+  signature verification, and certificate trust remain out of scope. A key ID
+  or SPKI is not itself a trust or identity assertion. CLI hex decoding is
+  case-insensitive, preserves leading zeros, and rejects empty, odd-length, or
+  non-hexadecimal input before output.
 
-- When an AK certificate is supplied, compare its public key and algorithm to
+- When an AK certificate is included in a signer identifier, compare its public key and algorithm to
   those derived from the signing key through `src/crypto` before invoking the
   signer. Reject a mismatch and fail closed if comparison is unsupported or
   indeterminate, with a meaningful error propagated through the library and
@@ -361,12 +391,14 @@ the rest of the code.
   failure, preserve all existing signed state. This key match is separate from
   the multiple-signer subject-DN rule below, signature verification, and
   certificate trust validation.
-- Multiple signing certificates must represent the same Attester identity
-  under [draft-08 §5](https://www.ietf.org/archive/id/draft-ietf-rats-pkix-key-attestation-08.txt);
+- Multiple signing certificates actually included in signer identifiers must
+  represent the same Attester identity under
+  [draft-08 §5](https://www.ietf.org/archive/id/draft-ietf-rats-pkix-key-attestation-08.txt);
   it describes the same subject DN with distinct SPKIs. Before signing or
-  appending, compare each supplied AK leaf certificate's subject with every
-  existing signing certificate subject using the `src/crypto` comparison
-  operation. Do not compare intermediate CA certificates. If subjects differ,
+  appending, compare the subject of each AK leaf certificate that will be
+  included with the subjects of all previously included signing certificates
+  using the `src/crypto` comparison operation. Do not compare intermediate CA
+  certificates. If subjects differ,
   return a dedicated `PkixAttestErrorCode::MultipleAKCertificateDNsMustMatch`
   (or an equivalently named PKIX error), preserving it through the library and
   CLI error paths and leaving the signed state unchanged. This check also applies
@@ -464,9 +496,17 @@ the rest of the code.
   profile-conflict policy.
 - Exercise CLI defaults and explicit flags: ML-DSA-44 default for `create-ak`,
   required signing algorithm, default and explicit AK key/certificate paths,
-  explicit missing-file errors, optional certificate absence, chain loading,
-  and ignored plain-JSON signing flags. Check dashed long names, help, and
-  nonzero exit status on errors.
+  explicit missing- and malformed-certificate errors even when `--key-id` is
+  supplied, optional certificate absence, chain loading, `--key-id` as a
+  per-signer singleton, and ignored plain-JSON signing flags. Check
+  case-insensitive hexadecimal decoding, exact octets including leading zeros,
+  and rejection of empty, odd-length, or non-hexadecimal input with a nonzero
+  status and empty stdout. Cover both simulator and JSON input paths, grouped
+  and ungrouped signing, and reject a repeated `--key-id` within a signer. In
+  ungrouped mode, cover explicit certificates and `./ak.crt` discovery with and
+  without `--key-id`; grouped signers use only explicitly supplied
+  certificates. Check dashed long names, help, and nonzero exit status on
+  errors.
 - Decode signed CLI output and `SignedAttestation::encode` output as
   `asn1::Evidence`, check the signer ID, optional intermediates, the fixed
   provisional element and claim OIDs from `pkixattest/oids.rs`, and expected
@@ -496,6 +536,34 @@ the rest of the code.
   partial Evidence; the key/certificate mismatch and DN mismatch must each be
   reported as such. Confirm TBS mode does not load signing inputs and plain
   JSON ignores signing inputs.
+- For all three ML-DSA sets and both seed and full-key inputs, exercise all four
+  signer-identifier combinations through direct library calls and the CLI:
+  key ID plus certificate (both present, no SPKI), key ID alone (no certificate
+  or SPKI), certificate alone (no key ID or SPKI), and neither supplied (the
+  derived SPKI alone). Confirm exact key-ID bytes, including leading zeros, and
+  do not require a key ID to equal the certificate's subject key identifier.
+  Retain certificate-free SPKI and key-ID coverage. For the CLI, exercise all
+  four combinations on both simulator and JSON input paths, with grouped and
+  ungrouped signers where applicable. Cover explicit certificates and
+  `./ak.crt` discovery for ungrouped signers, with and without a key ID; grouped
+  signers have no certificate default. Reject missing and malformed explicitly
+  named certificates with and without a key ID, through both input paths and
+  in grouped and ungrouped modes. Test case-insensitive hex such as `00A1fF`,
+  preserve its leading zero byte, and reject empty, odd-length, and
+  non-hexadecimal input without output. Check that `00` is a valid one-byte key
+  ID, not an empty key ID. In direct library calls, reject `Some(&[])` with
+  and without a certificate on both first signing and append, without invoking
+  the signer or changing the original Attester or signed state; `None` retains
+  the certificate/SPKI selection described above. In mixed groups, vary
+  `--key-id` positions and ensure it stays with its signer; reject a duplicate
+  within one signer. Verify that
+  matching and mismatched key/certificate pairs are checked when key IDs are
+  present. Check multiple-certificate subject-DN enforcement when each
+  certificate-bearing signer also supplies a key ID. A mismatched
+  key/certificate and differing certificate subject DNs must fail before
+  signing; cover failed first signing with the original Attester unchanged,
+  failed append with all signed state unchanged, and CLI failure without
+  partial output.
 - Sign PKIX Evidence multiple times with recording signers; check every block
   covers the same frozen TBS bytes and encoding is repeatable. Check previously
   supplied intermediates are preserved and exact-DER duplicates are omitted.
@@ -573,11 +641,15 @@ the rest of the code.
 - Smoke-test help and the implemented command paths: simulator and JSON input
   for `attest`, plain JSON, unsigned `--output-tbs`, and signed PKIX output
   using explicitly supplied generated keys and certificates, including a
-  representative two-signer invocation with matching AK subjects. Check success,
-  nonempty/appropriate output, raw versus `-x`/`-b` formatting, and a few
-  representative errors such as conflicting output flags, missing key files,
-  and mismatched AK subjects with no partial output. Do not compare independently
-  randomized signatures byte-for-byte.
+  representative two-signer invocation with matching AK subjects. Include a
+  `--key-id 00A1fF` smoke test with a valid AK certificate; check the decoded
+  key ID and certificate are both present and SPKI is absent from that signer
+  identifier. Also smoke-test the certificate-free derived-SPKI default.
+  Check success, nonempty/appropriate output, raw versus `-x`/`-b` formatting,
+  and representative errors such as conflicting output flags, missing key
+  files, invalid hex with no output, and mismatched included AK subjects with
+  no partial output. Do not compare independently randomized signatures
+  byte-for-byte.
 - Exercise `attester create-ak` in both CSR and local CA modes in separate
   temporary directories; check the expected output files and a representative
   overwrite refusal. In the default CSR mode, verify that no EKUs or other

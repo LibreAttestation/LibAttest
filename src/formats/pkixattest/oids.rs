@@ -1,6 +1,5 @@
 use crate::formats::eat;
 use rasn::prelude::{ObjectIdentifier, Oid};
-use std::ops::Deref;
 use std::sync::LazyLock;
 
 // MikeO: There has gotta be a more elegant way to do this with match expressions,
@@ -62,23 +61,6 @@ pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE_NAME: &str = "id-evidence-
 /// Replace this arc when the draft's TBDMOD3 value is assigned; it is not standardized.
 pub const PROVISIONAL_ID_EVIDENCE_ARC: u32 = 99999;
 
-/// Rebase a draft-defined OID onto a caller-selected `id-evidence` root.
-pub fn rebase_oid(oid: &ObjectIdentifier, root: &ObjectIdentifier) -> Option<ObjectIdentifier> {
-    rebase_oid_between(oid, &ID_PKIX_EVIDENCE, root)
-}
-
-pub(super) fn rebase_oid_between(
-    oid: &ObjectIdentifier,
-    from: &ObjectIdentifier,
-    to: &ObjectIdentifier,
-) -> Option<ObjectIdentifier> {
-    if !super::valid_oid_arcs(from.as_ref()) || !super::valid_oid_arcs(to.as_ref()) {
-        return None;
-    }
-    let suffix = oid.as_ref().strip_prefix(from.as_ref())?;
-    let arcs = [to.as_ref(), suffix].concat();
-    Oid::new(&arcs).map(|oid| oid.to_owned())
-}
 
 pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
     match name.as_str() {

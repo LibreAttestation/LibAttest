@@ -69,9 +69,7 @@ pub(super) fn sign(
         OctetString::from(signature_value),
     );
     let evidence = asn1::Evidence::new(tbs, vec![signature_block], None);
-    evidence
-        .validate_with_oid_root(&builder.oid_root)
-        .map_err(SigningError::EvidenceValidation)?;
+    evidence.validate().map_err(SigningError::EvidenceValidation)?;
     Ok(evidence)
 }
 

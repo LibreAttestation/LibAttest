@@ -56,7 +56,7 @@ fn signs_exact_tbs_and_embeds_one_certificate_signer_block() {
     assert!(evidence.signatures[0].sid.certificate.is_some());
     assert!(evidence.signatures[0].sid.key_id.is_none());
     assert!(evidence.signatures[0].sid.subject_public_key_info.is_none());
-    assert_eq!(evidence.validate_with_oid_root(builder.oid_root()), Ok(()));
+    assert_eq!(evidence.validate(), Ok(()));
 
     let encoded = rasn::der::encode(&evidence).unwrap();
     let decoded: asn1::Evidence = rasn::der::decode(&encoded).unwrap();
@@ -64,11 +64,8 @@ fn signs_exact_tbs_and_embeds_one_certificate_signer_block() {
 }
 
 #[test]
-fn signing_uses_the_configured_oid_root() {
-    let root = rasn::prelude::Oid::new(&[1, 3, 6, 1, 4, 1, 32473, 99])
-        .unwrap()
-        .to_owned();
-    let mut builder = PkixAttest::with_oid_root(root.clone()).unwrap();
+fn signing_uses_fixed_oids_from_the_oids_module() {
+    let mut builder = PkixAttest::new();
     builder
         .add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("test-key".into())))
         .unwrap();
@@ -76,14 +73,14 @@ fn signing_uses_the_configured_oid_root() {
 
     let evidence = builder.sign(&signer, CERT_DER).unwrap();
 
-    assert_eq!(evidence.validate_with_oid_root(&root), Ok(()));
+    assert_eq!(evidence.validate(), Ok(()));
     assert_eq!(
         evidence.tbs.reported_elements[0].element_type,
-        oids::rebase_oid(&oids::ID_EVIDENCE_ELEMENT_KEY, &root).unwrap()
+        oids::ID_EVIDENCE_ELEMENT_KEY.clone()
     );
     assert_eq!(
         evidence.tbs.reported_elements[0].claims[0].claim_type,
-        oids::rebase_oid(&oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, &root).unwrap()
+        oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.clone()
     );
 }
 

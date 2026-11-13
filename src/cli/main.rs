@@ -5,7 +5,6 @@
 #![allow(unused_variables)]
 
 use attest::formats;
-use clap::ArgAction;
 use clap::{Parser, Subcommand, ValueEnum};
 
 mod attest_cmd;
@@ -42,10 +41,14 @@ enum Subcommands {
         #[arg(short, long)]
         /// Outputs additional details.
         verbose: bool,
-        
-        #[arg(short)]
-        /// Output in hex format.
-        x: bool,
+
+        #[arg(short = 'x', conflicts_with = "base64")]
+        /// Encode the output as lowercase hexadecimal.
+        hex: bool,
+
+        #[arg(short = 'b', conflicts_with = "hex")]
+        /// Encode the output as Base64.
+        base64: bool,
     },
 
     /// Perform Verifier actions
@@ -71,6 +74,13 @@ enum SupportedFormat {
     PkixAttest,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum OutputEncoding {
+    Raw,
+    Hex,
+    Base64,
+}
+
 fn map_format(format: &Option<SupportedFormat>) -> Option<formats::SupportedFormat> {
     match format {
         None => None,
@@ -88,13 +98,22 @@ fn main() {
             infile,
             format,
             verbose,
-            x,
+            hex,
+            base64,
         }) => {
+            let output_encoding = if *hex {
+                OutputEncoding::Hex
+            } else if *base64 {
+                OutputEncoding::Base64
+            } else {
+                OutputEncoding::Raw
+            };
+
             // If a sim was specified, then run that before processing any input.
             if let Some(sim) = sim {
-                attest_cmd::perform_sim(sim, map_format(format), *verbose, *x);
+                attest_cmd::perform_sim(sim, map_format(format), *verbose, output_encoding);
             } else {
-                attest_cmd::parse_input(infile, map_format(format), *verbose, *x);
+                attest_cmd::parse_input(infile, map_format(format), *verbose, output_encoding);
             }
         }
 

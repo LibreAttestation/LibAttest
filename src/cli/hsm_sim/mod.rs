@@ -3,12 +3,10 @@ use ::attest::attester::Attester;
 use attest::formats;
 use attest::formats::FormatError;
 
-
 mod hsm_sim_const_data {
     pub const HWMODEL_NAME: &str = "AttestTool HSM Simulator";
     pub const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
 }
-
 
 pub fn do_basic_attest(format: &formats::SupportedFormat) -> Result<Vec<u8>, FormatError> {
     let mut attester: Attester = Attester::new();
@@ -27,9 +25,7 @@ pub fn do_basic_attest(format: &formats::SupportedFormat) -> Result<Vec<u8>, For
     attester.encode(format)
 }
 
-pub fn do_pkix_attest() {
-    
-}
+pub fn do_pkix_attest() {}
 
 /// Make a self-signed root cert and AK cert.
 /// Just do it in memory so that it's unique to each invocation,

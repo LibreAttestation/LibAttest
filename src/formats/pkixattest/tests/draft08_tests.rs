@@ -363,17 +363,13 @@ fn complete_known_claim_catalog_matches_draft_08() {
 
 #[test]
 fn known_claim_aliases_resolve_and_encode_transaction_timestamp() {
-    let root = oid(&[1, 3, 6, 1, 4, 1, 32473, 99]);
-    let mut builder = PkixAttest::with_oid_root(root.clone()).unwrap();
+    let mut builder = PkixAttest::new();
     builder
         .add_claim_by_name(eat::EAT_IAT_NAME.into(), Some(ClaimValue::Time(0)))
         .unwrap();
 
     let claim = &builder.elements[0].claims[0];
-    assert_eq!(
-        claim.claim_type,
-        oids::rebase_oid(&oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP, &root).unwrap()
-    );
+    assert_eq!(claim.claim_type, oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP.clone());
     let mut expected_time = vec![0x18, 0x0f];
     expected_time.extend_from_slice(b"19700101000000Z");
     assert_eq!(claim.value.as_bytes(), expected_time);
@@ -452,8 +448,20 @@ fn eat_claim_names_match_draft_names_without_redundant_aliases() {
 }
 
 #[test]
-fn custom_claim_aliases_resolve_without_shadowing_canonical_names() {
+fn custom_claim_aliases_are_rejected_when_they_shadow_known_names() {
     let mut builder = PkixAttest::new();
+    let original_len = builder.known_claims.len();
+    let before = builder
+        .known_claims
+        .iter()
+        .map(|config| {
+            (
+                config.name.clone(),
+                config.alt_names.clone(),
+                config.oid.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
     let mut custom = builder
         .known_claims
         .iter()
@@ -461,7 +469,32 @@ fn custom_claim_aliases_resolve_without_shadowing_canonical_names() {
         .unwrap()
         .clone();
     custom.alt_names = vec!["key-alias".into(), "vendor".into()];
-    builder.add_known_claim_config(custom);
+    assert_eq!(
+        builder.add_known_claim_config(custom),
+        Err(PkixAttestErrorCode::DuplicateClaimName)
+    );
+    assert_eq!(builder.known_claims.len(), original_len);
+    let after = builder
+        .known_claims
+        .iter()
+        .map(|config| {
+            (
+                config.name.clone(),
+                config.alt_names.clone(),
+                config.oid.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(after, before);
+
+    let mut custom = builder
+        .known_claims
+        .iter()
+        .find(|config| config.name == "key_identifier")
+        .unwrap()
+        .clone();
+    custom.alt_names = vec!["key-alias".into()];
+    builder.add_known_claim_config(custom).unwrap();
 
     builder
         .add_claim_by_name("key-alias".into(), Some(ClaimValue::String("key".into())))
@@ -481,6 +514,120 @@ fn custom_claim_aliases_resolve_without_shadowing_canonical_names() {
     assert!(claims
         .iter()
         .any(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_PLATFORM_VENDOR));
+}
+
+#[test]
+#[allow(deprecated)]
+fn claim_config_registration_uses_shared_name_collision_checker() {
+    use super::known_claims::{has_duplicate_names, KNOWN_CLAIM_METADATA};
+
+    assert!(!has_duplicate_names(&["one", "Two"]));
+    assert!(has_duplicate_names(&["same", "same"]));
+    assert!(!has_duplicate_names(&["vendor", "Vendor"]));
+
+    let builder = PkixAttest::new();
+    assert_eq!(builder.known_claims.len(), KNOWN_CLAIM_METADATA.len());
+    for (config, metadata) in builder.known_claims.iter().zip(KNOWN_CLAIM_METADATA) {
+        assert_eq!(config.name, metadata.name);
+        assert_eq!(
+            config.alt_names,
+            metadata
+                .alt_names
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    let custom_config = |name: &str, suffix: u32, alt_names: &[&str]| {
+        let mut config = ClaimConfig::new(
+            name,
+            oid(&[1, 3, 6, 1, 4, 1, 55555, suffix]),
+            oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
+            ClaimValueType::Utf8String,
+            false,
+        );
+        config.alt_names = alt_names
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect();
+        config
+    };
+
+    let collisions = [
+        ("vendor", &[][..]),
+        ("new-claim", &["vendor"][..]),
+        ("iat", &[][..]),
+        ("new-claim", &["iat"][..]),
+        ("same", &["same"][..]),
+        ("new-claim", &["repeat", "repeat"][..]),
+    ];
+    for (index, (name, aliases)) in collisions.into_iter().enumerate() {
+        let mut builder = PkixAttest::new();
+        let original_len = builder.known_claims.len();
+        assert_eq!(
+            builder.add_known_claim_config(custom_config(name, index as u32 + 1, aliases)),
+            Err(PkixAttestErrorCode::DuplicateClaimName),
+            "{name} {aliases:?}"
+        );
+        assert_eq!(builder.known_claims.len(), original_len);
+    }
+
+    let mut case_sensitive = PkixAttest::new();
+    case_sensitive
+        .add_known_claim_config(custom_config("Vendor", 100, &[]))
+        .unwrap();
+
+    let mut existing_alias = PkixAttest::new();
+    existing_alias
+        .add_known_claim_config(custom_config("first", 101, &["shared"]))
+        .unwrap();
+    assert_eq!(
+        existing_alias.add_known_claim_config(custom_config("second", 102, &["shared"])),
+        Err(PkixAttestErrorCode::DuplicateClaimName)
+    );
+    assert_eq!(
+        existing_alias.add_known_attribute_config(custom_config("legacy", 103, &["vendor"])),
+        Err(PkixAttestErrorCode::DuplicateClaimName)
+    );
+}
+
+#[test]
+fn claim_config_replacement_is_collision_checked_before_mutation() {
+    let mut builder = PkixAttest::new();
+    let mut replacement = builder
+        .known_claims
+        .iter()
+        .find(|config| config.name == "key_identifier")
+        .unwrap()
+        .clone();
+    replacement.name = "renamed-key-identifier".into();
+    replacement.alt_names = vec!["renamed-key".into()];
+    builder.add_known_claim_config(replacement).unwrap();
+    assert!(super::known_claims::get_claim_config_by_name(&builder.known_claims, "renamed-key").is_some());
+
+    let before = builder
+        .known_claims
+        .iter()
+        .map(|config| (config.name.clone(), config.alt_names.clone(), config.oid.clone()))
+        .collect::<Vec<_>>();
+    let mut conflicting_replacement = builder
+        .known_claims
+        .iter()
+        .find(|config| config.name == "renamed-key-identifier")
+        .unwrap()
+        .clone();
+    conflicting_replacement.alt_names = vec!["vendor".into()];
+    assert_eq!(
+        builder.add_known_claim_config(conflicting_replacement),
+        Err(PkixAttestErrorCode::DuplicateClaimName)
+    );
+    let after = builder
+        .known_claims
+        .iter()
+        .map(|config| (config.name.clone(), config.alt_names.clone(), config.oid.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(after, before);
 }
 
 #[test]
@@ -515,30 +662,27 @@ fn claim_config_constructor_starts_without_alternate_names() {
 }
 
 #[test]
-fn configured_root_rebases_known_oids_and_validation() {
-    let root = oid(&[1, 3, 6, 1, 4, 1, 32473, 99]);
-    let mut builder = PkixAttest::with_oid_root(root.clone()).unwrap();
-    assert_eq!(builder.oid_root(), &root);
+fn known_oids_are_fixed_and_validation_uses_them() {
+    let mut builder = PkixAttest::new();
     builder
         .add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("key".into())))
         .unwrap();
     let tbs = builder.to_tbs_evidence().unwrap();
-    assert_eq!(
-        tbs.reported_elements[0].element_type,
-        oid(&[1, 3, 6, 1, 4, 1, 32473, 99, 0, 2])
-    );
+    assert_eq!(tbs.reported_elements[0].element_type, oids::ID_EVIDENCE_ELEMENT_KEY.clone());
     assert_eq!(
         tbs.reported_elements[0].claims[0].claim_type,
-        oid(&[1, 3, 6, 1, 4, 1, 32473, 99, 1, 2, 0])
+        oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.clone()
     );
-    assert_eq!(tbs.validate_with_oid_root(&root), Ok(()));
-    assert_eq!(
-        oids::rebase_oid(&oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, &root),
-        Some(tbs.reported_elements[0].claims[0].claim_type.clone())
-    );
-    assert_eq!(oids::rebase_oid(&oid(&[1, 2, 3]), &root), None);
+    assert_eq!(tbs.validate(), Ok(()));
 
-    let mut incomplete = PkixAttest::with_oid_root(root).unwrap();
+    let mut unknown_key_identifier = tbs.clone();
+    unknown_key_identifier.reported_elements[0].claims[0].claim_type = oid(&[1, 2, 3]);
+    assert_eq!(
+        unknown_key_identifier.validate(),
+        Err(asn1::EvidenceValidationError::MissingKeyIdentifier)
+    );
+
+    let mut incomplete = PkixAttest::new();
     incomplete
         .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true)))
         .unwrap();
@@ -546,10 +690,6 @@ fn configured_root_rebases_known_oids_and_validation() {
         incomplete.to_tbs_evidence(),
         Err(PkixAttestErrorCode::MissingKeyIdentifier)
     );
-    assert!(matches!(
-        PkixAttest::with_oid_root(oid(&[1])),
-        Err(PkixAttestErrorCode::InvalidObjectIdentifier)
-    ));
 }
 
 #[test]
@@ -590,7 +730,7 @@ fn renamed_api_and_legacy_aliases_refer_to_the_same_types_and_oids() {
             .find(|config| config.name == "key_identifier")
             .unwrap()
             .clone();
-        legacy_builder.add_known_attribute_config(claim_config);
+        legacy_builder.add_known_attribute_config(claim_config).unwrap();
         let mut entity = legacy_builder.new_entity_from_string("key".into()).unwrap();
         legacy_builder
             .add_attribute_to_entity(&mut entity, legacy_claim.clone())

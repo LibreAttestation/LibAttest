@@ -121,12 +121,9 @@ fn validate_claim_der(value_type: &ClaimValueType, value: &Any) -> bool {
     }
 }
 
-fn validate_tbs(tbs: &asn1::TbsEvidence, root: &ObjectIdentifier) -> Result<(), asn1::EvidenceValidationError> {
+fn validate_tbs(tbs: &asn1::TbsEvidence) -> Result<(), asn1::EvidenceValidationError> {
     use asn1::EvidenceValidationError as Error;
 
-    if !valid_oid_arcs(root.as_ref()) {
-        return Err(Error::InvalidObjectIdentifier);
-    }
     if tbs.version != Integer::from(1) {
         return Err(Error::UnsupportedVersion);
     }
@@ -134,11 +131,11 @@ fn validate_tbs(tbs: &asn1::TbsEvidence, root: &ObjectIdentifier) -> Result<(), 
         return Err(Error::NoReportedElements);
     }
 
-    let transaction = oids::rebase_oid(&oids::ID_EVIDENCE_ELEMENT_TRANSACTION, root).unwrap();
-    let platform = oids::rebase_oid(&oids::ID_EVIDENCE_ELEMENT_PLATFORM, root).unwrap();
-    let key = oids::rebase_oid(&oids::ID_EVIDENCE_ELEMENT_KEY, root).unwrap();
-    let identifier = oids::rebase_oid(&oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, root).unwrap();
-    let ak_spki = oids::rebase_oid(&oids::ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI, root).unwrap();
+    let transaction = oids::ID_EVIDENCE_ELEMENT_TRANSACTION.clone();
+    let platform = oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone();
+    let key = oids::ID_EVIDENCE_ELEMENT_KEY.clone();
+    let identifier = oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.clone();
+    let ak_spki = oids::ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI.clone();
     let mut singleton_elements = HashSet::new();
     let mut previous_key_identifiers = HashSet::new();
 
@@ -161,10 +158,10 @@ fn validate_tbs(tbs: &asn1::TbsEvidence, root: &ObjectIdentifier) -> Result<(), 
             if !valid_oid_arcs(claim.claim_type.as_ref()) {
                 return Err(Error::InvalidObjectIdentifier);
             }
-            let default_oid = oids::rebase_oid_between(&claim.claim_type, root, &oids::ID_PKIX_EVIDENCE);
-            let config = default_oid
-                .as_ref()
-                .and_then(|oid| KNOWN_CLAIMS.iter().find(|config| config.oid == *oid).copied());
+            let config = KNOWN_CLAIMS
+                .iter()
+                .find(|config| config.oid == claim.claim_type)
+                .copied();
             if let Some(config) = config {
                 if !validate_claim_der(&config.valuetype, &claim.value) {
                     return Err(Error::InvalidClaimValue);
@@ -251,9 +248,6 @@ pub type Entity = Element;
 pub struct PkixAttest {
     elements: Vec<Element>,
 
-    // todo: what is this and what is it for?
-    oid_root: ObjectIdentifier,
-
     // LazyLock so that
     known_elements: LazyLock<Vec<ElementConfig>>,
     known_claims: LazyLock<Vec<ClaimConfig>>,
@@ -270,7 +264,6 @@ impl PkixAttest {
     pub fn new() -> PkixAttest {
         PkixAttest {
             elements: Vec::new(),
-            oid_root: oids::ID_PKIX_EVIDENCE.clone(),
 
             // Provide a LazyLock that will load the statically known element types on first use.
             known_elements: LazyLock::new(|| {
@@ -294,27 +287,6 @@ impl PkixAttest {
         }
     }
 
-    /// Use an agreed `id-evidence` root instead of the provisional default.
-    pub fn with_oid_root(root: ObjectIdentifier) -> Result<Self, PkixAttestErrorCode> {
-        if !valid_oid_arcs(root.as_ref()) {
-            return Err(PkixAttestErrorCode::InvalidObjectIdentifier);
-        }
-        let mut builder = Self::new();
-        for element in builder.known_elements.iter_mut() {
-            element.oid = oids::rebase_oid(&element.oid, &root).expect("known element OID has the default root");
-        }
-        for claim in builder.known_claims.iter_mut() {
-            claim.oid = oids::rebase_oid(&claim.oid, &root).expect("known claim OID has the default root");
-            claim.element_type =
-                oids::rebase_oid(&claim.element_type, &root).expect("known element OID has the default root");
-        }
-        builder.oid_root = root;
-        Ok(builder)
-    }
-
-    pub fn oid_root(&self) -> &ObjectIdentifier {
-        &self.oid_root
-    }
 
     pub fn set_replace_if_dup(&mut self, replace_if_dup: bool) {
         self.replace_if_dup = replace_if_dup;
@@ -338,22 +310,34 @@ impl PkixAttest {
         self.add_known_element_config(entity_config);
     }
 
-    /// This is idempotent and will replace any known or custom Claim that
-    /// shares the same OID.
-    pub fn add_known_claim_config(&mut self, claim_config: ClaimConfig) {
-        match self.known_claims.iter().position(|e| e.oid == claim_config.oid) {
-            Some(index) => {
-                self.known_claims[index] = claim_config;
-            }
-            None => {
-                self.known_claims.push(claim_config);
-            }
+    /// Replaces a Claim config with the same OID or adds a new one, provided
+    /// that its canonical and alternate names are unique.
+    pub fn add_known_claim_config(&mut self, claim_config: ClaimConfig) -> Result<(), PkixAttestErrorCode> {
+        let replacing_index = self
+            .known_claims
+            .iter()
+            .position(|existing| existing.oid == claim_config.oid);
+        if known_claims::claim_config_names_collide(
+            &self.known_claims,
+            &claim_config,
+            replacing_index,
+        ) {
+            return Err(PkixAttestErrorCode::DuplicateClaimName);
         }
+
+        match replacing_index {
+            Some(index) => self.known_claims[index] = claim_config,
+            None => self.known_claims.push(claim_config),
+        }
+        Ok(())
     }
 
     #[deprecated(note = "use add_known_claim_config")]
-    pub fn add_known_attribute_config(&mut self, attribute_config: AttributeConfig) {
-        self.add_known_claim_config(attribute_config);
+    pub fn add_known_attribute_config(
+        &mut self,
+        attribute_config: AttributeConfig,
+    ) -> Result<(), PkixAttestErrorCode> {
+        self.add_known_claim_config(attribute_config)
     }
 
     /// Creates a new Element from the friendly name.
@@ -379,7 +363,6 @@ impl PkixAttest {
     ) -> Result<(), PkixAttestErrorCode> {
         Self::insert_claim_into_element(
             &self.known_claims,
-            &self.oid_root,
             element,
             claim,
             self.replace_if_dup || element.replace_if_dup,
@@ -388,7 +371,6 @@ impl PkixAttest {
 
     fn insert_claim_into_element(
         known_claims: &Vec<ClaimConfig>,
-        root: &ObjectIdentifier,
         element: &mut Element,
         claim: asn1::ReportedClaim,
         replace_if_dup: bool,
@@ -408,7 +390,7 @@ impl PkixAttest {
             return Err(PkixAttestErrorCode::InvalidDerValue);
         }
 
-        if oids::rebase_oid(&oids::ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI, root).as_ref() == Some(&claim.claim_type)
+        if claim.claim_type == oids::ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI.clone()
             && element
                 .claims
                 .iter()
@@ -516,13 +498,12 @@ impl PkixAttest {
 
         match self.elements.iter_mut().find(|e| e.oid == element_config.oid) {
             Some(element) => {
-                Self::insert_claim_into_element(&self.known_claims, &self.oid_root, element, claim, replace_if_dup)?
+                Self::insert_claim_into_element(&self.known_claims, element, claim, replace_if_dup)?
             }
             None => {
                 let mut element_to_add = Element::new_from_oid(element_config.oid.clone());
                 Self::insert_claim_into_element(
                     &self.known_claims,
-                    &self.oid_root,
                     &mut element_to_add,
                     claim,
                     replace_if_dup,
@@ -552,16 +533,10 @@ impl PkixAttest {
     ) -> Result<(), PkixAttestErrorCode> {
         let claim = asn1::ReportedClaim::new(claim_type, Any::new(der_value));
         if let Some(element) = self.elements.iter_mut().find(|element| element.oid == element_type) {
-            Self::insert_claim_into_element(&self.known_claims, &self.oid_root, element, claim, self.replace_if_dup)
+            Self::insert_claim_into_element(&self.known_claims, element, claim, self.replace_if_dup)
         } else {
             let mut element = Element::new_from_oid(element_type);
-            Self::insert_claim_into_element(
-                &self.known_claims,
-                &self.oid_root,
-                &mut element,
-                claim,
-                self.replace_if_dup,
-            )?;
+            Self::insert_claim_into_element(&self.known_claims, &mut element, claim, self.replace_if_dup)?;
             self.add_element(element)
         }
     }
@@ -579,7 +554,7 @@ impl PkixAttest {
             elements.push(asn1::ReportedElement::new(element.oid.clone(), element.claims.clone()));
         }
         let tbs = asn1::TbsEvidence::new(Integer::from(1), elements);
-        tbs.validate_with_oid_root(&self.oid_root)
+        tbs.validate()
             .map_err(|error| match error {
                 asn1::EvidenceValidationError::NoReportedElements => PkixAttestErrorCode::NoReportedElements,
                 asn1::EvidenceValidationError::EmptyElement => PkixAttestErrorCode::EmptyElement,
@@ -722,6 +697,9 @@ pub enum PkixAttestErrorCode {
 
     /// The Element or Claim type that you attempted to add already exists and duplicates are not allowed.
     DuplicateNotAllowed,
+
+    /// A Claim config's canonical or alternate name conflicts with another known Claim name.
+    DuplicateClaimName,
 
     #[deprecated(note = "use ClaimElementMismatch")]
     AttributeEntityMismatch,

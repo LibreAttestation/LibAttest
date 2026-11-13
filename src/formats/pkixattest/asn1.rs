@@ -32,12 +32,7 @@ impl Evidence {
     }
 
     pub fn validate(&self) -> Result<(), EvidenceValidationError> {
-        self.validate_with_oid_root(&super::oids::ID_PKIX_EVIDENCE)
-    }
-
-    /// Validate using the `id-evidence` root agreed by the producer and verifier.
-    pub fn validate_with_oid_root(&self, root: &ObjectIdentifier) -> Result<(), EvidenceValidationError> {
-        self.tbs.validate_with_oid_root(root)?;
+        self.tbs.validate()?;
         if self.signatures.is_empty() {
             return Err(EvidenceValidationError::NoSignatures);
         }
@@ -160,11 +155,7 @@ impl TbsEvidence {
     }
 
     pub fn validate(&self) -> Result<(), EvidenceValidationError> {
-        self.validate_with_oid_root(&super::oids::ID_PKIX_EVIDENCE)
-    }
-
-    pub fn validate_with_oid_root(&self, root: &ObjectIdentifier) -> Result<(), EvidenceValidationError> {
-        super::validate_tbs(self, root)
+        super::validate_tbs(self)
     }
 }
 

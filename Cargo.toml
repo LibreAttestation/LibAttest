@@ -28,6 +28,10 @@ name = "attest"
 name = "attesttool"
 path = "src/cli/main.rs"
 
+[[test]]
+name = "cli_output"
+path = "src/cli/tests/cli_output.rs"
+
 [features]
 default = []
 # TODO: go tag the formats with features

@@ -5,24 +5,15 @@ Provides the ASN.1 model and a TBS evidence builder for
 
 ## OID root
 
-The draft leaves `id-evidence` unassigned. The default root
-`1.3.6.1.5.5.99999` is a **provisional local placeholder**, not an IANA
-assignment and not suitable for production interoperability. Use
-`PkixAttest::with_oid_root` with a root agreed by all participants (or the
-assigned root once available). `oids::rebase_oid` derives a corresponding OID
-from any of the public default constants.
+The draft leaves `id-evidence` unassigned. The root
+`1.3.6.1.5.5.99999` in `oids::ID_PKIX_EVIDENCE` is a **provisional local
+placeholder**, not an IANA assignment and not suitable for production
+interoperability. It is fixed in the library; there is no runtime root override
+or OID rebasing API. When the draft receives an assigned root, update the OID
+definitions in `oids.rs` and the associated known OIDs together.
 
-```rust
-use attest::formats::{ClaimValue, pkixattest::PkixAttest};
-use rasn::types::ObjectIdentifier;
-
-// Example only: use a root agreed by the producer and verifier.
-let root = ObjectIdentifier::new(vec![1, 3, 6, 1, 4, 1, 32473, 99]).unwrap();
-let mut builder = PkixAttest::with_oid_root(root.clone()).unwrap();
-builder.add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("key-1".into()))).unwrap();
-let tbs = builder.to_tbs_evidence().unwrap();
-tbs.validate_with_oid_root(&root).unwrap();
-```
+Custom claims may still use caller-defined OIDs; they are retained as supplied
+and are not rebased or treated as known claims under another root.
 
 ## Values and validation
 
@@ -34,19 +25,23 @@ value without an OCTET STRING wrapper. The caller is responsible for validating
 the semantics and canonical encoding of unknown claim types.
 
 `add_claim_by_name` accepts both each claim's canonical name and configured
-alternate names. Canonical names take precedence if an alternate name collides;
-the known transaction timestamp claim also accepts the EAT `iat` name, since
-draft-08 calls that claim `timestamp`. EAT names that already match the
-corresponding draft-08 claim names do not add redundant alternate names. New
-`ClaimConfig` values start with no alternate names, which can be added via the
-public `alt_names` field.
+alternate names. Canonical and alternate names must be unique across all known
+claim configs; comparisons are exact and case-sensitive. Adding or replacing a
+config with a collision returns `PkixAttestErrorCode::DuplicateClaimName` and
+leaves the config list unchanged. A replacement with the same OID is checked
+against every other config before it is committed. The known transaction
+timestamp claim accepts the EAT `iat` name, since draft-08 calls that claim
+`timestamp`; EAT names that already match the corresponding draft-08 claim
+names do not add redundant alternate names. New `ClaimConfig` values start with
+no alternate names, which can be added via the public `alt_names` field.
 
 `to_tbs_evidence` validates the completed TBS structure, including required key
 identifiers and duplicate restrictions. Direct users of the public `asn1`
 structures must call `TbsEvidence::validate` or `Evidence::validate` explicitly
 after decoding and before encoding; Rasn's DER codec does not invoke these
-checks automatically. When using a non-default root, call the corresponding
-`validate_with_oid_root` method.
+checks automatically. Validation recognizes the fixed known OIDs from
+`oids.rs`; unknown OIDs remain subject only to generic structural and DER
+checks.
 
 ## Signing
 

@@ -55,7 +55,7 @@ fn import_seed_and_full_key_for_every_algorithm() {
 fn ca_and_ak_certificates_parse_and_match() {
     for alg in ALGS {
         let ca_key = SigningKey::generate(alg).unwrap();
-        let ca = create_ca_certificate(&ca_key, "CN=Test CA", 30).unwrap();
+        let ca = create_test_ca_certificate(&ca_key, "CN=Test CA", 30).unwrap();
         ca.check_matches_signer(&ca_key).unwrap();
         let (key, cert) = ak(&ca, &ca_key, "CN=AK");
         cert.check_matches_signer(&key).unwrap();
@@ -70,8 +70,8 @@ fn ca_and_ak_certificates_parse_and_match() {
 #[test]
 fn parse_certificates_handles_der_and_pem_and_rejects_junk() {
     let key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let a = create_ca_certificate(&key, "CN=A", 1).unwrap();
-    let b = create_ca_certificate(&key, "CN=B", 1).unwrap();
+    let a = create_test_ca_certificate(&key, "CN=A", 1).unwrap();
+    let b = create_test_ca_certificate(&key, "CN=B", 1).unwrap();
     let der = [a.der(), b.der()].concat();
     assert_eq!(parse_certificates(&der).unwrap(), vec![a.clone(), b.clone()]);
     let both = format!("{}\n{}", pem(a.der()), pem(b.der()));
@@ -97,17 +97,17 @@ fn csr_is_created_with_and_without_extensions() {
 #[test]
 fn serials_are_random_and_positive() {
     let key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let a = create_ca_certificate(&key, "CN=A", 1).unwrap();
-    let b = create_ca_certificate(&key, "CN=A", 1).unwrap();
+    let a = create_test_ca_certificate(&key, "CN=A", 1).unwrap();
+    let b = create_test_ca_certificate(&key, "CN=A", 1).unwrap();
     assert_ne!(a.der(), b.der());
 }
 
 #[test]
 fn subject_matching_uses_rfc5280_rules() {
     let key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let a = create_ca_certificate(&key, "CN=My  Device", 1).unwrap();
-    let b = create_ca_certificate(&key, "cn=my device", 1).unwrap();
-    let c = create_ca_certificate(&key, "CN=Other", 1).unwrap();
+    let a = create_test_ca_certificate(&key, "CN=My  Device", 1).unwrap();
+    let b = create_test_ca_certificate(&key, "cn=my device", 1).unwrap();
+    let c = create_test_ca_certificate(&key, "CN=Other", 1).unwrap();
     assert!(a.subject_matches(&b).unwrap());
     assert!(!a.subject_matches(&c).unwrap());
 }
@@ -115,7 +115,7 @@ fn subject_matching_uses_rfc5280_rules() {
 #[test]
 fn multi_signer_evidence_and_dn_mismatch() {
     let ca_key = SigningKey::generate(SigningAlg::MlDsa65).unwrap();
-    let ca = create_ca_certificate(&ca_key, "CN=CA", 30).unwrap();
+    let ca = create_test_ca_certificate(&ca_key, "CN=CA", 30).unwrap();
     let (k1, c1) = ak(&ca, &ca_key, "CN=AK");
     let (k2, c2) = ak(&ca, &ca_key, "CN=AK");
     let (k3, c3) = ak(&ca, &ca_key, "CN=Different");

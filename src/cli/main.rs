@@ -93,26 +93,27 @@ enum Subcommands {
         tbs_only: bool,
 
         #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "", action = clap::ArgAction::Append)]
-        /// Starts a signer group. Each group takes the --sig-alg, --ak-file, --ak-cert-file, --key-id
+        /// Starts a signer group. Each group takes the --sig-alg, --ak-key, --ak-cert-file, --key-id
         /// and --cert-chain-file options that follow it, up to the next --signer. Every group needs
-        /// --sig-alg and --ak-file; groups get no default key or certificate. Do not mix grouped and
+        /// --ak-key and one of --sig-alg or --ak-cert-file; groups get no default key or certificate. Do not mix grouped and
         /// ungrouped signer options. Without any --signer, a single signer is configured by the
         /// ungrouped options.
         signer: Vec<String>,
 
         #[arg(long)]
-        /// Signature algorithm of the signer's key (required for every signer; a raw private key does
-        /// not identify its parameter set).
+        /// Signature algorithm of the signer's key (a raw private key does not identify its parameter
+        /// set). Mutually exclusive with --ak-cert-file, whose certificate determines the algorithm;
+        /// every signer needs one of the two.
         sig_alg: Vec<SigAlg>,
 
         #[arg(long)]
         /// File holding the signer's raw ML-DSA private key (32-byte seed or full key). For the
         /// ungrouped signer this defaults to ./ak.priv (create it with `attesttool attest create-ak`).
-        ak_file: Vec<String>,
+        ak_key: Vec<String>,
 
         #[arg(long)]
         /// The signer's AK certificate (a single DER or PEM certificate), checked against the key. For
-        /// the ungrouped signer, ./ak.crt is used when present and no certificate is given. A
+        /// the ungrouped signer, ./ak.crt is used when present and neither this nor --sig-alg is given. A
         /// certificate that conflicts with the key (or, with several signers, with the other signers'
         /// subjects) is an error.
         ak_cert_file: Vec<String>,
@@ -153,7 +154,7 @@ enum Subcommands {
 
 #[derive(Subcommand)]
 enum AttestCommands {
-    /// Create an attestation key (AK) and either a signed CSR or, with --create-ca, a test CA and AK
+    /// Create an attestation key (AK) and either a signed CSR or, with --create-test-ca, a test CA and AK
     /// certificate. Writes ./ak.priv (unless --priv-key-file is given) and either ./ak.csr, or
     /// ./ca.priv, ./ca.crt and ./ak.crt. Certificates and the CSR are DER. For testing only.
     CreateAk {
@@ -171,11 +172,12 @@ enum AttestCommands {
         ak_dn: String,
 
         #[arg(long)]
-        /// Issue ak.crt from a newly generated test CA instead of creating a CSR.
-        create_ca: bool,
+        /// For development testing only: issue ak.crt from a newly generated, untrusted test CA instead
+        /// of creating a CSR.
+        create_test_ca: bool,
 
         #[arg(long, default_value = "CN=TEST CA -- DO NOT TRUST")]
-        /// RFC 4514 distinguished name of the test CA (with --create-ca).
+        /// RFC 4514 distinguished name of the test CA (with --create-test-ca).
         ca_dn: String,
 
         #[arg(long)]
@@ -205,7 +207,7 @@ fn signer_events(m: &clap::ArgMatches) -> Vec<attest_cmd::Opt> {
         }
     }
     let strings: [(&str, fn(String) -> Opt); 4] = [
-        ("ak_file", Opt::AkFile),
+        ("ak_key", Opt::AkKey),
         ("ak_cert_file", Opt::AkCertFile),
         ("cert_chain_file", Opt::CertChainFile),
         ("key_id", Opt::KeyId),
@@ -233,7 +235,7 @@ fn main() {
                     sig_alg,
                     priv_key_file,
                     ak_dn,
-                    create_ca,
+                    create_test_ca,
                     ca_dn,
                     pkix_attest,
                     force,
@@ -248,7 +250,7 @@ fn main() {
                 alg: (*sig_alg).into(),
                 priv_key_file: priv_key_file.clone(),
                 ak_dn: ak_dn.clone(),
-                create_ca: *create_ca,
+                create_test_ca: *create_test_ca,
                 ca_dn: ca_dn.clone(),
                 profiles,
                 force: *force,

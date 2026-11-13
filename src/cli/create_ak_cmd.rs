@@ -1,6 +1,6 @@
 use attest::SigningAlg;
 use attest::crypto::{
-    DEFAULT_VALIDITY_DAYS, Signer, SigningKey, create_ca_certificate, create_csr, issue_certificate,
+    DEFAULT_VALIDITY_DAYS, Signer, SigningKey, create_test_ca_certificate, create_csr, issue_certificate,
 };
 use attest::formats::{FormatProfile, extension_requests};
 use std::fs;
@@ -10,7 +10,7 @@ pub struct CreateAkOptions {
     pub alg: SigningAlg,
     pub priv_key_file: Option<String>,
     pub ak_dn: String,
-    pub create_ca: bool,
+    pub create_test_ca: bool,
     pub ca_dn: String,
     pub profiles: Vec<FormatProfile>,
     pub force: bool,
@@ -47,7 +47,7 @@ pub fn create_ak(opts: &CreateAkOptions) -> Result<(), String> {
     if opts.priv_key_file.is_none() {
         outputs.push("ak.priv");
     }
-    if opts.create_ca {
+    if opts.create_test_ca {
         outputs.extend(["ca.priv", "ca.crt", "ak.crt"]);
     } else {
         outputs.push("ak.csr");
@@ -79,9 +79,9 @@ pub fn create_ak(opts: &CreateAkOptions) -> Result<(), String> {
     if generated {
         files.push(("ak.priv".into(), ak_key.export_private_key(), true));
     }
-    if opts.create_ca {
+    if opts.create_test_ca {
         let ca_key = SigningKey::generate(opts.alg).map_err(|e| e.to_string())?;
-        let ca = create_ca_certificate(&ca_key, &opts.ca_dn, DEFAULT_VALIDITY_DAYS).map_err(|e| e.to_string())?;
+        let ca = create_test_ca_certificate(&ca_key, &opts.ca_dn, DEFAULT_VALIDITY_DAYS).map_err(|e| e.to_string())?;
         let ak = issue_certificate(
             &ca,
             &ca_key,

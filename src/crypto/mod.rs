@@ -14,7 +14,7 @@ mod mldsa;
 mod x509;
 
 pub use mldsa::SigningKey;
-pub use x509::{Certificate, create_ca_certificate, create_csr, issue_certificate, parse_certificates};
+pub use x509::{Certificate, create_test_ca_certificate, create_csr, issue_certificate, parse_certificates};
 
 use std::fmt;
 
@@ -39,6 +39,31 @@ impl SigningAlg {
     /// The algorithm's object identifier in dotted notation.
     pub fn oid(&self) -> String {
         self.oid_arcs().iter().map(u32::to_string).collect::<Vec<_>>().join(".")
+    }
+
+    /// The algorithm with the given dotted-notation object identifier, if supported.
+    pub fn from_oid(oid: &str) -> Option<SigningAlg> {
+        [SigningAlg::MlDsa44, SigningAlg::MlDsa65, SigningAlg::MlDsa87]
+            .into_iter()
+            .find(|alg| alg.oid() == oid)
+    }
+}
+
+/// Where the signature algorithm of an imported key comes from. The two sources are mutually
+/// exclusive by construction: either the caller names the algorithm, or it is taken from the
+/// AK certificate.
+#[derive(Debug, Clone, Copy)]
+pub enum AlgSource<'a> {
+    Explicit(SigningAlg),
+    FromCertificate(&'a Certificate),
+}
+
+impl AlgSource<'_> {
+    pub fn resolve(&self) -> Result<SigningAlg, CryptoError> {
+        match self {
+            AlgSource::Explicit(alg) => Ok(*alg),
+            AlgSource::FromCertificate(cert) => cert.signing_alg(),
+        }
     }
 }
 
@@ -65,6 +90,8 @@ pub enum CryptoError {
     /// Malformed, non-canonical or otherwise unacceptable certificate input.
     InvalidCertificate(String),
     InvalidDistinguishedName(String),
+    /// The certificate's public-key algorithm is not a supported signature algorithm.
+    UnsupportedCertificateAlgorithm(String),
     /// Two subject names could not be compared safely; this is not a match and not a mismatch.
     DnComparison(String),
     /// The certificate's public-key algorithm differs from the signing key's.
@@ -88,6 +115,9 @@ impl fmt::Display for CryptoError {
             Self::Encoding(e) => write!(f, "encoding failed: {e}"),
             Self::InvalidCertificate(e) => write!(f, "invalid certificate: {e}"),
             Self::InvalidDistinguishedName(e) => write!(f, "invalid distinguished name: {e}"),
+            Self::UnsupportedCertificateAlgorithm(oid) => {
+                write!(f, "the certificate's public-key algorithm {oid} is not supported")
+            }
             Self::DnComparison(e) => write!(f, "cannot compare distinguished names: {e}"),
             Self::CertificateAlgorithmMismatch => {
                 f.write_str("the certificate's public-key algorithm does not match the signing key")

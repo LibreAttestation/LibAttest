@@ -49,7 +49,7 @@ fn debug_perform_sim() {
 pub enum Opt {
     Signer,
     SigAlg(attest::SigningAlg),
-    AkFile(String),
+    AkKey(String),
     AkCertFile(String),
     CertChainFile(String),
     KeyId(String),
@@ -61,13 +61,13 @@ pub struct SigningOptions {
     pub events: Vec<Opt>,
 }
 
-const DEFAULT_AK_FILE: &str = "ak.priv";
+const DEFAULT_AK_KEY: &str = "ak.priv";
 const DEFAULT_AK_CERT_FILE: &str = "ak.crt";
 
 #[derive(Default, Debug)]
 struct SignerSpec {
     alg: Option<attest::SigningAlg>,
-    ak_file: Option<String>,
+    ak_key: Option<String>,
     ak_cert_file: Option<String>,
     chain_files: Vec<String>,
     key_id: Option<String>,
@@ -87,7 +87,7 @@ fn spec_from(events: &[Opt]) -> Result<SignerSpec, String> {
         match event {
             Opt::Signer => unreachable!("group markers are split off before this point"),
             Opt::SigAlg(a) => set_once(&mut spec.alg, *a, "--sig-alg")?,
-            Opt::AkFile(f) => set_once(&mut spec.ak_file, f.clone(), "--ak-file")?,
+            Opt::AkKey(f) => set_once(&mut spec.ak_key, f.clone(), "--ak-key")?,
             Opt::AkCertFile(f) => set_once(&mut spec.ak_cert_file, f.clone(), "--ak-cert-file")?,
             Opt::KeyId(k) => set_once(&mut spec.key_id, k.clone(), "--key-id")?,
             Opt::CertChainFile(f) => spec.chain_files.push(f.clone()),
@@ -96,19 +96,29 @@ fn spec_from(events: &[Opt]) -> Result<SignerSpec, String> {
     Ok(spec)
 }
 
+/// `--sig-alg` and `--ak-cert-file` are mutually exclusive: the certificate determines the algorithm.
+fn check_alg_source(spec: &SignerSpec) -> Result<(), String> {
+    if spec.alg.is_some() && spec.ak_cert_file.is_some() {
+        return Err("--sig-alg and --ak-cert-file are mutually exclusive (the AK certificate determines the algorithm)".into());
+    }
+    Ok(())
+}
+
 /// Splits the signer options into signers, applying the grouped / ungrouped rules.
 fn build_signers(events: &[Opt]) -> Result<Vec<SignerSpec>, String> {
     let grouped = events.iter().any(|e| matches!(e, Opt::Signer));
     if !grouped {
         let mut spec = spec_from(events)?;
-        if spec.alg.is_none() {
-            return Err("signing requires --sig-alg (or use --tbs-only to emit unsigned TBS Evidence)".into());
+        check_alg_source(&spec)?;
+        if spec.alg.is_none() && spec.ak_cert_file.is_none() {
+            if std::path::Path::new(DEFAULT_AK_CERT_FILE).exists() {
+                spec.ak_cert_file = Some(DEFAULT_AK_CERT_FILE.into());
+            } else {
+                return Err(format!("signing requires --sig-alg or --ak-cert-file (no ./{DEFAULT_AK_CERT_FILE} found), or use --tbs-only to emit unsigned to-be-signed data"));
+            }
         }
-        if spec.ak_file.is_none() {
-            spec.ak_file = Some(DEFAULT_AK_FILE.into());
-        }
-        if spec.ak_cert_file.is_none() && std::path::Path::new(DEFAULT_AK_CERT_FILE).exists() {
-            spec.ak_cert_file = Some(DEFAULT_AK_CERT_FILE.into());
+        if spec.ak_key.is_none() {
+            spec.ak_key = Some(DEFAULT_AK_KEY.into());
         }
         return Ok(vec![spec]);
     }
@@ -122,11 +132,12 @@ fn build_signers(events: &[Opt]) -> Result<Vec<SignerSpec>, String> {
             return Err(format!("signer group {n} is empty"));
         }
         let spec = spec_from(group).map_err(|e| format!("signer group {n}: {e}"))?;
-        if spec.alg.is_none() {
-            return Err(format!("signer group {n}: --sig-alg is required"));
+        check_alg_source(&spec).map_err(|e| format!("signer group {n}: {e}"))?;
+        if spec.alg.is_none() && spec.ak_cert_file.is_none() {
+            return Err(format!("signer group {n}: one of --sig-alg or --ak-cert-file is required"));
         }
-        if spec.ak_file.is_none() {
-            return Err(format!("signer group {n}: --ak-file is required"));
+        if spec.ak_key.is_none() {
+            return Err(format!("signer group {n}: --ak-key is required"));
         }
         specs.push(spec);
     }
@@ -151,17 +162,8 @@ struct LoadedSigner {
 }
 
 fn load_signer(spec: &SignerSpec) -> Result<LoadedSigner, String> {
-    let key_path = spec.ak_file.as_deref().unwrap_or(DEFAULT_AK_FILE);
-    let key_bytes = fs::read(key_path).map_err(|e| {
-        if spec.ak_file.as_deref() == Some(DEFAULT_AK_FILE) {
-            format!(
-                "cannot read the default signing key {key_path}: {e}; provide --ak-file, run `attesttool attest create-ak`, or use --tbs-only"
-            )
-        } else {
-            format!("cannot read signing key {key_path}: {e}")
-        }
-    })?;
-    let key = attest::SigningKey::import(spec.alg.expect("checked"), &key_bytes).map_err(|e| format!("{key_path}: {e}"))?;
+    check_alg_source(spec)?;
+    let key_path = spec.ak_key.as_deref().unwrap_or(DEFAULT_AK_KEY);
     let cert = match &spec.ak_cert_file {
         Some(path) => {
             let data = fs::read(path).map_err(|e| format!("cannot read AK certificate {path}: {e}"))?;
@@ -173,6 +175,21 @@ fn load_signer(spec: &SignerSpec) -> Result<LoadedSigner, String> {
         }
         None => None,
     };
+    let source = match (&cert, spec.alg) {
+        (Some(cert), None) => attest::AlgSource::FromCertificate(cert),
+        (None, Some(alg)) => attest::AlgSource::Explicit(alg),
+        _ => return Err("exactly one of --sig-alg or --ak-cert-file is required".into()),
+    };
+    let key_bytes = fs::read(key_path).map_err(|e| {
+        if spec.ak_key.as_deref() == Some(DEFAULT_AK_KEY) {
+            format!(
+                "cannot read the default signing key {key_path}: {e}; provide --ak-key, run `attesttool attest create-ak`, or use --tbs-only"
+            )
+        } else {
+            format!("cannot read signing key {key_path}: {e}")
+        }
+    })?;
+    let key = attest::SigningKey::import_with(source, &key_bytes).map_err(|e| format!("{key_path}: {e}"))?;
     let mut chain = Vec::new();
     for path in &spec.chain_files {
         let data = fs::read(path).map_err(|e| format!("cannot read certificate chain {path}: {e}"))?;

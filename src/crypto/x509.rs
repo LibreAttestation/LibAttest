@@ -3,7 +3,7 @@
 //! The local CA exists for testing only. It keeps no issuance database and is not a production CA.
 
 use super::mldsa::algorithm_identifier;
-use super::{CryptoError, ExtensionRequests, KeyUsageBit, Signer};
+use super::{CryptoError, ExtensionRequests, KeyUsageBit, Signer, SigningAlg};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bouncycastle_core::traits::RNG;
@@ -68,6 +68,12 @@ impl Certificate {
             .subject_public_key_info
             .to_der()
             .map_err(encoding)
+    }
+
+    /// The signature algorithm of the certified public key.
+    pub fn signing_alg(&self) -> Result<SigningAlg, CryptoError> {
+        let oid = self.inner.tbs_certificate.subject_public_key_info.algorithm.oid.to_string();
+        SigningAlg::from_oid(&oid).ok_or(CryptoError::UnsupportedCertificateAlgorithm(oid))
     }
 
     /// Validity bounds as seconds since the Unix epoch.
@@ -411,7 +417,10 @@ fn assemble(
 }
 
 /// Create a self-signed CA certificate (CA basic constraints, `keyCertSign`) valid for `validity_days`.
-pub fn create_ca_certificate(signer: &dyn Signer, subject_dn: &str, validity_days: u32) -> Result<Certificate, CryptoError> {
+///
+/// **For development and testing only.** This is not a production CA; never use it to issue
+/// certificates that anything should trust.
+pub fn create_test_ca_certificate(signer: &dyn Signer, subject_dn: &str, validity_days: u32) -> Result<Certificate, CryptoError> {
     let subject = parse_name(subject_dn)?;
     let now = unix_now()?;
     let validity = Validity {
@@ -431,6 +440,8 @@ pub fn create_ca_certificate(signer: &dyn Signer, subject_dn: &str, validity_day
     )
 }
 
+/// **For development and testing only**, together with [`create_test_ca_certificate`].
+///
 /// Issue an end-entity certificate for `subject_spki_der` from `ca`, signed by `ca_signer`, which must
 /// hold the CA certificate's key. The validity is `validity_days` from now, never extending past the
 /// CA certificate's own validity.

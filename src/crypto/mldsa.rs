@@ -34,6 +34,11 @@ impl SigningKey {
         }))
     }
 
+    /// Import a private key whose algorithm is given explicitly or taken from the AK certificate.
+    pub fn import_with(source: super::AlgSource<'_>, key: &[u8]) -> Result<Self, CryptoError> {
+        Self::import(source.resolve()?, key)
+    }
+
     /// Import a 32-byte seed or a full raw private key for the explicitly selected algorithm.
     pub fn import(algorithm: SigningAlg, key: &[u8]) -> Result<Self, CryptoError> {
         if key.len() == MLDSA_SEED_LEN {

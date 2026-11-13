@@ -66,7 +66,7 @@ the rest of the code.
 
 - Add `attest --sig-alg` for the supported `SigningAlg` values and require an
   explicit algorithm for each PKIX signer, including full keys: a 32-byte seed
-  does not identify its ML-DSA parameter set. Add `--ak-file` for an AK private
+  does not identify its ML-DSA parameter set. Add `--ak-key` for an AK private
   key, `--ak-cert-file` for its certificate, and repeatable `--cert-chain-file`
   for its optional supporting certificates. Add `--key-id` as a singleton
   per-signer option and reject repeats. Decode it as case-insensitive
@@ -75,7 +75,7 @@ the rest of the code.
   key or certificate path is an error, never a reason to fall back. A provided
   `--key-id` supplies the key ID and suppresses only the derived SPKI; an
   available AK certificate is still included, as specified in section 5.
-- Preserve the convenient ungrouped single-signer form: if `--ak-file` is
+- Preserve the convenient ungrouped single-signer form: if `--ak-key` is
   omitted, look for `./ak.priv`, reporting an actionable error pointing to
   `attesttool attester create-ak` if it is missing. Load an explicitly supplied
   AK certificate or, if none was specified, `./ak.crt` when present; its
@@ -84,7 +84,7 @@ the rest of the code.
   alongside the key ID and apply the certificate checks in section 5. Repeated
   chain files belong to this signer.
 - For multiple signers, use a repeatable `--signer` group marker. Each
-  marker starts a signer whose following `--sig-alg`, `--ak-file`, optional
+  marker starts a signer whose following `--sig-alg`, `--ak-key`, optional
   `--ak-cert-file`, optional `--key-id`, and zero or more `--cert-chain-file`
   options apply until the next marker. Require an explicit algorithm and key
   file in every group; do not apply the single-signer key or certificate
@@ -98,9 +98,9 @@ the rest of the code.
 
   ```sh
   attesttool attest --sim hsm-sim --format pkix-attest \
-    --signer --sig-alg ml-dsa-44 --ak-file first.priv \
+    --signer --sig-alg ml-dsa-44 --ak-key first.priv \
     --ak-cert-file first.crt --cert-chain-file first-chain.pem \
-    --signer --sig-alg ml-dsa-65 --ak-file second.priv \
+    --signer --sig-alg ml-dsa-65 --ak-key second.priv \
     --ak-cert-file second.crt --key-id 00A1fF \
     --cert-chain-file second-chain.pem
   ```
@@ -165,7 +165,7 @@ the rest of the code.
 
 - Add `attesttool attester create-ak` (clap's kebab-case spelling of
   `create_ak`) with `--sig-alg` defaulting to ML-DSA-44, optional
-  `--priv-key-file`, AK DN, `--create-ca`, CA DN, format profile flags, and
+  `--priv-key-file`, AK DN, `--create-test-ca`, CA DN, format profile flags, and
   `--force`. Supply help for each argument. The CLI defaults the AK DN to
   `CN=Attestation Key` and the test CA DN to `CN=TEST CA -- DO NOT TRUST`;
   allow callers to override each. Both generated certificates have a 30-day
@@ -179,8 +179,8 @@ the rest of the code.
   algorithm's raw seed or full private key, derive its matching public key,
   and leave the input in place without writing another `ak.priv`. Never
   output `ak.pub`.
-- Without `--create-ca`, output a signed `./ak.csr` in raw DER. With
-  `--create-ca`, do not create a CSR: generate a separate CA keypair with the
+- Without `--create-test-ca`, output a signed `./ak.csr` in raw DER. With
+  `--create-test-ca`, do not create a CSR: generate a separate CA keypair with the
   selected algorithm, write its raw full private key to `./ca.priv` and its
   self-signed certificate to `./ca.crt`, and issue `./ak.crt` for the AK.
   Both certificate files are raw DER. An unrelated pre-existing `ak.csr` is
@@ -267,7 +267,7 @@ the rest of the code.
 - Construct a PKCS#10 CSR with the AK's subject and SPKI, requested extensions,
   signature algorithm, and a proof-of-possession signature over the DER
   CertificationRequestInfo. The optional local CA issues a certificate directly
-  via `--create-ca` from the generated or imported AK's subject, public key,
+  via `--create-test-ca` from the generated or imported AK's subject, public key,
   and selected profile, skipping CSR generation. No interface for issuing
   externally supplied CSRs is needed.
 - Represent the caller's format selection as a collection of distinct enum

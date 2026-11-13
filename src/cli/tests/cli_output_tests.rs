@@ -214,7 +214,7 @@ fn missing_key_identifier_gives_descriptive_error() {
 
 #[test]
 fn pkix_tbs_only_does_not_load_signing_inputs() {
-    let output = run_pkix(&["attest", "--format", "pkix-attest", "--tbs-only", "--ak-file", "/nonexistent"]);
+    let output = run_pkix(&["attest", "--format", "pkix-attest", "--tbs-only", "--ak-key", "/nonexistent"]);
     assert!(output.status.success());
     assert_tbs_der(&output.stdout);
 }
@@ -296,8 +296,8 @@ fn sim_sign(dir: &std::path::Path, extra: &[&str]) -> Output {
     tool(dir, &args)
 }
 
-fn create_ca(dir: &std::path::Path, extra: &[&str]) {
-    let mut args = vec!["attest", "create-ak", "--create-ca"];
+fn create_test_ca(dir: &std::path::Path, extra: &[&str]) {
+    let mut args = vec!["attest", "create-ak", "--create-test-ca"];
     args.extend_from_slice(extra);
     let out = tool(dir, &args);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -325,7 +325,7 @@ fn create_ak_outputs_csr_by_default_and_refuses_overwrite() {
 fn create_ak_ca_mode_outputs_certificates_and_keeps_imported_key() {
     let dir = temp_dir("ca");
     std::fs::write(dir.join("ak.csr"), b"unrelated").unwrap();
-    create_ca(&dir, &["--pkix-attest"]);
+    create_test_ca(&dir, &["--pkix-attest"]);
     for f in ["ak.priv", "ca.priv", "ca.crt", "ak.crt"] {
         assert!(dir.join(f).exists(), "{f}");
     }
@@ -333,10 +333,10 @@ fn create_ak_ca_mode_outputs_certificates_and_keeps_imported_key() {
     // An imported key is left in place and no ak.priv is written.
     let dir2 = temp_dir("ca_import");
     std::fs::copy(dir.join("ak.priv"), dir2.join("mine.key")).unwrap();
-    create_ca(&dir2, &["--priv-key-file", "mine.key"]);
+    create_test_ca(&dir2, &["--priv-key-file", "mine.key"]);
     assert!(!dir2.join("ak.priv").exists());
     // With --force, an output aliasing the imported key is still refused.
-    let alias = tool(&dir2, &["attest", "create-ak", "--create-ca", "--force", "--priv-key-file", "ak.crt"]);
+    let alias = tool(&dir2, &["attest", "create-ak", "--create-test-ca", "--force", "--priv-key-file", "ak.crt"]);
     assert!(!alias.status.success());
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(&dir2).ok();
@@ -345,8 +345,8 @@ fn create_ak_ca_mode_outputs_certificates_and_keeps_imported_key() {
 #[test]
 fn ak_crt_is_discovered_and_included() {
     let dir = temp_dir("discover");
-    create_ca(&dir, &["--pkix-attest"]);
-    let out = sim_sign(&dir, &["--sig-alg", "mldsa44"]);
+    create_test_ca(&dir, &["--pkix-attest"]);
+    let out = sim_sign(&dir, &[]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let ev = evidence(&out.stdout);
     assert!(ev.signatures[0].sid.certificate.is_some());
@@ -357,18 +357,15 @@ fn ak_crt_is_discovered_and_included() {
 #[test]
 fn ak_crt_conflicting_with_key_is_an_error() {
     let dir = temp_dir("conflict");
-    create_ca(&dir, &[]);
+    create_test_ca(&dir, &[]);
     // A different key now sits next to ak.crt.
     let other = temp_dir("conflict_other");
-    create_ca(&other, &[]);
+    create_test_ca(&other, &[]);
     std::fs::copy(other.join("ak.priv"), dir.join("ak.priv")).unwrap();
-    let out = sim_sign(&dir, &["--sig-alg", "mldsa44"]);
+    let out = sim_sign(&dir, &[]);
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("conflicts with signing key"));
-    // An algorithm mismatch between the key and the certificate is caught too.
-    let out = sim_sign(&other, &["--sig-alg", "mldsa65"]);
-    assert!(!out.status.success() && out.stdout.is_empty());
     std::fs::remove_dir_all(&dir).ok();
     std::fs::remove_dir_all(&other).ok();
 }
@@ -376,10 +373,10 @@ fn ak_crt_conflicting_with_key_is_an_error() {
 #[test]
 fn malformed_or_missing_explicit_certificate_is_an_error_even_with_key_id() {
     let dir = temp_dir("badcert");
-    create_ca(&dir, &[]);
+    create_test_ca(&dir, &[]);
     std::fs::write(dir.join("bad.crt"), b"not a certificate").unwrap();
     for cert in ["bad.crt", "missing.crt"] {
-        let out = sim_sign(&dir, &["--sig-alg", "mldsa44", "--ak-cert-file", cert, "--key-id", "00"]);
+        let out = sim_sign(&dir, &["--ak-cert-file", cert, "--key-id", "00"]);
         assert!(!out.status.success() && out.stdout.is_empty(), "{cert}");
     }
     std::fs::remove_dir_all(&dir).ok();
@@ -388,8 +385,8 @@ fn malformed_or_missing_explicit_certificate_is_an_error_even_with_key_id() {
 #[test]
 fn key_id_with_certificate_and_without() {
     let dir = temp_dir("keyid");
-    create_ca(&dir, &[]);
-    let out = sim_sign(&dir, &["--sig-alg", "mldsa44", "--key-id", "00A1fF"]);
+    create_test_ca(&dir, &[]);
+    let out = sim_sign(&dir, &["--key-id", "00A1fF"]);
     assert!(out.status.success());
     let sid = &evidence(&out.stdout).signatures[0].sid;
     assert_eq!(sid.key_id.as_ref().unwrap().as_ref(), &[0x00, 0xa1, 0xff]);
@@ -408,6 +405,22 @@ fn key_id_with_certificate_and_without() {
 }
 
 #[test]
+fn sig_alg_and_ak_cert_file_are_mutually_exclusive() {
+    let dir = temp_dir("exclusive");
+    create_test_ca(&dir, &[]);
+    let out = sim_sign(&dir, &["--sig-alg", "mldsa44", "--ak-cert-file", "ak.crt"]);
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("mutually exclusive"));
+    let out = sim_sign(&dir, &["--signer", "--ak-key", "ak.priv", "--sig-alg", "mldsa44", "--ak-cert-file", "ak.crt"]);
+    assert!(!out.status.success() && out.stdout.is_empty());
+    // An explicit algorithm alone works and includes no certificate.
+    let out = sim_sign(&dir, &["--sig-alg", "mldsa44"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(evidence(&out.stdout).signatures[0].sid.certificate.is_none());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn signer_groups_sign_in_order_and_enforce_matching_subjects() {
     let dir = temp_dir("groups");
     let a = dir.join("a");
@@ -416,24 +429,24 @@ fn signer_groups_sign_in_order_and_enforce_matching_subjects() {
     for d in [&a, &b, &c] {
         std::fs::create_dir_all(d).unwrap();
     }
-    create_ca(&a, &[]);
-    create_ca(&b, &["--sig-alg", "mldsa65"]);
-    create_ca(&c, &["--ak-dn", "CN=Someone Else"]);
+    create_test_ca(&a, &[]);
+    create_test_ca(&b, &["--sig-alg", "mldsa65"]);
+    create_test_ca(&c, &["--ak-dn", "CN=Someone Else"]);
     let p = |d: &std::path::Path, f: &str| d.join(f).to_str().unwrap().to_string();
     let (ak_a, crt_a, ak_b, crt_b, ak_c, crt_c) =
         (p(&a, "ak.priv"), p(&a, "ak.crt"), p(&b, "ak.priv"), p(&b, "ak.crt"), p(&c, "ak.priv"), p(&c, "ak.crt"));
     let ok = sim_sign(&dir, &[
-        "--signer", "--sig-alg=mldsa44", "--ak-file", &ak_a, "--ak-cert-file", &crt_a,
+        "--signer", "--ak-key", &ak_a, "--ak-cert-file", &crt_a,
         "-b",
-        "--signer", "--ak-file", &ak_b, "--sig-alg", "mldsa65", "--ak-cert-file", &crt_b,
+        "--signer", "--ak-key", &ak_b, "--ak-cert-file", &crt_b,
     ]);
     assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
     let der = BASE64_STANDARD.decode(String::from_utf8_lossy(&ok.stdout).trim()).unwrap();
     assert_eq!(evidence(&der).signatures.len(), 2);
 
     let mismatch = sim_sign(&dir, &[
-        "--signer", "--sig-alg", "mldsa44", "--ak-file", &ak_a, "--ak-cert-file", &crt_a,
-        "--signer", "--sig-alg", "mldsa44", "--ak-file", &ak_c, "--ak-cert-file", &crt_c,
+        "--signer", "--ak-key", &ak_a, "--ak-cert-file", &crt_a,
+        "--signer", "--ak-key", &ak_c, "--ak-cert-file", &crt_c,
     ]);
     assert!(!mismatch.status.success() && mismatch.stdout.is_empty());
     assert!(String::from_utf8_lossy(&mismatch.stderr).contains("MultipleAKCertificateDNsMustMatch"));
@@ -442,8 +455,8 @@ fn signer_groups_sign_in_order_and_enforce_matching_subjects() {
     let bad: [&[&str]; 4] = [
         &["--signer", "--sig-alg", "mldsa44"],
         &["--signer"],
-        &["--sig-alg", "mldsa44", "--signer", "--sig-alg", "mldsa44", "--ak-file", "x"],
-        &["--signer", "--sig-alg", "mldsa44", "--sig-alg", "mldsa44", "--ak-file", "x"],
+        &["--sig-alg", "mldsa44", "--signer", "--sig-alg", "mldsa44", "--ak-key", "x"],
+        &["--signer", "--sig-alg", "mldsa44", "--sig-alg", "mldsa44", "--ak-key", "x"],
     ];
     for args in bad {
         let out = sim_sign(&a, args);
@@ -454,7 +467,7 @@ fn signer_groups_sign_in_order_and_enforce_matching_subjects() {
 
 #[test]
 fn plain_json_ignores_signing_options_and_tbs_only_is_pkix_only() {
-    let out = run_pkix(&["attest", "--sim", "hsm-sim", "--format", "plain-json", "--ak-file", "missing"]);
+    let out = run_pkix(&["attest", "--sim", "hsm-sim", "--format", "plain-json", "--ak-key", "missing"]);
     assert!(out.status.success());
     let out = run_pkix(&["attest", "--sim", "hsm-sim", "--format", "plain-json", "--tbs-only"]);
     assert!(!out.status.success());

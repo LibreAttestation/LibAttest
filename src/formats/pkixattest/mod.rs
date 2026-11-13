@@ -5,13 +5,13 @@
 
 pub mod asn1;
 mod config;
+pub mod json;
 mod known_claims;
 mod known_elements;
 pub mod oids;
 pub mod signing;
 
-pub use signing::mldsa_signer::MlDsaSigner;
-use signing::{EvidenceSigner, SigningError};
+pub use signing::{SignedEvidence, SigningError, extension_requests};
 
 use chrono::Datelike;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Oid, Utf8String};
@@ -23,7 +23,6 @@ use crate::formats::pkixattest::known_claims::KNOWN_CLAIMS;
 use crate::formats::pkixattest::known_elements::KNOWN_ELEMENTS;
 use std::sync::LazyLock;
 use crate::formats::ClaimValue;
-use crate::formats::pkixattest::signing::mldsa_signer;
 
 fn encode_any<T: rasn::Encode>(value: &T) -> Result<Any, PkixAttestErrorCode> {
     rasn::der::encode(value)
@@ -91,6 +90,13 @@ fn encode_claim_value(value_type: &ClaimValueType, value: formats::ClaimValue) -
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             encode_any(&asn1::KeyPurposes(purposes))
+        }
+        (ClaimValueType::SubjectPublicKeyInfo, ClaimValue::String(b64)) => {
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b64.as_bytes())
+                .map_err(|_| PkixAttestErrorCode::InvalidClaimValue)?;
+            encode_claim_value(value_type, ClaimValue::Bytes(bytes))
         }
         (ClaimValueType::SubjectPublicKeyInfo, ClaimValue::Bytes(bytes)) => {
             if !is_canonical_der::<SubjectPublicKeyInfo>(&bytes) {
@@ -485,16 +491,7 @@ impl PkixAttest {
                 Some(config) => config,
                 None => return Err(PkixAttestErrorCode::ElementTypeUnknown),
             };
-
-        // todo: isn't it ok for some claims to have no value?
-        let value = if claim_config.valuetype == ClaimValueType::Null {
-            // If this claim doesn't take a value, then ignore one, even if it was provided.
-            ClaimValue::Null
-        } else {
-            value.ok_or(PkixAttestErrorCode::MissingClaimValue)?
-        };
-        let der_value = encode_claim_value(&claim_config.valuetype, value)?;
-        let claim = asn1::ReportedClaim::new(claim_config.oid.clone(), der_value);
+        let claim = Self::make_claim(claim_config, value)?;
 
         match self.elements.iter_mut().find(|e| e.oid == element_config.oid) {
             Some(element) => {
@@ -512,6 +509,55 @@ impl PkixAttest {
             }
         }
         Ok(())
+    }
+
+    /// Builds a complete Element of the named known type (`platform`, `key`, `transaction`) from
+    /// claims given by name. Does not add it to this PkixAttest; pass it to `add_element`.
+    pub fn new_element_with_claims(
+        &self,
+        element_name: &str,
+        claims: Vec<(String, formats::ClaimValue)>,
+    ) -> Result<Element, PkixAttestErrorCode> {
+        let element_config = known_elements::get_element_config_by_name(&*self.known_elements, element_name)
+            .ok_or(PkixAttestErrorCode::ElementTypeUnknown)?;
+        let mut element = Element::new_from_oid(element_config.oid.clone());
+        for (name, value) in claims {
+            let claim_config = known_claims::get_claim_config_by_name(&*self.known_claims, name.as_str())
+                .ok_or(PkixAttestErrorCode::ClaimTypeUnknown)?;
+            if claim_config.element_type != element_config.oid {
+                return Err(PkixAttestErrorCode::ClaimElementMismatch);
+            }
+            let claim = Self::make_claim(&claim_config, Some(value))?;
+            Self::insert_claim_into_element(&self.known_claims, &mut element, claim, self.replace_if_dup)?;
+        }
+        Ok(element)
+    }
+
+    fn make_claim(
+        claim_config: &ClaimConfig,
+        value: Option<formats::ClaimValue>,
+    ) -> Result<asn1::ReportedClaim, PkixAttestErrorCode> {
+        // todo: isn't it ok for some claims to have no value?
+        let value = if claim_config.valuetype == ClaimValueType::Null {
+            // If this claim doesn't take a value, then ignore one, even if it was provided.
+            ClaimValue::Null
+        } else {
+            value.ok_or(PkixAttestErrorCode::MissingClaimValue)?
+        };
+        // A nonce given as a string (e.g. from JSON) is base64 text for the raw nonce bytes.
+        let value = match value {
+            ClaimValue::String(b64) if claim_config.oid == *oids::ID_EVIDENCE_CLAIM_TRANSACTION_NONCE => {
+                use base64::Engine;
+                ClaimValue::Bytes(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(b64.as_bytes())
+                        .map_err(|_| PkixAttestErrorCode::InvalidClaimValue)?,
+                )
+            }
+            other => other,
+        };
+        let der_value = encode_claim_value(&claim_config.valuetype, value)?;
+        Ok(asn1::ReportedClaim::new(claim_config.oid.clone(), der_value))
     }
 
     #[deprecated(note = "use add_claim_by_oid")]
@@ -570,15 +616,11 @@ impl PkixAttest {
         Ok(tbs)
     }
 
-    /// Create a single-signer evidence object using the supplied certificate's DER encoding.
-    /// The certificate is parsed for inclusion only; this does not establish trust or key
-    /// matching. The signature covers the DER-encoded TBS evidence only.
-    pub fn sign(
-        &self,
-        signer: &dyn EvidenceSigner,
-        certificate_der: &[u8],
-    ) -> Result<asn1::Evidence, SigningError> {
-        signing::sign(self, signer, certificate_der)
+    /// Freeze the current claims into a TBS ready for signing. Signing, which may be repeated to
+    /// add signatures, is done through [`SignedEvidence::sign`].
+    pub fn start_signing(&self) -> Result<SignedEvidence, SigningError> {
+        let tbs = self.to_tbs_evidence().map_err(SigningError::InvalidTbs)?;
+        SignedEvidence::new(tbs)
     }
 
     pub fn add_element(&mut self, element: Element) -> Result<(), PkixAttestErrorCode> {
@@ -729,6 +771,9 @@ pub enum PkixAttestErrorCode {
     MissingKeyIdentifier,
     DuplicateKeyIdentifier,
 
+    /// Every AK leaf certificate included in the Evidence must have the same subject DN (RFC 5280 §7.1 matching).
+    MultipleAKCertificateDNsMustMatch,
+
     /// Some other error occured, description contained inside.
     OtherError(String),
 }
@@ -736,18 +781,6 @@ pub enum PkixAttestErrorCode {
 #[cfg(test)]
 #[path = "tests/draft08_tests.rs"]
 mod draft08_tests;
-
-#[cfg(test)]
-#[path = "tests/signing_tests.rs"]
-mod signing_tests;
-
-#[cfg(test)]
-#[path = "tests/mldsa_signer_tests.rs"]
-mod mldsa_signer_tests;
-
-#[cfg(test)]
-#[path = "tests/create_ak.rs"]
-mod create_ak;
 
 #[cfg(test)]
 mod tests {

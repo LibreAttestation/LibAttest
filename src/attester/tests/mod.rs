@@ -15,8 +15,8 @@ fn count_iat_claims(attester: &Attester) -> usize {
 fn automatic_timestamp_is_added_only_once_across_encodes() {
     let mut attester = Attester::new();
 
-    attester.encode(&formats::SupportedFormat::PlainJSON).unwrap();
-    attester.encode(&formats::SupportedFormat::PlainJSON).unwrap();
+    attester.encode_unsigned(&formats::SupportedFormat::PlainJSON).unwrap();
+    attester.encode_unsigned(&formats::SupportedFormat::PlainJSON).unwrap();
 
     assert_eq!(count_iat_claims(&attester), 1);
 }
@@ -31,7 +31,7 @@ fn existing_timestamp_is_not_duplicated() {
     // Exercise the encode-time guard even though add_claim normally disables it.
     attester.add_timestamp = true;
 
-    attester.encode(&formats::SupportedFormat::PlainJSON).unwrap();
+    attester.encode_unsigned(&formats::SupportedFormat::PlainJSON).unwrap();
 
     assert_eq!(count_iat_claims(&attester), 1);
     assert_eq!(attester.claims[0].v, attester::ClaimValue::Time(42));
@@ -42,7 +42,7 @@ fn disabled_automatic_timestamp_is_not_added() {
     let mut attester = Attester::new();
     attester.no_auto_timestamp();
 
-    attester.encode(&formats::SupportedFormat::PlainJSON).unwrap();
+    attester.encode_unsigned(&formats::SupportedFormat::PlainJSON).unwrap();
 
     assert_eq!(count_iat_claims(&attester), 0);
 }
@@ -55,7 +55,7 @@ fn unrelated_claim_type_does_not_suppress_automatic_timestamp() {
         v: attester::ClaimValue::Null,
     });
 
-    assert!(attester.encode(&formats::SupportedFormat::PlainJSON).is_err());
+    assert!(attester.encode_unsigned(&formats::SupportedFormat::PlainJSON).is_err());
 
     assert_eq!(count_iat_claims(&attester), 1);
 }
@@ -79,7 +79,7 @@ fn test_json_encode() {
 
     // attester.set_signing_key(...);
 
-    let r: Vec<u8> = attester.encode(&formats::SupportedFormat::PlainJSON).unwrap();
+    let r: Vec<u8> = attester.encode_unsigned(&formats::SupportedFormat::PlainJSON).unwrap();
 
     let expected_result: &str = r#"{"claims":{"hwmodel":"AttestTool HSM Simulator 3000","swname":"mod attester unit tests"},"signature":null}"#;
     assert_eq!(String::from_utf8(r).unwrap(), expected_result);
@@ -92,7 +92,7 @@ fn test_json_decode() {
 
     let mut attester = attester::Attester::from_json(testjson.to_string());
 
-    match attester.encode(&formats::SupportedFormat::PlainJSON) {
+    match attester.encode_unsigned(&formats::SupportedFormat::PlainJSON) {
         Ok(r) => {
             assert_eq!(String::from_utf8(r).unwrap(), testjson);
         }
@@ -109,7 +109,7 @@ fn encode_pkix_claim(
     let mut attester = Attester::new();
     attester.no_auto_timestamp();
     attester.add_claim(attester::Claim { t: claim_type, v: value });
-    attester.encode(&formats::SupportedFormat::PkixAttest)
+    attester.encode_unsigned(&formats::SupportedFormat::PkixAttest)
 }
 
 fn pkix_encoding_error(result: Result<Vec<u8>, formats::FormatError>) -> String {
@@ -215,7 +215,7 @@ fn pkix_attester_preserves_builder_duplicate_checks() {
     }
 
     assert!(
-        pkix_encoding_error(attester.encode(&formats::SupportedFormat::PkixAttest))
+        pkix_encoding_error(attester.encode_unsigned(&formats::SupportedFormat::PkixAttest))
             .contains("DuplicateNotAllowed")
     );
 }

@@ -18,6 +18,30 @@ struct FormatVerificationError {
     reason: String,
 }
 
+/// A format profile a caller selects when creating keys, CSRs or certificates. Distinct values can
+/// be combined, so each future format adds a variant rather than a boolean.
+///
+/// This enum is `#[non_exhaustive]`: downstream matches must include a wildcard arm, so new
+/// profiles can be added without breaking them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FormatProfile {
+    PkixAttest,
+}
+
+/// The extensions required by the selected profiles. Repeated entries do not duplicate extensions;
+/// with no profiles nothing is requested. Rules for resolving conflicts between different profiles
+/// are deferred until a second profile exists.
+pub fn extension_requests(profiles: &[FormatProfile]) -> crate::crypto::ExtensionRequests {
+    let mut requests = crate::crypto::ExtensionRequests::default();
+    for profile in profiles {
+        match profile {
+            FormatProfile::PkixAttest => requests.add(&pkixattest::extension_requests()),
+        }
+    }
+    requests
+}
+
 #[derive(Clone, Debug)]
 pub enum SupportedFormat {
     PlainJSON,

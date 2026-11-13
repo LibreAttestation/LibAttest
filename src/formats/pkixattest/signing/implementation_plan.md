@@ -111,7 +111,7 @@ the rest of the code.
 
   Global options may appear between signer options without changing the current
   group. Ignore signing options for `plain-json`, which has no signing
-  implementation; `--output-tbs` does not load signing inputs. Document the
+  implementation; `--tbs-only` does not load signing inputs. Document the
   grouping, defaults, and examples in CLI help and documentation.
 
 - Accept a single DER or PEM certificate as the AK certificate. Accept DER
@@ -121,7 +121,7 @@ the rest of the code.
   rather than silently selecting or discarding data. Detect formats by content,
   not filename; generated certificate files use the `.crt` extension and
   contain DER, but explicit certificate paths are not restricted by extension.
-- Add `--output-tbs` as an explicit PKIX debugging mode that outputs unsigned
+- Add `--tbs-only` as an explicit PKIX debugging mode that outputs unsigned
   DER `TbsEvidence`, not signed `Evidence`. It uses the validated TBS path
   and calls
   `Attester::encode_unsigned(SupportedFormat::PkixAttest)`. It needs no
@@ -411,7 +411,7 @@ the rest of the code.
   already implemented.
 - Provide the explicit unsigned API `Attester::encode_unsigned(format)`.
   For PKIX it builds and validates `TbsEvidence` and returns its DER; for
-  `plain-json` it returns unsigned JSON. The CLI's `--output-tbs` calls this
+  `plain-json` it returns unsigned JSON. The CLI's `--tbs-only` calls this
   API for PKIX and requires no signing inputs. Normal PKIX CLI output is signed
   Evidence and is encoded only through `SignedAttestation::encode`; unsigned
   TBS bytes must never be presented as complete Evidence.
@@ -589,7 +589,7 @@ the rest of the code.
   a later mismatch against any prior certificate is still rejected; do not claim
   identity was checked for signers without certificates.
 - Check raw stdout bytes decode directly as signed Evidence or, with
-  `--output-tbs`, as unsigned `TbsEvidence`; plain JSON output remains unsigned
+  `--tbs-only`, as unsigned `TbsEvidence`; plain JSON output remains unsigned
   JSON. Ensure TBS output needs no signing material and is never mistaken for
   signed Evidence. Decode `-x` and `-b` back to the same bytes, reject their
   simultaneous use, and verify diagnostics do not pollute stdout.
@@ -639,7 +639,7 @@ the rest of the code.
   diagnostics on failure, and ensure failures inside test functions cannot be
   masked by Bash's conditional `set -e` behavior.
 - Smoke-test help and the implemented command paths: simulator and JSON input
-  for `attest`, plain JSON, unsigned `--output-tbs`, and signed PKIX output
+  for `attest`, plain JSON, unsigned `--tbs-only`, and signed PKIX output
   using explicitly supplied generated keys and certificates, including a
   representative two-signer invocation with matching AK subjects. Include a
   `--key-id 00A1fF` smoke test with a valid AK certificate; check the decoded

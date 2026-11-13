@@ -15,6 +15,7 @@ pub fn perform_sim(
     format: Option<formats::SupportedFormat>,
     verbose: bool,
     output_encoding: OutputEncoding,
+    signing: SigningOptions,
 ) {
     match sim {
         AvailableSims::HsmSim => {
@@ -22,10 +23,8 @@ pub fn perform_sim(
                 eprintln!("Generating simulated output with hsm_sim with format: {:?}", format);
             }
             let fmt = format.unwrap_or(formats::SupportedFormat::PlainJSON);
-            match hsm_sim::do_basic_attest(&fmt) {
-                Ok(r) => output(r, &fmt, output_encoding),
-                Err(e) => eprintln!("Error during encoding: {:?}.", e),
-            }
+            let mut attester = hsm_sim::basic_attester();
+            emit(&mut attester, fmt, output_encoding, signing);
         }
     }
 }
@@ -38,7 +37,185 @@ fn debug_perform_sim() {
         Some(formats::SupportedFormat::PkixAttest),
         false,
         OutputEncoding::Base64,
+        SigningOptions {
+            tbs_only: true,
+            ..Default::default()
+        },
     );
+}
+
+/// One signer-related command-line option, in command-line order.
+#[derive(Debug, Clone)]
+pub enum Opt {
+    Signer,
+    SigAlg(attest::SigningAlg),
+    AkFile(String),
+    AkCertFile(String),
+    CertChainFile(String),
+    KeyId(String),
+}
+
+#[derive(Default)]
+pub struct SigningOptions {
+    pub tbs_only: bool,
+    pub events: Vec<Opt>,
+}
+
+const DEFAULT_AK_FILE: &str = "ak.priv";
+const DEFAULT_AK_CERT_FILE: &str = "ak.crt";
+
+#[derive(Default, Debug)]
+struct SignerSpec {
+    alg: Option<attest::SigningAlg>,
+    ak_file: Option<String>,
+    ak_cert_file: Option<String>,
+    chain_files: Vec<String>,
+    key_id: Option<String>,
+}
+
+fn set_once<T>(slot: &mut Option<T>, value: T, name: &str) -> Result<(), String> {
+    if slot.is_some() {
+        return Err(format!("{name} may be given at most once per signer"));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+fn spec_from(events: &[Opt]) -> Result<SignerSpec, String> {
+    let mut spec = SignerSpec::default();
+    for event in events {
+        match event {
+            Opt::Signer => unreachable!("group markers are split off before this point"),
+            Opt::SigAlg(a) => set_once(&mut spec.alg, *a, "--sig-alg")?,
+            Opt::AkFile(f) => set_once(&mut spec.ak_file, f.clone(), "--ak-file")?,
+            Opt::AkCertFile(f) => set_once(&mut spec.ak_cert_file, f.clone(), "--ak-cert-file")?,
+            Opt::KeyId(k) => set_once(&mut spec.key_id, k.clone(), "--key-id")?,
+            Opt::CertChainFile(f) => spec.chain_files.push(f.clone()),
+        }
+    }
+    Ok(spec)
+}
+
+/// Splits the signer options into signers, applying the grouped / ungrouped rules.
+fn build_signers(events: &[Opt]) -> Result<Vec<SignerSpec>, String> {
+    let grouped = events.iter().any(|e| matches!(e, Opt::Signer));
+    if !grouped {
+        let mut spec = spec_from(events)?;
+        if spec.alg.is_none() {
+            return Err("signing requires --sig-alg (or use --tbs-only to emit unsigned TBS Evidence)".into());
+        }
+        if spec.ak_file.is_none() {
+            spec.ak_file = Some(DEFAULT_AK_FILE.into());
+        }
+        if spec.ak_cert_file.is_none() && std::path::Path::new(DEFAULT_AK_CERT_FILE).exists() {
+            spec.ak_cert_file = Some(DEFAULT_AK_CERT_FILE.into());
+        }
+        return Ok(vec![spec]);
+    }
+    if !matches!(events.first(), Some(Opt::Signer)) {
+        return Err("signer options given before the first --signer; do not mix grouped and ungrouped signer options".into());
+    }
+    let mut specs = Vec::new();
+    for (n, group) in events.split(|e| matches!(e, Opt::Signer)).skip(1).enumerate() {
+        let n = n + 1;
+        if group.is_empty() {
+            return Err(format!("signer group {n} is empty"));
+        }
+        let spec = spec_from(group).map_err(|e| format!("signer group {n}: {e}"))?;
+        if spec.alg.is_none() {
+            return Err(format!("signer group {n}: --sig-alg is required"));
+        }
+        if spec.ak_file.is_none() {
+            return Err(format!("signer group {n}: --ak-file is required"));
+        }
+        specs.push(spec);
+    }
+    Ok(specs)
+}
+
+fn decode_hex_arg(text: &str) -> Result<Vec<u8>, String> {
+    if text.is_empty() || text.len() % 2 != 0 || !text.is_ascii() {
+        return Err("key ID must be a non-empty even-length hex string".into());
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).map_err(|_| "key ID is not valid hex".to_string()))
+        .collect()
+}
+
+struct LoadedSigner {
+    key: attest::SigningKey,
+    cert: Option<attest::crypto::Certificate>,
+    chain: Vec<attest::crypto::Certificate>,
+    key_id: Option<Vec<u8>>,
+}
+
+fn load_signer(spec: &SignerSpec) -> Result<LoadedSigner, String> {
+    let key_path = spec.ak_file.as_deref().unwrap_or(DEFAULT_AK_FILE);
+    let key_bytes = fs::read(key_path).map_err(|e| {
+        if spec.ak_file.as_deref() == Some(DEFAULT_AK_FILE) {
+            format!(
+                "cannot read the default signing key {key_path}: {e}; provide --ak-file, run `attesttool attest create-ak`, or use --tbs-only"
+            )
+        } else {
+            format!("cannot read signing key {key_path}: {e}")
+        }
+    })?;
+    let key = attest::SigningKey::import(spec.alg.expect("checked"), &key_bytes).map_err(|e| format!("{key_path}: {e}"))?;
+    let cert = match &spec.ak_cert_file {
+        Some(path) => {
+            let data = fs::read(path).map_err(|e| format!("cannot read AK certificate {path}: {e}"))?;
+            let mut certs = attest::crypto::parse_certificates(&data).map_err(|e| format!("{path}: {e}"))?;
+            if certs.len() != 1 {
+                return Err(format!("{path}: the AK certificate file must contain exactly one certificate"));
+            }
+            certs.pop()
+        }
+        None => None,
+    };
+    let mut chain = Vec::new();
+    for path in &spec.chain_files {
+        let data = fs::read(path).map_err(|e| format!("cannot read certificate chain {path}: {e}"))?;
+        chain.extend(attest::crypto::parse_certificates(&data).map_err(|e| format!("{path}: {e}"))?);
+    }
+    let key_id = spec.key_id.as_deref().map(decode_hex_arg).transpose()?;
+    // A certificate that conflicts with its key is rejected here, before anything is signed.
+    if let Some(cert) = &cert {
+        cert.check_matches_signer(&key).map_err(|e| {
+            format!(
+                "AK certificate {} conflicts with signing key {key_path}: {e}",
+                spec.ak_cert_file.as_deref().unwrap_or("")
+            )
+        })?;
+    }
+    Ok(LoadedSigner { key, cert, chain, key_id })
+}
+
+/// Signs once per signer, in order. Nothing is returned (and so nothing is written) unless every
+/// signer succeeds.
+fn sign_pkix(attester: &mut Attester, opts: &SigningOptions) -> Result<Vec<u8>, String> {
+    let specs = build_signers(&opts.events)?;
+    // Validate every key ID up front, before any key is loaded.
+    for (n, spec) in specs.iter().enumerate() {
+        if let Some(k) = &spec.key_id {
+            decode_hex_arg(k).map_err(|e| format!("signer {}: {e}", n + 1))?;
+        }
+    }
+    let mut signed = attester.start_pkix_signing().map_err(|e| describe_format_error(&e))?;
+    for (n, spec) in specs.iter().enumerate() {
+        let loaded = load_signer(spec).map_err(|e| format!("signer {}: {e}", n + 1))?;
+        let chain_refs: Vec<&attest::crypto::Certificate> = loaded.chain.iter().collect();
+        signed
+            .sign(
+                &loaded.key,
+                loaded.cert.as_ref(),
+                (!chain_refs.is_empty()).then_some(chain_refs.as_slice()),
+                loaded.key_id.as_deref(),
+            )
+            .map_err(|e| format!("signer {}: {e}", n + 1))?;
+        // `loaded` (and the private key) is dropped here, before the next signer is loaded.
+    }
+    signed.encode().map_err(|e| e.to_string())
 }
 
 pub fn parse_input(
@@ -46,6 +223,7 @@ pub fn parse_input(
     format: Option<formats::SupportedFormat>,
     verbose: bool,
     output_encoding: OutputEncoding,
+    signing: SigningOptions,
 ) {
     if verbose {
         eprintln!("Parsing input with format: {:?}", format);
@@ -53,26 +231,71 @@ pub fn parse_input(
 
     let mut buffer = String::new();
     match infile {
-        Some(file_path) => {
-            // Read the input from the file
-            buffer = fs::read_to_string(file_path).expect("Error: File could not be read.");
-            // TODO: this is a bit of a gnarly error / panic if the file doesn't exist,
-            // TODO: but I don't know enough yet about Rust error handling to do this cleanly.
-            // TODO: cleanly would be to eprintln! something and return.
-        }
+        Some(file_path) => match fs::read_to_string(file_path) {
+            Ok(text) => buffer = text,
+            Err(e) => {
+                eprintln!("Error: cannot read {file_path}: {e}");
+                std::process::exit(1);
+            }
+        },
         None => {
             // grab the input from stdin
-            let stdin = io::stdin(); // We get `Stdin` here.
-            _ = stdin.read_line(&mut buffer);
+            if let Err(e) = io::Read::read_to_string(&mut io::stdin(), &mut buffer) {
+                eprintln!("Error reading stdin: {e}");
+                std::process::exit(1);
+            }
         }
     }
 
-    let mut attester: Attester = Attester::from_json(buffer);
+    let mut attester: Attester = match Attester::try_from_json(buffer) {
+        Ok(attester) => attester,
+        Err(e) => {
+            eprintln!("Error parsing input JSON: {}", describe_format_error(&e));
+            std::process::exit(1);
+        }
+    };
 
     let fmt = format.unwrap_or(formats::SupportedFormat::PlainJSON);
-    match attester.encode(&fmt) {
+    emit(&mut attester, fmt, output_encoding, signing);
+}
+
+fn describe_format_error(error: &FormatError) -> String {
+    use attest::formats::pkixattest::PkixAttestErrorCode as Code;
+    match error {
+        FormatError::PkixAttestError(Code::MissingKeyIdentifier) => {
+            "Mandatory claim \"key_identifier\" is missing".to_string()
+        }
+        FormatError::PkixAttestError(Code::DuplicateKeyIdentifier) => {
+            "two key elements have the same identifier; each \"key_identifier\" must be unique".to_string()
+        }
+        other => format!("{other:?}."),
+    }
+}
+
+/// Encodes the attester's claims in `fmt`. pkix-attest output is signed unless `--tbs-only` was
+/// given; signing options are ignored for plain JSON.
+fn emit(attester: &mut Attester, fmt: formats::SupportedFormat, output_encoding: OutputEncoding, signing: SigningOptions) {
+    let is_pkix = matches!(fmt, formats::SupportedFormat::PkixAttest);
+    if !is_pkix && signing.tbs_only {
+        eprintln!("Error: --tbs-only is only supported with --format pkix-attest.");
+        std::process::exit(1);
+    }
+    if is_pkix && !signing.tbs_only {
+        match sign_pkix(attester, &signing) {
+            Ok(r) => output(r, &fmt, output_encoding),
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    match attester.encode_unsigned(&fmt) {
         Ok(r) => output(r, &fmt, output_encoding),
-        Err(e) => eprintln!("Error during encoding: {:?}.", e),
+        Err(e) => {
+            eprintln!("Error during encoding: {}", describe_format_error(&e));
+            std::process::exit(1);
+        }
     };
 }
 

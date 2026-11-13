@@ -1,7 +1,7 @@
 pub mod attester;
+pub mod crypto;
 pub mod formats;
-pub mod signing;
 
-pub use signing::{SigningAlg, SigningKey};
+pub use crypto::{Signer, SigningAlg, SigningKey};
 // pub mod presenter;
 // pub mod verifier;

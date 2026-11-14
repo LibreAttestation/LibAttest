@@ -10,6 +10,15 @@ bouncycastle-mldsa = { path = "../../bouncycastle/bc-rust/crypto/mldsa" }
 bouncycastle-rng = { path = "../../bouncycastle/bc-rust/crypto/rng" }
 der = { version = "0.7.9", features = ["alloc", "pem"] }
 spki = { version = "0.7.3", features = ["alloc"] }
+pkcs8 = { version = "0.10.2", features = ["alloc"] }
+rsa = { version = "0.9.8", features = ["sha2"] }
+p224 = { version = "0.13.2", features = ["ecdsa"] }
+p256 = { version = "0.13.2", features = ["ecdsa"] }
+p384 = { version = "0.13.1", features = ["ecdsa"] }
+p521 = { version = "0.13.3", features = ["ecdsa"] }
+rand_core = { version = "0.6.4", features = ["getrandom"] }
+sha2 = "0.10.9"
+signature = "2.2.0"
 x509-cert = { version = "0.2.5", default-features = false, features = ["std", "pem"] }
 clap = { version = "4.5.48", features = ["derive"] }
 rasn = { version = "0.27.3"}

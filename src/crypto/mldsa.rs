@@ -7,8 +7,9 @@ use bouncycastle_mldsa::{
     MLDSA_SEED_LEN, MLDSA44, MLDSA44_SK_LEN, MLDSA44PrivateKey, MLDSA65, MLDSA65_SK_LEN, MLDSA65PrivateKey, MLDSA87,
     MLDSA87_SK_LEN, MLDSA87PrivateKey, MLDSAPrivateKeyTrait, MLDSATrait,
 };
-use der::Encode;
+use der::{Decode, Encode};
 use der::asn1::{BitString, ObjectIdentifier};
+use pkcs8::{AlgorithmIdentifierRef, ObjectIdentifier as Pkcs8ObjectIdentifier, PrivateKeyInfo};
 use spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned};
 
 enum Inner {
@@ -17,91 +18,177 @@ enum Inner {
     MlDsa87(MLDSA87PrivateKey),
 }
 
-/// A private ML-DSA signing key. The backend key type is not exposed.
-pub struct SigningKey(Inner);
+#[derive(Clone, Copy)]
+enum PrivateEncoding {
+    Seed([u8; MLDSA_SEED_LEN]),
+    Expanded,
+    Both([u8; MLDSA_SEED_LEN]),
+}
+
+/// Private Bouncy Castle ML-DSA backend key. The shared wrapper owns public API dispatch.
+pub(super) struct Key {
+    inner: Inner,
+    encoding: PrivateEncoding,
+}
 
 fn key_error(algorithm: SigningAlg, error: impl std::fmt::Debug) -> CryptoError {
     CryptoError::KeyGeneration(format!("{algorithm}: {error:?}"))
 }
 
-impl SigningKey {
+impl Key {
     /// Generate a fresh key using the backend's native key generation.
-    pub fn generate(algorithm: SigningAlg) -> Result<Self, CryptoError> {
-        Ok(Self(match algorithm {
+    pub(super) fn generate(algorithm: SigningAlg) -> Result<Self, CryptoError> {
+        let inner = match algorithm {
             SigningAlg::MlDsa44 => Inner::MlDsa44(MLDSA44::keygen().map_err(|e| key_error(algorithm, e))?.1),
             SigningAlg::MlDsa65 => Inner::MlDsa65(MLDSA65::keygen().map_err(|e| key_error(algorithm, e))?.1),
             SigningAlg::MlDsa87 => Inner::MlDsa87(MLDSA87::keygen().map_err(|e| key_error(algorithm, e))?.1),
-        }))
-    }
-
-    /// Import a private key whose algorithm is given explicitly or taken from the AK certificate.
-    pub fn import_with(source: super::AlgSource<'_>, key: &[u8]) -> Result<Self, CryptoError> {
-        Self::import(source.resolve()?, key)
-    }
-
-    /// Import a 32-byte seed or a full raw private key for the explicitly selected algorithm.
-    pub fn import(algorithm: SigningAlg, key: &[u8]) -> Result<Self, CryptoError> {
-        if key.len() == MLDSA_SEED_LEN {
-            let seed = KeyMaterial256::from_bytes_as_type(key, KeyType::Seed)
-                .map_err(|_| CryptoError::InvalidPrivateKey)?;
-            let invalid = |_| CryptoError::InvalidPrivateKey;
-            return Ok(Self(match algorithm {
-                SigningAlg::MlDsa44 => Inner::MlDsa44(MLDSA44::keygen_from_seed(&seed).map_err(invalid)?.1),
-                SigningAlg::MlDsa65 => Inner::MlDsa65(MLDSA65::keygen_from_seed(&seed).map_err(invalid)?.1),
-                SigningAlg::MlDsa87 => Inner::MlDsa87(MLDSA87::keygen_from_seed(&seed).map_err(invalid)?.1),
-            }));
-        }
-
-        let expected = match algorithm {
-            SigningAlg::MlDsa44 => MLDSA44_SK_LEN,
-            SigningAlg::MlDsa65 => MLDSA65_SK_LEN,
-            SigningAlg::MlDsa87 => MLDSA87_SK_LEN,
+            _ => return Err(CryptoError::UnsupportedAlgorithmProfile(algorithm)),
         };
-        if key.len() != expected {
-            return Err(CryptoError::InvalidKeyLength {
-                algorithm,
-                actual_length: key.len(),
-            });
-        }
-        let invalid = |_| CryptoError::InvalidPrivateKey;
-        Ok(Self(match algorithm {
-            SigningAlg::MlDsa44 => {
-                Inner::MlDsa44(<MLDSA44PrivateKey as SignaturePrivateKey<MLDSA44_SK_LEN>>::from_bytes(key).map_err(invalid)?)
-            }
-            SigningAlg::MlDsa65 => {
-                Inner::MlDsa65(<MLDSA65PrivateKey as SignaturePrivateKey<MLDSA65_SK_LEN>>::from_bytes(key).map_err(invalid)?)
-            }
-            SigningAlg::MlDsa87 => {
-                Inner::MlDsa87(<MLDSA87PrivateKey as SignaturePrivateKey<MLDSA87_SK_LEN>>::from_bytes(key).map_err(invalid)?)
-            }
-        }))
+        Ok(Self { inner, encoding: PrivateEncoding::Expanded })
     }
 
-    /// The full raw private key. Handle with care: this is secret material.
-    pub fn export_private_key(&self) -> Vec<u8> {
-        match &self.0 {
+    /// Import a raw seed or an RFC 9881 PKCS#8 private key for the selected ML-DSA set.
+    pub(super) fn import(algorithm: SigningAlg, key: &[u8]) -> Result<Self, CryptoError> {
+        if key.len() == MLDSA_SEED_LEN {
+            return Ok(Self { inner: Self::from_seed(algorithm, key)?, encoding: PrivateEncoding::Seed(key.try_into().unwrap()) });
+        }
+
+        let info = PrivateKeyInfo::from_der(key).map_err(|_| CryptoError::InvalidPrivateKey)?;
+        if info.algorithm.oid.to_string() != algorithm.oid() {
+            return Err(CryptoError::PrivateKeyAlgorithmMismatch);
+        }
+        if info.algorithm.parameters.is_some() {
+            return Err(CryptoError::InvalidPrivateKey);
+        }
+
+        let (expanded, encoding) = Self::decode_private_encoding(algorithm, info.private_key)?;
+        let inner = Self::from_expanded(algorithm, &expanded)?;
+        if let PrivateEncoding::Both(seed) = encoding {
+            let generated = Self::from_seed(algorithm, &seed)?;
+            if Self::expanded_bytes(&generated) != expanded {
+                return Err(CryptoError::InvalidPrivateKey);
+            }
+        }
+        if let Some(public_key) = info.public_key {
+            if Self::public_key_bytes(&inner) != public_key {
+                return Err(CryptoError::InvalidPrivateKey);
+            }
+        }
+        Ok(Self { inner, encoding })
+    }
+
+    /// Export the private key in its supported RFC 9881 representation inside PKCS#8 DER.
+    pub(super) fn export_private_key(&self) -> Result<Vec<u8>, CryptoError> {
+        let algorithm = self.algorithm();
+        let expanded = Self::expanded_bytes(&self.inner);
+        let private_key = match self.encoding {
+            PrivateEncoding::Seed(seed) => encode_tlv(0x80, &seed),
+            PrivateEncoding::Expanded => encode_tlv(0x04, &expanded),
+            PrivateEncoding::Both(seed) => {
+                let content = [encode_tlv(0x04, &seed), encode_tlv(0x04, &expanded)].concat();
+                encode_tlv(0x30, &content)
+            }
+        };
+        let oid = Pkcs8ObjectIdentifier::new_unwrap(&algorithm.oid());
+        let algorithm_identifier = AlgorithmIdentifierRef { oid, parameters: None };
+        PrivateKeyInfo::new(algorithm_identifier, &private_key)
+            .to_der()
+            .map_err(|e| CryptoError::Encoding(e.to_string()))
+    }
+
+    fn algorithm(&self) -> SigningAlg {
+        match &self.inner {
+            Inner::MlDsa44(_) => SigningAlg::MlDsa44,
+            Inner::MlDsa65(_) => SigningAlg::MlDsa65,
+            Inner::MlDsa87(_) => SigningAlg::MlDsa87,
+        }
+    }
+
+    fn public_key_bytes(inner: &Inner) -> Vec<u8> {
+        match inner {
+            Inner::MlDsa44(key) => key.derive_pk().encode().to_vec(),
+            Inner::MlDsa65(key) => key.derive_pk().encode().to_vec(),
+            Inner::MlDsa87(key) => key.derive_pk().encode().to_vec(),
+        }
+    }
+
+    fn expanded_bytes(inner: &Inner) -> Vec<u8> {
+        match inner {
             Inner::MlDsa44(key) => SignaturePrivateKey::<MLDSA44_SK_LEN>::encode(key).to_vec(),
             Inner::MlDsa65(key) => SignaturePrivateKey::<MLDSA65_SK_LEN>::encode(key).to_vec(),
             Inner::MlDsa87(key) => SignaturePrivateKey::<MLDSA87_SK_LEN>::encode(key).to_vec(),
         }
     }
 
-    fn public_key_bytes(&self) -> Vec<u8> {
-        match &self.0 {
-            Inner::MlDsa44(key) => key.derive_pk().encode().to_vec(),
-            Inner::MlDsa65(key) => key.derive_pk().encode().to_vec(),
-            Inner::MlDsa87(key) => key.derive_pk().encode().to_vec(),
+    fn from_seed(algorithm: SigningAlg, bytes: &[u8]) -> Result<Inner, CryptoError> {
+        let seed = KeyMaterial256::from_bytes_as_type(bytes, KeyType::Seed).map_err(|_| CryptoError::InvalidPrivateKey)?;
+        let invalid = |_| CryptoError::InvalidPrivateKey;
+        match algorithm {
+            SigningAlg::MlDsa44 => Ok(Inner::MlDsa44(MLDSA44::keygen_from_seed(&seed).map_err(invalid)?.1)),
+            SigningAlg::MlDsa65 => Ok(Inner::MlDsa65(MLDSA65::keygen_from_seed(&seed).map_err(invalid)?.1)),
+            SigningAlg::MlDsa87 => Ok(Inner::MlDsa87(MLDSA87::keygen_from_seed(&seed).map_err(invalid)?.1)),
+            _ => Err(CryptoError::UnsupportedAlgorithmProfile(algorithm)),
+        }
+    }
+
+    fn from_expanded(algorithm: SigningAlg, bytes: &[u8]) -> Result<Inner, CryptoError> {
+        let invalid = |_| CryptoError::InvalidPrivateKey;
+        let expected = match algorithm {
+            SigningAlg::MlDsa44 => MLDSA44_SK_LEN,
+            SigningAlg::MlDsa65 => MLDSA65_SK_LEN,
+            SigningAlg::MlDsa87 => MLDSA87_SK_LEN,
+            _ => return Err(CryptoError::UnsupportedAlgorithmProfile(algorithm)),
+        };
+        if bytes.len() != expected {
+            return Err(CryptoError::InvalidKeyLength { algorithm, actual_length: bytes.len() });
+        }
+        match algorithm {
+            SigningAlg::MlDsa44 => Ok(Inner::MlDsa44(<MLDSA44PrivateKey as SignaturePrivateKey<MLDSA44_SK_LEN>>::from_bytes(bytes).map_err(invalid)?)),
+            SigningAlg::MlDsa65 => Ok(Inner::MlDsa65(<MLDSA65PrivateKey as SignaturePrivateKey<MLDSA65_SK_LEN>>::from_bytes(bytes).map_err(invalid)?)),
+            SigningAlg::MlDsa87 => Ok(Inner::MlDsa87(<MLDSA87PrivateKey as SignaturePrivateKey<MLDSA87_SK_LEN>>::from_bytes(bytes).map_err(invalid)?)),
+            _ => unreachable!(),
+        }
+    }
+
+    fn decode_private_encoding(algorithm: SigningAlg, bytes: &[u8]) -> Result<(Vec<u8>, PrivateEncoding), CryptoError> {
+        let invalid = || CryptoError::InvalidPrivateKey;
+        match bytes.first().copied() {
+            Some(0x80) => {
+                let (seed, remaining) = decode_tlv(bytes, 0x80).ok_or_else(invalid)?;
+                if !remaining.is_empty() || seed.len() != MLDSA_SEED_LEN {
+                    return Err(CryptoError::InvalidPrivateKey);
+                }
+                let encoding = PrivateEncoding::Seed(seed.try_into().map_err(|_| CryptoError::InvalidPrivateKey)?);
+                Ok((Self::expanded_bytes(&Self::from_seed(algorithm, seed)?), encoding))
+            }
+            Some(0x04) => {
+                let (expanded, remaining) = decode_tlv(bytes, 0x04).ok_or_else(invalid)?;
+                if !remaining.is_empty() {
+                    return Err(CryptoError::InvalidPrivateKey);
+                }
+                Ok((expanded.to_vec(), PrivateEncoding::Expanded))
+            }
+            Some(0x30) => {
+                let (sequence, remaining) = decode_tlv(bytes, 0x30).ok_or_else(invalid)?;
+                if !remaining.is_empty() {
+                    return Err(CryptoError::InvalidPrivateKey);
+                }
+                let (seed, rest) = decode_tlv(sequence, 0x04).ok_or_else(invalid)?;
+                let (expanded, rest) = decode_tlv(rest, 0x04).ok_or_else(invalid)?;
+                if !rest.is_empty() || seed.len() != MLDSA_SEED_LEN {
+                    return Err(CryptoError::InvalidPrivateKey);
+                }
+                let seed = seed.try_into().map_err(|_| CryptoError::InvalidPrivateKey)?;
+                Ok((expanded.to_vec(), PrivateEncoding::Both(seed)))
+            }
+            _ => Err(CryptoError::InvalidPrivateKey),
         }
     }
 }
 
-impl Signer for SigningKey {
+impl Signer for Key {
     fn algorithm(&self) -> SigningAlg {
-        match &self.0 {
-            Inner::MlDsa44(_) => SigningAlg::MlDsa44,
-            Inner::MlDsa65(_) => SigningAlg::MlDsa65,
-            Inner::MlDsa87(_) => SigningAlg::MlDsa87,
-        }
+        self.algorithm()
     }
 
     fn algorithm_identifier_der(&self) -> Vec<u8> {
@@ -112,7 +199,7 @@ impl Signer for SigningKey {
         let encoding = |e: der::Error| CryptoError::Encoding(e.to_string());
         SubjectPublicKeyInfoOwned {
             algorithm: algorithm_identifier(self.algorithm()),
-            subject_public_key: BitString::from_bytes(&self.public_key_bytes()).map_err(encoding)?,
+            subject_public_key: BitString::from_bytes(&Self::public_key_bytes(&self.inner)).map_err(encoding)?,
         }
         .to_der()
         .map_err(encoding)
@@ -120,7 +207,7 @@ impl Signer for SigningKey {
 
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let failure = |e: &dyn std::fmt::Debug| CryptoError::Signing(format!("{}: {e:?}", self.algorithm()));
-        match &self.0 {
+        match &self.inner {
             Inner::MlDsa44(key) => MLDSA44::sign(key, message, Some(&[])).map(|s| s.to_vec()).map_err(|e| failure(&e)),
             Inner::MlDsa65(key) => MLDSA65::sign(key, message, Some(&[])).map(|s| s.to_vec()).map_err(|e| failure(&e)),
             Inner::MlDsa87(key) => MLDSA87::sign(key, message, Some(&[])).map(|s| s.to_vec()).map_err(|e| failure(&e)),
@@ -137,4 +224,48 @@ pub(super) fn algorithm_identifier(algorithm: SigningAlg) -> AlgorithmIdentifier
 
 fn algorithm_identifier_der(algorithm: SigningAlg) -> Vec<u8> {
     algorithm_identifier(algorithm).to_der().expect("a fixed algorithm identifier always encodes")
+}
+
+fn encode_tlv(tag: u8, value: &[u8]) -> Vec<u8> {
+    let mut der = vec![tag];
+    if value.len() < 128 {
+        der.push(value.len() as u8);
+    } else {
+        let length_bytes = value.len().to_be_bytes();
+        let first = length_bytes.iter().position(|byte| *byte != 0).unwrap_or(length_bytes.len() - 1);
+        let encoded_length = &length_bytes[first..];
+        der.push(0x80 | encoded_length.len() as u8);
+        der.extend_from_slice(encoded_length);
+    }
+    der.extend_from_slice(value);
+    der
+}
+
+fn decode_tlv(input: &[u8], expected_tag: u8) -> Option<(&[u8], &[u8])> {
+    if input.first().copied()? != expected_tag {
+        return None;
+    }
+    let first_length = *input.get(1)?;
+    let (length, content_start) = if first_length & 0x80 == 0 {
+        (first_length as usize, 2)
+    } else {
+        let length_octets = (first_length & 0x7f) as usize;
+        if length_octets == 0 || length_octets > std::mem::size_of::<usize>() {
+            return None;
+        }
+        let length_bytes = input.get(2..2 + length_octets)?;
+        if length_bytes[0] == 0 {
+            return None;
+        }
+        let mut length = 0usize;
+        for byte in length_bytes {
+            length = length.checked_mul(256)?.checked_add(*byte as usize)?;
+        }
+        if length < 128 {
+            return None;
+        }
+        (length, 2 + length_octets)
+    };
+    let content_end = content_start.checked_add(length)?;
+    Some((input.get(content_start..content_end)?, input.get(content_end..)?))
 }

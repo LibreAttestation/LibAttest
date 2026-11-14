@@ -2,14 +2,16 @@
 //!
 //! The local CA exists for testing only. It keeps no issuance database and is not a production CA.
 
-use super::mldsa::algorithm_identifier;
 use super::{CryptoError, ExtensionRequests, KeyUsageBit, Signer, SigningAlg};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bouncycastle_core::traits::RNG;
+use bouncycastle_mldsa::{MLDSA44_PK_LEN, MLDSA65_PK_LEN, MLDSA87_PK_LEN};
 use der::asn1::{BitString, ObjectIdentifier, OctetString, SetOfVec};
 use der::flagset::FlagSet;
 use der::{Any, Decode, Encode, Tag, Tagged};
+use pkcs8::DecodePublicKey;
+use rsa::traits::PublicKeyParts;
 use spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned};
 use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -24,6 +26,8 @@ use x509_cert::time::{Time, Validity};
 const OID_BASIC_CONSTRAINTS: &str = "2.5.29.19";
 const OID_KEY_USAGE: &str = "2.5.29.15";
 const OID_EXTENDED_KEY_USAGE: &str = "2.5.29.37";
+const OID_RSA_ENCRYPTION: &str = "1.2.840.113549.1.1.1";
+const OID_EC_PUBLIC_KEY: &str = "1.2.840.10045.2.1";
 
 fn encoding(error: der::Error) -> CryptoError {
     CryptoError::Encoding(error.to_string())
@@ -70,10 +74,9 @@ impl Certificate {
             .map_err(encoding)
     }
 
-    /// The signature algorithm of the certified public key.
+    /// The signing profile inferred from the certified public key's complete SPKI.
     pub fn signing_alg(&self) -> Result<SigningAlg, CryptoError> {
-        let oid = self.inner.tbs_certificate.subject_public_key_info.algorithm.oid.to_string();
-        SigningAlg::from_oid(&oid).ok_or(CryptoError::UnsupportedCertificateAlgorithm(oid))
+        signing_alg_from_spki(&self.inner.tbs_certificate.subject_public_key_info)
     }
 
     /// Validity bounds as seconds since the Unix epoch.
@@ -89,16 +92,14 @@ impl Certificate {
     /// This is neither signature verification nor trust validation. Any doubt fails closed.
     pub fn check_matches_signer(&self, signer: &dyn Signer) -> Result<(), CryptoError> {
         let spki = &self.inner.tbs_certificate.subject_public_key_info;
-        if spki.algorithm != algorithm_identifier(signer.algorithm()) {
+        if self.signing_alg()? != signer.algorithm() {
             return Err(CryptoError::CertificateAlgorithmMismatch);
         }
         let signer_spki = signer
             .subject_public_key_info_der()
             .map_err(|e| CryptoError::CertificateKeyComparison(e.to_string()))?;
-        let certificate_spki = self
-            .subject_public_key_info_der()
-            .map_err(|e| CryptoError::CertificateKeyComparison(e.to_string()))?;
-        if signer_spki == certificate_spki {
+        let signer_spki = SubjectPublicKeyInfoOwned::from_der(&signer_spki).map_err(|e| CryptoError::CertificateKeyComparison(e.to_string()))?;
+        if public_keys_match(spki, &signer_spki, signer.algorithm())? {
             Ok(())
         } else {
             Err(CryptoError::CertificateKeyMismatch)
@@ -174,6 +175,139 @@ fn canonical_value(value: &Any) -> Result<Vec<u8>, CryptoError> {
             out.extend(value.to_der().map_err(|_| comparison_error("non-string"))?);
             Ok(out)
         }
+    }
+}
+
+fn signing_alg_from_spki(spki: &SubjectPublicKeyInfoOwned) -> Result<SigningAlg, CryptoError> {
+    let oid = spki.algorithm.oid.to_string();
+    if let Some(algorithm) = SigningAlg::from_oid(&oid) {
+        if spki.algorithm.parameters.is_some() {
+            return Err(CryptoError::InvalidCertificate("ML-DSA SPKI parameters must be absent".into()));
+        }
+        let public_key = spki
+            .subject_public_key
+            .as_bytes()
+            .ok_or_else(|| CryptoError::InvalidCertificate("ML-DSA public key BIT STRING is not octet-aligned".into()))?;
+        let expected_length = match algorithm {
+            SigningAlg::MlDsa44 => MLDSA44_PK_LEN,
+            SigningAlg::MlDsa65 => MLDSA65_PK_LEN,
+            SigningAlg::MlDsa87 => MLDSA87_PK_LEN,
+            _ => unreachable!(),
+        };
+        if public_key.len() != expected_length {
+            return Err(CryptoError::InvalidCertificate(format!(
+                "invalid ML-DSA public-key length: expected {expected_length}, got {}",
+                public_key.len()
+            )));
+        }
+        return Ok(algorithm);
+    }
+
+    match oid.as_str() {
+        OID_RSA_ENCRYPTION => {
+            if let Some(parameters) = &spki.algorithm.parameters {
+                if parameters.to_der().map_err(encoding)? != [0x05, 0x00] {
+                    return Err(CryptoError::InvalidCertificate("unsupported RSA SPKI parameters".into()));
+                }
+            }
+            let der = spki.to_der().map_err(encoding)?;
+            let key = rsa::RsaPublicKey::from_public_key_der(&der)
+                .map_err(|e| CryptoError::InvalidCertificate(format!("invalid RSA SubjectPublicKeyInfo: {e}")))?;
+            let bits = key.n().bits();
+            let bits = u16::try_from(bits).map_err(|_| CryptoError::UnsupportedCertificateAlgorithm(oid.clone()))?;
+            let algorithm = SigningAlg::RsaPss(bits);
+            if algorithm.is_supported_profile() {
+                Ok(algorithm)
+            } else {
+                Err(CryptoError::UnsupportedCertificateAlgorithm(format!("{oid} with {bits}-bit modulus")))
+            }
+        }
+        OID_EC_PUBLIC_KEY => {
+            let parameters = spki
+                .algorithm
+                .parameters
+                .as_ref()
+                .ok_or_else(|| CryptoError::InvalidCertificate("EC SPKI requires a named-curve parameter".into()))?;
+            let parameters_der = parameters.to_der().map_err(encoding)?;
+            let curve = ObjectIdentifier::from_der(&parameters_der)
+                .map_err(|e| CryptoError::InvalidCertificate(format!("invalid EC named-curve parameter: {e}")))?
+                .to_string();
+            let algorithm = match curve.as_str() {
+                "1.3.132.0.33" => SigningAlg::Ecdsa(224),
+                "1.2.840.10045.3.1.7" => SigningAlg::Ecdsa(256),
+                "1.3.132.0.34" => SigningAlg::Ecdsa(384),
+                "1.3.132.0.35" => SigningAlg::Ecdsa(521),
+                _ => return Err(CryptoError::UnsupportedCertificateAlgorithm(curve)),
+            };
+            let point = spki
+                .subject_public_key
+                .as_bytes()
+                .ok_or_else(|| CryptoError::InvalidCertificate("EC public key BIT STRING is not octet-aligned".into()))?;
+            validate_ec_point(algorithm, point)?;
+            Ok(algorithm)
+        }
+        _ => Err(CryptoError::UnsupportedCertificateAlgorithm(oid)),
+    }
+}
+
+fn validate_ec_point(algorithm: SigningAlg, point: &[u8]) -> Result<(), CryptoError> {
+    let invalid = |e: &dyn std::fmt::Display| CryptoError::InvalidCertificate(format!("invalid EC public point: {e}"));
+    match algorithm {
+        SigningAlg::Ecdsa(224) => p224::ecdsa::VerifyingKey::from_sec1_bytes(point).map(|_| ()).map_err(|e| invalid(&e)),
+        SigningAlg::Ecdsa(256) => p256::ecdsa::VerifyingKey::from_sec1_bytes(point).map(|_| ()).map_err(|e| invalid(&e)),
+        SigningAlg::Ecdsa(384) => p384::ecdsa::VerifyingKey::from_sec1_bytes(point).map(|_| ()).map_err(|e| invalid(&e)),
+        SigningAlg::Ecdsa(521) => p521::ecdsa::VerifyingKey::from_sec1_bytes(point).map(|_| ()).map_err(|e| invalid(&e)),
+        _ => Err(CryptoError::UnsupportedAlgorithmProfile(algorithm)),
+    }
+}
+
+fn public_keys_match(
+    certificate_spki: &SubjectPublicKeyInfoOwned,
+    signer_spki: &SubjectPublicKeyInfoOwned,
+    algorithm: SigningAlg,
+) -> Result<bool, CryptoError> {
+    if signing_alg_from_spki(signer_spki)? != algorithm {
+        return Ok(false);
+    }
+    match algorithm {
+        SigningAlg::RsaPss(_) => {
+            let certificate_der = certificate_spki.to_der().map_err(encoding)?;
+            let signer_der = signer_spki.to_der().map_err(encoding)?;
+            let certificate_key = rsa::RsaPublicKey::from_public_key_der(&certificate_der).map_err(|e| {
+                CryptoError::CertificateKeyComparison(format!("invalid RSA certificate public key: {e}"))
+            })?;
+            let signer_key = rsa::RsaPublicKey::from_public_key_der(&signer_der)
+                .map_err(|e| CryptoError::CertificateKeyComparison(format!("invalid RSA signer public key: {e}")))?;
+            Ok(certificate_key.n() == signer_key.n() && certificate_key.e() == signer_key.e())
+        }
+        SigningAlg::Ecdsa(_) => Ok(ec_uncompressed_point(certificate_spki, algorithm)? == ec_uncompressed_point(signer_spki, algorithm)?),
+        SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
+            Ok(certificate_spki.algorithm == signer_spki.algorithm
+                && certificate_spki.subject_public_key.as_bytes() == signer_spki.subject_public_key.as_bytes())
+        }
+    }
+}
+
+fn ec_uncompressed_point(spki: &SubjectPublicKeyInfoOwned, algorithm: SigningAlg) -> Result<Vec<u8>, CryptoError> {
+    let point = spki
+        .subject_public_key
+        .as_bytes()
+        .ok_or_else(|| CryptoError::CertificateKeyComparison("EC public key BIT STRING is not octet-aligned".into()))?;
+    let invalid = |e: &dyn std::fmt::Display| CryptoError::CertificateKeyComparison(format!("invalid EC public point: {e}"));
+    match algorithm {
+        SigningAlg::Ecdsa(224) => p224::ecdsa::VerifyingKey::from_sec1_bytes(point)
+            .map(|key| key.to_encoded_point(false).as_bytes().to_vec())
+            .map_err(|e| invalid(&e)),
+        SigningAlg::Ecdsa(256) => p256::ecdsa::VerifyingKey::from_sec1_bytes(point)
+            .map(|key| key.to_encoded_point(false).as_bytes().to_vec())
+            .map_err(|e| invalid(&e)),
+        SigningAlg::Ecdsa(384) => p384::ecdsa::VerifyingKey::from_sec1_bytes(point)
+            .map(|key| key.to_encoded_point(false).as_bytes().to_vec())
+            .map_err(|e| invalid(&e)),
+        SigningAlg::Ecdsa(521) => p521::ecdsa::VerifyingKey::from_sec1_bytes(point)
+            .map(|key| key.to_encoded_point(false).as_bytes().to_vec())
+            .map_err(|e| invalid(&e)),
+        _ => Err(CryptoError::UnsupportedAlgorithmProfile(algorithm)),
     }
 }
 
@@ -274,8 +408,8 @@ fn sign_bits(signer: &dyn Signer, message: &[u8]) -> Result<BitString, CryptoErr
     BitString::from_bytes(&signature).map_err(encoding)
 }
 
-fn signer_algorithm(signer: &dyn Signer) -> AlgorithmIdentifierOwned {
-    algorithm_identifier(signer.algorithm())
+fn signer_algorithm(signer: &dyn Signer) -> Result<AlgorithmIdentifierOwned, CryptoError> {
+    AlgorithmIdentifierOwned::from_der(&signer.algorithm_identifier_der()).map_err(encoding)
 }
 
 fn extension<T: Encode>(oid: &str, critical: bool, value: &T) -> Result<Extension, CryptoError> {
@@ -353,7 +487,7 @@ pub fn create_csr(signer: &dyn Signer, subject_dn: &str, extensions: &ExtensionR
     let signature = sign_bits(signer, &info.to_der().map_err(encoding)?)?;
     CertReq {
         info,
-        algorithm: signer_algorithm(signer),
+        algorithm: signer_algorithm(signer)?,
         signature,
     }
     .to_der()
@@ -394,7 +528,7 @@ fn assemble(
     subject_public_key_info: SubjectPublicKeyInfoOwned,
     extensions: Vec<Extension>,
 ) -> Result<Certificate, CryptoError> {
-    let signature_algorithm = signer_algorithm(signer);
+    let signature_algorithm = signer_algorithm(signer)?;
     let tbs_certificate = TbsCertificate {
         version: Version::V3,
         serial_number,

@@ -11,9 +11,9 @@
 //! produced here.
 
 mod mldsa;
+mod rustcrypto;
 mod x509;
 
-pub use mldsa::SigningKey;
 pub use x509::{Certificate, create_test_ca_certificate, create_csr, issue_certificate, parse_certificates};
 
 use std::fmt;
@@ -24,6 +24,8 @@ pub enum SigningAlg {
     MlDsa44,
     MlDsa65,
     MlDsa87,
+    RsaPss(u16),
+    Ecdsa(u16),
 }
 
 impl SigningAlg {
@@ -33,6 +35,11 @@ impl SigningAlg {
             SigningAlg::MlDsa44 => &[2, 16, 840, 1, 101, 3, 4, 3, 17],
             SigningAlg::MlDsa65 => &[2, 16, 840, 1, 101, 3, 4, 3, 18],
             SigningAlg::MlDsa87 => &[2, 16, 840, 1, 101, 3, 4, 3, 19],
+            SigningAlg::RsaPss(_) => &[1, 2, 840, 113549, 1, 1, 10],
+            SigningAlg::Ecdsa(224 | 256) => &[1, 2, 840, 10045, 4, 3, 2],
+            SigningAlg::Ecdsa(384) => &[1, 2, 840, 10045, 4, 3, 3],
+            SigningAlg::Ecdsa(521) => &[1, 2, 840, 10045, 4, 3, 4],
+            SigningAlg::Ecdsa(_) => &[],
         }
     }
 
@@ -46,6 +53,11 @@ impl SigningAlg {
         [SigningAlg::MlDsa44, SigningAlg::MlDsa65, SigningAlg::MlDsa87]
             .into_iter()
             .find(|alg| alg.oid() == oid)
+    }
+
+    fn is_supported_profile(self) -> bool {
+        matches!(self, Self::RsaPss(2048 | 3072 | 4096) | Self::Ecdsa(224 | 256 | 384 | 521))
+            || matches!(self, Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87)
     }
 }
 
@@ -73,6 +85,8 @@ impl fmt::Display for SigningAlg {
             SigningAlg::MlDsa44 => "ML-DSA-44",
             SigningAlg::MlDsa65 => "ML-DSA-65",
             SigningAlg::MlDsa87 => "ML-DSA-87",
+            SigningAlg::RsaPss(bits) => return write!(f, "RSA-PSS-{bits}"),
+            SigningAlg::Ecdsa(bits) => return write!(f, "ECDSA-P{bits}"),
         })
     }
 }
@@ -80,6 +94,8 @@ impl fmt::Display for SigningAlg {
 /// Errors from the crypto layer. Messages never contain secret material.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CryptoError {
+    UnsupportedAlgorithmProfile(SigningAlg),
+    PrivateKeyAlgorithmMismatch,
     InvalidKeyLength { algorithm: SigningAlg, actual_length: usize },
     InvalidPrivateKey,
     KeyGeneration(String),
@@ -105,10 +121,12 @@ pub enum CryptoError {
 impl fmt::Display for CryptoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::UnsupportedAlgorithmProfile(algorithm) => write!(f, "unsupported signing profile: {algorithm}"),
+            Self::PrivateKeyAlgorithmMismatch => f.write_str("private-key algorithm does not match the selected profile"),
             Self::InvalidKeyLength { algorithm, actual_length } => {
                 write!(f, "invalid {algorithm} private-key length: {actual_length}")
             }
-            Self::InvalidPrivateKey => f.write_str("invalid ML-DSA private key"),
+            Self::InvalidPrivateKey => f.write_str("invalid private key"),
             Self::KeyGeneration(e) => write!(f, "key generation failed: {e}"),
             Self::Signing(e) => write!(f, "signing failed: {e}"),
             Self::Randomness(e) => write!(f, "random number generation failed: {e}"),
@@ -129,6 +147,87 @@ impl fmt::Display for CryptoError {
 }
 
 impl std::error::Error for CryptoError {}
+
+enum KeyBackend {
+    MlDsa(mldsa::Key),
+    RustCrypto(rustcrypto::Key),
+}
+
+/// An opaque private signing key. Concrete backend key types never leave `src/crypto`.
+pub struct SigningKey(KeyBackend);
+
+impl SigningKey {
+    /// Generate a key for a supported concrete signing profile.
+    pub fn generate(algorithm: SigningAlg) -> Result<Self, CryptoError> {
+        if !algorithm.is_supported_profile() {
+            return Err(CryptoError::UnsupportedAlgorithmProfile(algorithm));
+        }
+        let backend = match algorithm {
+            SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
+                KeyBackend::MlDsa(mldsa::Key::generate(algorithm)?)
+            }
+            SigningAlg::RsaPss(_) | SigningAlg::Ecdsa(_) => KeyBackend::RustCrypto(rustcrypto::Key::generate(algorithm)?),
+        };
+        Ok(Self(backend))
+    }
+
+    /// Import a private key using the explicitly selected profile.
+    pub fn import(algorithm: SigningAlg, key: &[u8]) -> Result<Self, CryptoError> {
+        if !algorithm.is_supported_profile() {
+            return Err(CryptoError::UnsupportedAlgorithmProfile(algorithm));
+        }
+        let backend = match algorithm {
+            SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
+                KeyBackend::MlDsa(mldsa::Key::import(algorithm, key)?)
+            }
+            SigningAlg::RsaPss(_) | SigningAlg::Ecdsa(_) => KeyBackend::RustCrypto(rustcrypto::Key::import(algorithm, key)?),
+        };
+        Ok(Self(backend))
+    }
+
+    /// Import a key using an explicit profile or the profile inferred from a certificate.
+    pub fn import_with(source: AlgSource<'_>, key: &[u8]) -> Result<Self, CryptoError> {
+        Self::import(source.resolve()?, key)
+    }
+
+    /// Export the private key as unencrypted PKCS#8 DER.
+    pub fn export_private_key(&self) -> Result<Vec<u8>, CryptoError> {
+        match &self.0 {
+            KeyBackend::MlDsa(key) => key.export_private_key(),
+            KeyBackend::RustCrypto(key) => key.export_private_key(),
+        }
+    }
+}
+
+impl Signer for SigningKey {
+    fn algorithm(&self) -> SigningAlg {
+        match &self.0 {
+            KeyBackend::MlDsa(key) => key.algorithm(),
+            KeyBackend::RustCrypto(key) => key.algorithm(),
+        }
+    }
+
+    fn algorithm_identifier_der(&self) -> Vec<u8> {
+        match &self.0 {
+            KeyBackend::MlDsa(key) => key.algorithm_identifier_der(),
+            KeyBackend::RustCrypto(key) => key.algorithm_identifier_der(),
+        }
+    }
+
+    fn subject_public_key_info_der(&self) -> Result<Vec<u8>, CryptoError> {
+        match &self.0 {
+            KeyBackend::MlDsa(key) => key.subject_public_key_info_der(),
+            KeyBackend::RustCrypto(key) => key.subject_public_key_info_der(),
+        }
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        match &self.0 {
+            KeyBackend::MlDsa(key) => key.sign(message),
+            KeyBackend::RustCrypto(key) => key.sign(message),
+        }
+    }
+}
 
 /// A backend-independent signer. Implemented by [`SigningKey`]; tests may supply their own.
 pub trait Signer {

@@ -1,6 +1,11 @@
 use attest::formats::pkixattest::asn1::TbsEvidence;
+use attest::crypto::{Certificate, SigningKey};
+use attest::SigningAlg;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
+use bouncycastle_core::traits::SignaturePrivateKey;
+use bouncycastle_mldsa::{MLDSA44, MLDSA44_SK_LEN, MLDSATrait};
+use der::Decode;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
@@ -159,6 +164,9 @@ fn help_describes_both_text_encodings() {
     assert!(help.contains("lowercase hexadecimal"));
     assert!(help.contains("-b"));
     assert!(help.contains("Base64"));
+    for alg in ["rsa2048", "rsa3072", "rsa4096", "p224", "p256", "p384", "p521"] {
+        assert!(help.contains(alg), "missing algorithm {alg} from help: {help}");
+    }
 }
 
 #[test]
@@ -229,6 +237,9 @@ fn pkix_signs_with_default_ak_priv() {
         .output()
         .unwrap();
     assert!(status.status.success());
+    let private_key = std::fs::read(dir.join("ak.priv")).unwrap();
+    let private_key_info = pkcs8::PrivateKeyInfo::from_der(&private_key).unwrap();
+    assert_eq!(private_key_info.algorithm.oid.to_string(), SigningAlg::MlDsa44.oid());
     let mut child = Command::new(env!("CARGO_BIN_EXE_attesttool"))
         .args(["attest", "--format", "pkix-attest", "--sig-alg", "mldsa44"])
         .current_dir(&dir)
@@ -243,6 +254,63 @@ fn pkix_signs_with_default_ak_priv() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(!output.stdout.is_empty());
     assert!(rasn::der::decode::<TbsEvidence>(&output.stdout).is_err(), "signed evidence is not bare TBS");
+}
+
+#[test]
+fn create_ak_p256_writes_pkcs8_and_certificate_inference_signs() {
+    let dir = temp_dir("p256_pkcs8");
+    let generated = tool(
+        &dir,
+        &["attest", "create-ak", "--sig-alg", "p256", "--create-test-ca", "--pkix-attest"],
+    );
+    assert!(generated.status.success(), "{}", String::from_utf8_lossy(&generated.stderr));
+
+    let private_key = std::fs::read(dir.join("ak.priv")).unwrap();
+    let key = SigningKey::import(SigningAlg::Ecdsa(256), &private_key).unwrap();
+    let certificate = Certificate::from_der(&std::fs::read(dir.join("ak.crt")).unwrap()).unwrap();
+    assert_eq!(certificate.signing_alg().unwrap(), SigningAlg::Ecdsa(256));
+    certificate.check_matches_signer(&key).unwrap();
+
+    let output = sim_sign(&dir, &[]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let ev = evidence(&output.stdout);
+    assert!(ev.signatures[0].sid.certificate.is_some());
+    assert_eq!(ev.signatures[0].signature_algorithm.algorithm.to_string(), SigningAlg::Ecdsa(256).oid());
+
+    std::fs::remove_file(dir.join("ak.crt")).unwrap();
+    let output = sim_sign(&dir, &["--sig-alg", "p256"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(evidence(&output.stdout).signatures[0].sid.subject_public_key_info.is_some());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn legacy_raw_expanded_mldsa_key_is_rejected_without_changing_outputs() {
+    let dir = temp_dir("legacy_mldsa");
+    let (_, legacy_key) = MLDSA44::keygen().unwrap();
+    let legacy_key = SignaturePrivateKey::<MLDSA44_SK_LEN>::encode(&legacy_key);
+    std::fs::write(dir.join("legacy.priv"), legacy_key).unwrap();
+    std::fs::write(dir.join("ca.priv"), b"existing private output").unwrap();
+    std::fs::write(dir.join("ak.crt"), b"existing certificate output").unwrap();
+
+    let output = tool(
+        &dir,
+        &[
+            "attest",
+            "create-ak",
+            "--sig-alg",
+            "mldsa44",
+            "--priv-key-file",
+            "legacy.priv",
+            "--create-test-ca",
+            "--force",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(std::fs::read(dir.join("ca.priv")).unwrap() == b"existing private output");
+    assert!(std::fs::read(dir.join("ak.crt")).unwrap() == b"existing certificate output");
+    assert!(!dir.join("ca.crt").exists());
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]

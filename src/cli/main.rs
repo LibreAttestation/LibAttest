@@ -17,6 +17,13 @@ enum SigAlg {
     Mldsa44,
     Mldsa65,
     Mldsa87,
+    Rsa2048,
+    Rsa3072,
+    Rsa4096,
+    P224,
+    P256,
+    P384,
+    P521,
 }
 
 impl From<SigAlg> for attest::SigningAlg {
@@ -25,6 +32,13 @@ impl From<SigAlg> for attest::SigningAlg {
             SigAlg::Mldsa44 => attest::SigningAlg::MlDsa44,
             SigAlg::Mldsa65 => attest::SigningAlg::MlDsa65,
             SigAlg::Mldsa87 => attest::SigningAlg::MlDsa87,
+            SigAlg::Rsa2048 => attest::SigningAlg::RsaPss(2048),
+            SigAlg::Rsa3072 => attest::SigningAlg::RsaPss(3072),
+            SigAlg::Rsa4096 => attest::SigningAlg::RsaPss(4096),
+            SigAlg::P224 => attest::SigningAlg::Ecdsa(224),
+            SigAlg::P256 => attest::SigningAlg::Ecdsa(256),
+            SigAlg::P384 => attest::SigningAlg::Ecdsa(384),
+            SigAlg::P521 => attest::SigningAlg::Ecdsa(521),
         }
     }
 }
@@ -101,14 +115,14 @@ enum Subcommands {
         signer: Vec<String>,
 
         #[arg(long)]
-        /// Signature algorithm of the signer's key (a raw private key does not identify its parameter
-        /// set). Mutually exclusive with --ak-cert-file, whose certificate determines the algorithm;
-        /// every signer needs one of the two.
+        /// Signing profile of the signer's key. An RSA key file does not identify its modulus size,
+        /// and a certificate is needed to infer its profile. Mutually exclusive with --ak-cert-file,
+        /// whose certificate determines the algorithm; every signer needs one of the two.
         sig_alg: Vec<SigAlg>,
 
         #[arg(long)]
-        /// File holding the signer's raw ML-DSA private key (32-byte seed or full key). For the
-        /// ungrouped signer this defaults to ./ak.priv (create it with `attesttool attest create-ak`).
+        /// File holding the signer's unencrypted PKCS#8 DER private key. An ML-DSA key may also be
+        /// provided as an exact 32-byte seed. For the ungrouped signer this defaults to ./ak.priv.
         ak_key: Vec<String>,
 
         #[arg(long)]
@@ -156,15 +170,16 @@ enum Subcommands {
 enum AttestCommands {
     /// Create an attestation key (AK) and either a signed CSR or, with --create-test-ca, a test CA and AK
     /// certificate. Writes ./ak.priv (unless --priv-key-file is given) and either ./ak.csr, or
-    /// ./ca.priv, ./ca.crt and ./ak.crt. Certificates and the CSR are DER. For testing only.
+    /// ./ca.priv, ./ca.crt and ./ak.crt. Private keys are unencrypted PKCS#8 DER; certificates and
+    /// the CSR are DER. For testing only.
     CreateAk {
         #[arg(long, default_value = "mldsa44")]
         /// Signature algorithm of the AK (and CA).
         sig_alg: SigAlg,
 
         #[arg(long)]
-        /// Existing raw private key (seed or full key) to use instead of generating one. It is
-        /// never modified and no ak.priv is written.
+        /// Existing unencrypted PKCS#8 DER private key (or a 32-byte ML-DSA seed) to use instead of
+        /// generating one. It is never modified and no ak.priv is written.
         priv_key_file: Option<String>,
 
         #[arg(long, default_value = "CN=Attestation Key")]

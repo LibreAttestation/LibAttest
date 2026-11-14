@@ -77,7 +77,7 @@ pub fn create_ak(opts: &CreateAkOptions) -> Result<(), String> {
 
     let mut files: Vec<(PathBuf, Vec<u8>, bool)> = Vec::new();
     if generated {
-        files.push(("ak.priv".into(), ak_key.export_private_key(), true));
+        files.push(("ak.priv".into(), ak_key.export_private_key().map_err(|e| e.to_string())?, true));
     }
     if opts.create_test_ca {
         let ca_key = SigningKey::generate(opts.alg).map_err(|e| e.to_string())?;
@@ -91,7 +91,7 @@ pub fn create_ak(opts: &CreateAkOptions) -> Result<(), String> {
             DEFAULT_VALIDITY_DAYS,
         )
         .map_err(|e| e.to_string())?;
-        files.push(("ca.priv".into(), ca_key.export_private_key(), true));
+        files.push(("ca.priv".into(), ca_key.export_private_key().map_err(|e| e.to_string())?, true));
         files.push(("ca.crt".into(), ca.der().to_vec(), false));
         files.push(("ak.crt".into(), ak.der().to_vec(), false));
     } else {

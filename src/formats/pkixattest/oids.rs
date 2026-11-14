@@ -61,7 +61,6 @@ pub const ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE_NAME: &str = "id-evidence-
 /// Replace this arc when the draft's TBDMOD3 value is assigned; it is not standardized.
 pub const PROVISIONAL_ID_EVIDENCE_ARC: u32 = 99999;
 
-
 pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
     match name.as_str() {
         ID_PKIX_EVIDENCE_NAME => Some(&*ID_PKIX_EVIDENCE),

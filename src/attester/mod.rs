@@ -106,12 +106,12 @@ impl Attester {
         // TODO
     }
 
-
     fn add_auto_timestamp(&mut self) {
         if self.add_timestamp
-            && !self.claims.iter().any(|claim| {
-                matches!(&claim.t, ClaimType::String(name) if name == formats::eat::EAT_IAT_NAME)
-            })
+            && !self
+                .claims
+                .iter()
+                .any(|claim| matches!(&claim.t, ClaimType::String(name) if name == formats::eat::EAT_IAT_NAME))
         {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
             self.claims.push(Claim {
@@ -133,12 +133,8 @@ impl Attester {
                         Err(formats::pkixattest::PkixAttestErrorCode::ClaimTypeUnknown) => {
                             // Try it as a dotted OID string instead
                             if t.contains('.') {
-                                formats::pkixattest::parse_oid(t).and_then(|oid| {
-                                    pkixattest.add_claim_by_oid(
-                                        &oid,
-                                        Some(claim.v.clone()),
-                                    )
-                                })
+                                formats::pkixattest::parse_oid(t)
+                                    .and_then(|oid| pkixattest.add_claim_by_oid(&oid, Some(claim.v.clone())))
                             } else {
                                 Err(formats::pkixattest::PkixAttestErrorCode::ClaimTypeUnknown)
                             }
@@ -146,16 +142,16 @@ impl Attester {
                         Err(error) => Err(error),
                     }
                 }
-                ClaimType::PkixClaim(oid) => {
-                    pkixattest.add_claim_by_oid(
-                        oid,
-                        Some(claim.v.clone()),
-                    )
-                }
+                ClaimType::PkixClaim(oid) => pkixattest.add_claim_by_oid(oid, Some(claim.v.clone())),
                 ClaimType::PkixElement(element) => {
+                    if !matches!(&claim.v, ClaimValue::Null) {
+                        return Err(formats::FormatError::EncodingError(
+                            "values attached to explicit PKIX elements are not allowed".to_string(),
+                        ));
+                    }
                     pkixattest.add_element(element.clone())
-                },
-                _ => { return Err(formats::FormatError::EncodingError("Claim not supported".to_string())) }
+                }
+                _ => return Err(formats::FormatError::EncodingError("Claim not supported".to_string())),
             };
             if let Err(error) = result {
                 return Err(error.into());
@@ -181,7 +177,9 @@ impl Attester {
         key_id: Option<&[u8]>,
     ) -> Result<Vec<u8>, formats::FormatError> {
         let mut signed = self.start_pkix_signing()?;
-        signed.sign(key, ak_cert, ak_cert_chain, key_id).map_err(signing_error)?;
+        signed
+            .sign(key, ak_cert, ak_cert_chain, key_id)
+            .map_err(signing_error)?;
         signed.encode().map_err(signing_error)
     }
 
@@ -189,9 +187,11 @@ impl Attester {
     /// plain JSON yields JSON.
     pub fn encode_unsigned(&mut self, format: &formats::SupportedFormat) -> Result<Vec<u8>, formats::FormatError> {
         // Add a timestamp if there isn't already one.
-        if self.add_timestamp && !self.claims.iter().any(|claim| {
-            matches!(&claim.t, ClaimType::String(name) if name == formats::eat::EAT_IAT_NAME)
-        })
+        if self.add_timestamp
+            && !self
+                .claims
+                .iter()
+                .any(|claim| matches!(&claim.t, ClaimType::String(name) if name == formats::eat::EAT_IAT_NAME))
         {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
             let timestamp_claim = Claim {
@@ -219,16 +219,18 @@ impl Attester {
                                     .add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))), // unix time -- is there a more rust-native way to handle time?
                                 ClaimValue::Null => json.add_key_value(t.clone(), serde_json::Value::Null),
                                 // TODO: support arrays
-                                _ => return Err(formats::FormatError::EncodingError("Unsupported claim data type for Json".to_string())),
+                                _ => {
+                                    return Err(formats::FormatError::EncodingError(
+                                        "Unsupported claim data type for Json".to_string(),
+                                    ));
+                                }
                             }
                         }
                         _ => {
                             return Err(formats::FormatError::EncodingError(
                                 "Unsupported claim type for Json".to_string(),
                             ));
-                        }
-
-                        // plain json carries no signature
+                        } // plain json carries no signature
                     }
                 }
                 match json.encode() {
@@ -239,10 +241,9 @@ impl Attester {
             formats::SupportedFormat::PkixAttest => {
                 let pkixattest = self.build_pkix()?;
                 let tbs = pkixattest.to_tbs_evidence()?;
-                rasn::der::encode(&tbs)
-                    .map_err(|error| formats::FormatError::EncodingError(error.to_string()))
+                rasn::der::encode(&tbs).map_err(|error| formats::FormatError::EncodingError(error.to_string()))
             } // pkixattest
-        } // match format
+        }; // match format
     } // fn encode()
 } // impl Attester
 

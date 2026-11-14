@@ -375,6 +375,209 @@ fn evidence(der: &[u8]) -> attest::formats::pkixattest::asn1::Evidence {
     rasn::der::decode(der).expect("signed evidence")
 }
 
+fn tool_with_stdin(dir: &std::path::Path, args: &[&str], input: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_attesttool"))
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn signed_test_evidence(dir: &std::path::Path) -> Vec<u8> {
+    create_test_ca(dir, &["--pkix-attest"]);
+    let output = sim_sign(dir, &["--cert-chain-file", "ca.crt"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    output.stdout
+}
+
+#[test]
+fn verify_reads_stdin_and_outputs_json() {
+    let dir = temp_dir("verify_stdin");
+    let signed = signed_test_evidence(&dir);
+
+    let json = tool_with_stdin(&dir, &["verify", "--ca-certs", "ca.crt"], &signed);
+    assert!(json.status.success(), "{}", String::from_utf8_lossy(&json.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(report["verified"], true);
+    assert_eq!(report["format"], "pkix-attest");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn verify_sniffs_hex_and_base64_and_reports_tampered_evidence() {
+    let dir = temp_dir("verify_encoded");
+    let signed = signed_test_evidence(&dir);
+    let hex = signed.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    std::fs::write(dir.join("evidence.hex"), format!("{}\n", hex.to_uppercase())).unwrap();
+    let base64 = BASE64_STANDARD.encode(&signed);
+    std::fs::write(dir.join("evidence.b64"), format!("{base64}\n")).unwrap();
+    let wrapped = base64.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap()).collect::<Vec<_>>();
+    std::fs::write(dir.join("evidence.wrapped-b64"), wrapped.join("\n")).unwrap();
+
+    for file in ["evidence.hex", "evidence.b64", "evidence.wrapped-b64"] {
+        let output = tool(&dir, &["verify", "--ca-certs", "ca.crt", "-i", file]);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["verified"], true);
+    }
+
+    let mut tampered = evidence(&signed);
+    let mut signature = tampered.signatures[0].signature_value.as_ref().to_vec();
+    signature[0] ^= 1;
+    tampered.signatures[0].signature_value = signature.into();
+    std::fs::write(dir.join("tampered.der"), rasn::der::encode(&tampered).unwrap()).unwrap();
+    let output = tool(&dir, &["verify", "--ca-certs", "ca.crt", "-i", "tampered.der"]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["verified"], false);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn verify_resolves_keyid_only_signers_with_ak_key_and_ak_cert() {
+    let dir = temp_dir("verify_keyid");
+    create_test_ca(&dir, &["--pkix-attest"]);
+    let signed = tool(
+        &dir,
+        &[
+            "attest",
+            "--sim",
+            "hsm-sim",
+            "--format",
+            "pkix-attest",
+            "--sig-alg",
+            "mldsa44",
+            "--ak-key",
+            "ak.priv",
+            "--key-id",
+            "deadbeef",
+        ],
+    );
+    assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+    let verify = |args: &[&str]| {
+        let mut all = vec!["verify"];
+        all.extend_from_slice(args);
+        tool_with_stdin(&dir, &all, &signed.stdout)
+    };
+    let report = |output: &std::process::Output| -> serde_json::Value {
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+
+    let certificate_der = std::fs::read(dir.join("ak.crt")).unwrap();
+    let certificate = attest::crypto::Certificate::from_der(&certificate_der).unwrap();
+    let spki_der = certificate.subject_public_key_info_der().unwrap();
+    std::fs::write(dir.join("ak.spki"), &spki_der).unwrap();
+    let pem = |label: &str, der: &[u8]| {
+        let body = BASE64_STANDARD.encode(der);
+        let lines = body.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap()).collect::<Vec<_>>();
+        format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
+    };
+    std::fs::write(dir.join("ak.pub.pem"), pem("PUBLIC KEY", &spki_der)).unwrap();
+    std::fs::write(dir.join("ak.crt.pem"), pem("CERTIFICATE", &certificate_der)).unwrap();
+
+    // --ak-key: a bare public key in DER or PEM is trusted as given.
+    for key_file in ["ak.spki", "ak.pub.pem"] {
+        let output = verify(&["--ak-key", key_file]);
+        assert!(output.status.success(), "{key_file}: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(report(&output)["signatures"][0]["status"], "valid", "{key_file}");
+    }
+    // --ak-key does not accept certificates or anything ambiguous.
+    std::fs::write(
+        dir.join("two.pem"),
+        pem("PUBLIC KEY", &spki_der) + &pem("PUBLIC KEY", &spki_der),
+    )
+    .unwrap();
+    std::fs::write(dir.join("private.pem"), pem("PRIVATE KEY", &spki_der)).unwrap();
+    for key_file in ["ak.crt", "ak.crt.pem", "two.pem", "private.pem"] {
+        assert_eq!(verify(&["--ak-key", key_file]).status.code(), Some(2), "{key_file}");
+    }
+
+    // --ak-cert: the certificate is path-validated against --ca-certs.
+    for cert_file in ["ak.crt", "ak.crt.pem"] {
+        let output = verify(&["--ak-cert", cert_file, "--ca-certs", "ca.crt"]);
+        assert!(output.status.success(), "{cert_file}: {}", String::from_utf8_lossy(&output.stderr));
+        let report = report(&output);
+        assert_eq!(report["signatures"][0]["status"], "valid", "{cert_file}");
+        assert_eq!(report["signatures"][0]["path_subjects"].as_array().unwrap().len(), 2);
+    }
+    // Without CA certificates it is validated but untrusted, because it is not self-signed.
+    let output = verify(&["--ak-cert", "ak.crt"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(report(&output)["signatures"][0]["status"], "untrusted");
+
+    // --ak-key is mutually exclusive with --ak-cert and --ca-certs.
+    assert_eq!(verify(&["--ak-key", "ak.spki", "--ak-cert", "ak.crt"]).status.code(), Some(2));
+    assert_eq!(verify(&["--ak-key", "ak.spki", "--ca-certs", "ca.crt"]).status.code(), Some(2));
+    assert_eq!(verify(&["--verification-key", "deadbeef=ak.spki"]).status.code(), Some(2));
+
+    let unmapped = verify(&[]);
+    assert_eq!(unmapped.status.code(), Some(1));
+    assert_eq!(report(&unmapped)["signatures"][0]["status"], "unverifiable");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn verify_accepts_date_formats_for_at_time() {
+    let dir = temp_dir("verify_at_time");
+    let signed = signed_test_evidence(&dir);
+    let certificate = attest::crypto::Certificate::from_der(&std::fs::read(dir.join("ak.crt")).unwrap()).unwrap();
+    let (not_before, _) = certificate.validity_unix_seconds();
+    let inside = chrono::DateTime::from_timestamp(not_before as i64 + 3600, 0).unwrap();
+    let before = chrono::DateTime::from_timestamp(not_before as i64 - 2 * 86_400, 0).unwrap();
+
+    for (time, expected) in [(inside, Some(0)), (before, Some(1))] {
+        for value in [
+            time.timestamp().to_string(),
+            time.format("%Y%m%d%H%M%SZ").to_string(),
+            time.to_rfc3339(),
+            time.format("%Y-%m-%d %H:%M:%S").to_string(),
+            time.to_rfc2822(),
+        ] {
+            let output = tool_with_stdin(&dir, &["verify", "--ca-certs", "ca.crt", "--at-time", &value], &signed);
+            assert_eq!(output.status.code(), expected, "{value}: {}", String::from_utf8_lossy(&output.stderr));
+        }
+    }
+    let before_day = before.format("%Y-%m-%d").to_string();
+    let output = tool_with_stdin(&dir, &["verify", "--ca-certs", "ca.crt", "--at-time", &before_day], &signed);
+    assert_eq!(output.status.code(), Some(1));
+
+    let invalid = tool_with_stdin(&dir, &["verify", "--ca-certs", "ca.crt", "--at-time", "11/14/2026"], &signed);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("--at-time"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn verify_returns_usage_and_input_error_exit_codes() {
+    let dir = temp_dir("verify_errors");
+    let usages: [&[&str]; 5] = [
+        &["verify", "--unknown-flag"],
+        &["verify", "-x"],
+        &["verify", "-b"],
+        &["verify", "-o", "bool"],
+        &["verify", "--signer-key", "00=ak.spki"],
+    ];
+    for args in usages {
+        let usage = tool(&dir, args);
+        assert_eq!(usage.status.code(), Some(2), "{args:?}");
+    }
+
+    std::fs::write(dir.join("invalid.der"), b"not DER").unwrap();
+    let input = tool(&dir, &["verify", "-i", "invalid.der"]);
+    assert_eq!(input.status.code(), Some(2));
+
+    // Neither hex (odd length) nor Base64, so it is read as raw bytes, which are not Evidence.
+    std::fs::write(dir.join("invalid.hex"), "abc").unwrap();
+    let hex = tool(&dir, &["verify", "-i", "invalid.hex"]);
+    assert_eq!(hex.status.code(), Some(2));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn create_ak_outputs_csr_by_default_and_refuses_overwrite() {
     let dir = temp_dir("csr");

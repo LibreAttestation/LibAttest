@@ -1,4 +1,4 @@
-use crate::formats::pkixattest::{oids, ElementConfig};
+use crate::formats::pkixattest::{ElementConfig, oids};
 use rasn::prelude::ObjectIdentifier;
 use std::string::ToString;
 use std::sync::LazyLock;

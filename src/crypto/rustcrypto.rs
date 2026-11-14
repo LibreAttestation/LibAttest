@@ -1,13 +1,13 @@
 //! RustCrypto RSA-PSS and ECDSA implementations of [`Signer`].
 
-use super::{CryptoError, Signer, SigningAlg};
-use der::Encode;
-use pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
+use super::{CryptoError, Signer, SigningAlg, verify::DigestAlgorithm};
+use der::{Decode, Encode};
+use pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
 use rand_core::{OsRng, RngCore};
 use rsa::traits::PublicKeyParts;
 use sha2::Digest;
-use signature::hazmat::RandomizedPrehashSigner;
-use signature::{RandomizedSigner, SignatureEncoding};
+use signature::hazmat::{PrehashVerifier, RandomizedPrehashSigner};
+use signature::{RandomizedSigner, SignatureEncoding, Verifier};
 use spki::{AlgorithmIdentifierOwned, ObjectIdentifier};
 
 enum Inner {
@@ -16,6 +16,115 @@ enum Inner {
     P256(p256::ecdsa::SigningKey),
     P384(p384::ecdsa::SigningKey),
     P521(p521::ecdsa::SigningKey),
+}
+
+enum PublicInner {
+    Rsa(rsa::RsaPublicKey),
+    P224(p224::ecdsa::VerifyingKey),
+    P256(p256::ecdsa::VerifyingKey),
+    P384(p384::ecdsa::VerifyingKey),
+    P521(p521::ecdsa::VerifyingKey),
+}
+
+pub(super) struct PublicKey {
+    inner: PublicInner,
+}
+
+impl PublicKey {
+    pub(super) fn from_spki_der(algorithm: SigningAlg, spki_der: &[u8]) -> Result<Self, CryptoError> {
+        let invalid = |error: &dyn std::fmt::Display| CryptoError::InvalidPublicKey(error.to_string());
+        let inner = match algorithm {
+            SigningAlg::RsaPss(_) => {
+                let key = rsa::RsaPublicKey::from_public_key_der(spki_der).map_err(|error| invalid(&error))?;
+                PublicInner::Rsa(key)
+            }
+            SigningAlg::Ecdsa(224 | 256 | 384 | 521) => {
+                let spki = spki::SubjectPublicKeyInfoOwned::from_der(spki_der).map_err(|error| invalid(&error))?;
+                let point = spki
+                    .subject_public_key
+                    .as_bytes()
+                    .ok_or_else(|| CryptoError::InvalidPublicKey("EC key BIT STRING is not octet-aligned".into()))?;
+                let inner = match algorithm {
+                    SigningAlg::Ecdsa(224) => PublicInner::P224(
+                        p224::ecdsa::VerifyingKey::from_sec1_bytes(point).map_err(|error| invalid(&error))?,
+                    ),
+                    SigningAlg::Ecdsa(256) => PublicInner::P256(
+                        p256::ecdsa::VerifyingKey::from_sec1_bytes(point).map_err(|error| invalid(&error))?,
+                    ),
+                    SigningAlg::Ecdsa(384) => PublicInner::P384(
+                        p384::ecdsa::VerifyingKey::from_sec1_bytes(point).map_err(|error| invalid(&error))?,
+                    ),
+                    SigningAlg::Ecdsa(521) => PublicInner::P521(
+                        p521::ecdsa::VerifyingKey::from_sec1_bytes(point).map_err(|error| invalid(&error))?,
+                    ),
+                    _ => unreachable!(),
+                };
+                inner
+            }
+            _ => return Err(CryptoError::UnsupportedAlgorithmProfile(algorithm)),
+        };
+        Ok(Self { inner })
+    }
+
+    pub(super) fn verify_rsa_pss(
+        &self,
+        digest: DigestAlgorithm,
+        salt_len: usize,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), CryptoError> {
+        let PublicInner::Rsa(key) = &self.inner else {
+            return Err(CryptoError::SignatureAlgorithmKeyMismatch);
+        };
+        let encoded_message_len = ((key.n().bits().saturating_sub(1) + 7) / 8) as usize;
+        let minimum_len = digest.output_len() + 2;
+        if encoded_message_len < minimum_len || salt_len > encoded_message_len - minimum_len {
+            return Err(CryptoError::InvalidAlgorithmParameters(
+                "RSA-PSS salt length is too large for the RSA modulus".into(),
+            ));
+        }
+        let invalid = |_| CryptoError::InvalidSignature;
+        match digest {
+            DigestAlgorithm::Sha256 => rsa::pss::VerifyingKey::<sha2::Sha256>::new_with_salt_len(key.clone(), salt_len)
+                .verify(message, &rsa::pss::Signature::try_from(signature).map_err(invalid)?)
+                .map_err(invalid),
+            DigestAlgorithm::Sha384 => rsa::pss::VerifyingKey::<sha2::Sha384>::new_with_salt_len(key.clone(), salt_len)
+                .verify(message, &rsa::pss::Signature::try_from(signature).map_err(invalid)?)
+                .map_err(invalid),
+            DigestAlgorithm::Sha512 => rsa::pss::VerifyingKey::<sha2::Sha512>::new_with_salt_len(key.clone(), salt_len)
+                .verify(message, &rsa::pss::Signature::try_from(signature).map_err(invalid)?)
+                .map_err(invalid),
+        }
+    }
+
+    pub(super) fn verify_ecdsa(
+        &self,
+        digest: DigestAlgorithm,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), CryptoError> {
+        let digest = match digest {
+            DigestAlgorithm::Sha256 => sha2::Sha256::digest(message).to_vec(),
+            DigestAlgorithm::Sha384 => sha2::Sha384::digest(message).to_vec(),
+            DigestAlgorithm::Sha512 => sha2::Sha512::digest(message).to_vec(),
+        };
+        let invalid = |_| CryptoError::InvalidSignature;
+        match &self.inner {
+            PublicInner::P224(key) => key
+                .verify_prehash(&digest, &p224::ecdsa::Signature::from_der(signature).map_err(invalid)?)
+                .map_err(invalid),
+            PublicInner::P256(key) => key
+                .verify_prehash(&digest, &p256::ecdsa::Signature::from_der(signature).map_err(invalid)?)
+                .map_err(invalid),
+            PublicInner::P384(key) => key
+                .verify_prehash(&digest, &p384::ecdsa::Signature::from_der(signature).map_err(invalid)?)
+                .map_err(invalid),
+            PublicInner::P521(key) => key
+                .verify_prehash(&digest, &p521::ecdsa::Signature::from_der(signature).map_err(invalid)?)
+                .map_err(invalid),
+            PublicInner::Rsa(_) => Err(CryptoError::SignatureAlgorithmKeyMismatch),
+        }
+    }
 }
 
 /// Private RustCrypto backend key. The shared wrapper owns public API dispatch.

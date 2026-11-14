@@ -21,6 +21,11 @@ signature, or only when `keyId` is the sole public-key reference? If a verifier
 cannot resolve the `keyId` but can validate using the certificate or SPKI, must
 it still treat the signature block as unverifiable?
 
+**Implementation choice:** This verifier resolves `keyId` only when it is the
+sole public-key reference. When a mapping is supplied alongside a certificate
+or SPKI, the mapped key must match that identifier; an absent mapping does not
+override the certificate or SPKI.
+
 ## Identity consistency for certificate-free signers
 
 Section 5 describes multiple signing certificates as having the same Attester
@@ -33,3 +38,27 @@ not necessarily provide a certificate subject DN.
 to multiple certificate-bearing signers? If it is intended to cover
 certificate-free or mixed signer identifiers too, what information or
 comparison rule establishes that identity?
+
+## Consistency when both certificate and SPKI are present
+
+Section 5 permits a `SignerIdentifier` to carry both a certificate and an
+explicit `subjectPublicKeyInfo`. Section 6.4 describes verifying with either
+source but does not state whether the verifier must compare them.
+
+**Question:** When both identifiers are present, must the SPKI exactly match
+the key in the certificate, and should a mismatch make the signature block
+invalid even if one of the keys verifies the signature? This implementation
+fails closed on any mismatch.
+
+## Handling invalid signature blocks alongside valid blocks
+
+Section 6.4 requires signature verification but does not clearly specify
+whether every included signature block must verify or whether a verifier may
+accept Evidence when at least one supported block verifies. The draft also
+does not state whether a block using an unsupported algorithm should have the
+same effect as a cryptographically invalid block.
+
+**Question:** Is a valid block sufficient when another supported block has an
+invalid signature, or must any invalid included block reject the Evidence? This
+implementation rejects invalid, unverifiable, and untrusted blocks, while
+tolerating unsupported-algorithm blocks only when another block validates.

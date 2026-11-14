@@ -5,9 +5,7 @@ fn count_iat_claims(attester: &Attester) -> usize {
     attester
         .claims
         .iter()
-        .filter(|claim| {
-            matches!(&claim.t, attester::ClaimType::String(name) if name == formats::eat::EAT_IAT_NAME)
-        })
+        .filter(|claim| matches!(&claim.t, attester::ClaimType::String(name) if name == formats::eat::EAT_IAT_NAME))
         .count()
 }
 
@@ -81,7 +79,8 @@ fn test_json_encode() {
 
     let r: Vec<u8> = attester.encode_unsigned(&formats::SupportedFormat::PlainJSON).unwrap();
 
-    let expected_result: &str = r#"{"claims":{"hwmodel":"AttestTool HSM Simulator 3000","swname":"mod attester unit tests"},"signature":null}"#;
+    let expected_result: &str =
+        r#"{"claims":{"hwmodel":"AttestTool HSM Simulator 3000","swname":"mod attester unit tests"},"signature":null}"#;
     assert_eq!(String::from_utf8(r).unwrap(), expected_result);
 }
 
@@ -108,7 +107,10 @@ fn encode_pkix_claim(
 ) -> Result<Vec<u8>, formats::FormatError> {
     let mut attester = Attester::new();
     attester.no_auto_timestamp();
-    attester.add_claim(attester::Claim { t: claim_type, v: value });
+    attester.add_claim(attester::Claim {
+        t: claim_type,
+        v: value,
+    });
     attester.encode_unsigned(&formats::SupportedFormat::PkixAttest)
 }
 
@@ -120,6 +122,14 @@ fn pkix_encoding_error(result: Result<Vec<u8>, formats::FormatError>) -> String 
     }
 }
 
+fn decode_pkix_tbs(result: Result<Vec<u8>, formats::FormatError>) -> formats::pkixattest::asn1::TbsEvidence {
+    let encoded = result.expect("expected valid unsigned PKIX Evidence");
+    let (tbs, remainder) =
+        rasn::der::decode_with_remainder::<formats::pkixattest::asn1::TbsEvidence>(&encoded).unwrap();
+    assert!(remainder.is_empty());
+    tbs
+}
+
 #[test]
 fn pkix_attester_accepts_known_claim_names() {
     let result = encode_pkix_claim(
@@ -127,34 +137,50 @@ fn pkix_attester_accepts_known_claim_names() {
         attester::ClaimValue::String("Example vendor".to_string()),
     );
 
+    let tbs = decode_pkix_tbs(result);
+    let platform = tbs
+        .reported_elements
+        .iter()
+        .find(|element| element.element_type == *formats::pkixattest::oids::ID_EVIDENCE_ELEMENT_PLATFORM)
+        .unwrap();
     assert_eq!(
-        pkix_encoding_error(result),
-        "PkixAttest encoding not yet implemented"
+        platform.claims[0].claim_type,
+        *formats::pkixattest::oids::ID_EVIDENCE_CLAIM_PLATFORM_VENDOR
     );
+}
+
+#[test]
+fn pkix_attester_encodes_string_input_for_octet_string_claims_as_utf8_bytes() {
+    let result = encode_pkix_claim(
+        attester::ClaimType::String("hwmodel".into()),
+        attester::ClaimValue::String("HSM Simulator".into()),
+    );
+    let tbs = decode_pkix_tbs(result);
+    let claim = tbs.reported_elements[0]
+        .claims
+        .iter()
+        .find(|claim| claim.claim_type == *formats::pkixattest::oids::ID_EVIDENCE_CLAIM_PLATFORM_HWMODEL)
+        .unwrap();
+    let value = rasn::der::decode::<rasn::types::OctetString>(claim.value.as_bytes()).unwrap();
+    assert_eq!(value.as_ref(), b"HSM Simulator");
 }
 
 #[test]
 fn pkix_attester_accepts_dotted_and_explicit_claim_oids() {
     let oid = formats::pkixattest::oids::ID_EVIDENCE_CLAIM_PLATFORM_VENDOR.clone();
-    let dotted_oid = oid
-        .as_ref()
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(".");
+    let dotted_oid = oid.as_ref().iter().map(u32::to_string).collect::<Vec<_>>().join(".");
     let value = attester::ClaimValue::String("Example vendor".to_string());
 
     let dotted_result = encode_pkix_claim(attester::ClaimType::String(dotted_oid), value.clone());
-    assert_eq!(
-        pkix_encoding_error(dotted_result),
-        "PkixAttest encoding not yet implemented"
-    );
-
-    let oid_result = encode_pkix_claim(attester::ClaimType::PkixClaim(oid), value);
-    assert_eq!(
-        pkix_encoding_error(oid_result),
-        "PkixAttest encoding not yet implemented"
-    );
+    let oid_result = encode_pkix_claim(attester::ClaimType::PkixClaim(oid.clone()), value);
+    for result in [dotted_result, oid_result] {
+        let tbs = decode_pkix_tbs(result);
+        assert!(
+            tbs.reported_elements
+                .iter()
+                .any(|element| { element.claims.iter().any(|claim| claim.claim_type == oid) })
+        );
+    }
 }
 
 #[test]
@@ -223,9 +249,8 @@ fn pkix_attester_preserves_builder_duplicate_checks() {
 #[test]
 fn pkix_attester_accepts_populated_explicit_elements() {
     let builder = formats::pkixattest::PkixAttest::new();
-    let mut element = formats::pkixattest::Element::new_from_oid(
-        formats::pkixattest::oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
-    );
+    let mut element =
+        formats::pkixattest::Element::new_from_oid(formats::pkixattest::oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone());
     let value = rasn::der::encode(&rasn::types::Utf8String::from("Example vendor")).unwrap();
     builder
         .add_claim_to_element(
@@ -238,32 +263,28 @@ fn pkix_attester_accepts_populated_explicit_elements() {
         .unwrap();
 
     let result = encode_pkix_claim(
-        attester::ClaimType::PkixElement(element),
+        attester::ClaimType::PkixElement(element.clone()),
         attester::ClaimValue::Null,
     );
-    assert_eq!(
-        pkix_encoding_error(result),
-        "PkixAttest encoding not yet implemented"
-    );
+    let tbs = decode_pkix_tbs(result);
+    assert_eq!(tbs.reported_elements.len(), 1);
+    assert_eq!(tbs.reported_elements[0].element_type, element.get_oid());
+    assert_eq!(tbs.reported_elements[0].claims, element.claims());
 }
 
 #[test]
 fn pkix_attester_rejects_empty_explicit_elements() {
-    let element = formats::pkixattest::Element::new_from_oid(
-        formats::pkixattest::oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
-    );
-    let result = encode_pkix_claim(
-        attester::ClaimType::PkixElement(element),
-        attester::ClaimValue::Null,
-    );
+    let element =
+        formats::pkixattest::Element::new_from_oid(formats::pkixattest::oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone());
+    let result = encode_pkix_claim(attester::ClaimType::PkixElement(element), attester::ClaimValue::Null);
 
     assert!(pkix_encoding_error(result).contains("EmptyElement"));
 }
 
 #[test]
-#[should_panic(expected = "binary claim tags")]
-fn pkix_attester_marks_binary_tag_mapping_unresolved() {
-    let _ = encode_pkix_claim(attester::ClaimType::BinTag(vec![1]), attester::ClaimValue::Null);
+fn pkix_attester_returns_an_error_for_binary_claim_tags() {
+    let result = encode_pkix_claim(attester::ClaimType::BinTag(vec![1]), attester::ClaimValue::Null);
+    assert_eq!(pkix_encoding_error(result), "Claim not supported");
 }
 
 #[test]
@@ -272,26 +293,35 @@ fn pkix_attester_maps_eat_timestamp_alias() {
         attester::ClaimType::String(formats::eat::EAT_IAT_NAME.to_string()),
         attester::ClaimValue::Time(1_700_000_000),
     );
-    assert_eq!(pkix_encoding_error(result), "PkixAttest encoding not yet implemented");
+    let tbs = decode_pkix_tbs(result);
+    assert!(tbs.reported_elements.iter().any(|element| {
+        element.element_type == *formats::pkixattest::oids::ID_EVIDENCE_ELEMENT_TRANSACTION
+            && element
+                .claims
+                .iter()
+                .any(|claim| claim.claim_type == *formats::pkixattest::oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP)
+    }));
 }
 
 #[test]
-#[should_panic(expected = "named element claims")]
-fn pkix_attester_marks_named_element_mapping_unresolved() {
-    let _ = encode_pkix_claim(
+fn pkix_attester_reports_element_names_as_unknown_claims() {
+    let result = encode_pkix_claim(
         attester::ClaimType::String("platform".to_string()),
         attester::ClaimValue::Null,
     );
+    assert!(pkix_encoding_error(result).contains("ClaimTypeUnknown"));
 }
 
 #[test]
-#[should_panic(expected = "values attached to explicit PKIX elements")]
-fn pkix_attester_marks_explicit_element_values_unresolved() {
-    let element = formats::pkixattest::Element::new_from_oid(
-        formats::pkixattest::oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
-    );
-    let _ = encode_pkix_claim(
+fn pkix_attester_rejects_values_attached_to_explicit_elements() {
+    let element =
+        formats::pkixattest::Element::new_from_oid(formats::pkixattest::oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone());
+    let result = encode_pkix_claim(
         attester::ClaimType::PkixElement(element),
         attester::ClaimValue::String("unexpected".to_string()),
+    );
+    assert_eq!(
+        pkix_encoding_error(result),
+        "values attached to explicit PKIX elements are not allowed"
     );
 }

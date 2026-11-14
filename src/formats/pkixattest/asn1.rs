@@ -40,6 +40,9 @@ impl Evidence {
             if !signature.sid.has_identifier() {
                 return Err(EvidenceValidationError::MissingSignerIdentifier);
             }
+            if signature.sid.key_id.as_ref().is_some_and(|key_id| key_id.as_ref().is_empty()) {
+                return Err(EvidenceValidationError::EmptySignerKeyId);
+            }
             if signature.signature_value.is_empty() {
                 return Err(EvidenceValidationError::EmptySignature);
             }
@@ -55,12 +58,17 @@ pub enum EvidenceValidationError {
     EmptyElement,
     InvalidObjectIdentifier,
     InvalidClaimValue,
+    ClaimElementMismatch,
+    InvalidFipsLevel,
+    InvalidCcEalLevel,
+    ContradictoryDeviceBound,
     DuplicateElement,
     DuplicateClaim,
     MissingKeyIdentifier,
     DuplicateKeyIdentifier,
     NoSignatures,
     MissingSignerIdentifier,
+    EmptySignerKeyId,
     EmptySignature,
 }
 

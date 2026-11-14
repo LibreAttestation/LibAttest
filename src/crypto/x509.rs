@@ -17,7 +17,11 @@ use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use x509_cert::certificate::{TbsCertificate, Version};
 use x509_cert::ext::Extension;
-use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage, KeyUsages};
+use x509_cert::ext::pkix::name::{GeneralName, GeneralNames};
+use x509_cert::ext::pkix::{
+    AuthorityKeyIdentifier, BasicConstraints, CertificatePolicies, ExtendedKeyUsage, InhibitAnyPolicy, KeyUsage,
+    KeyUsages, NameConstraints, PolicyConstraints, PolicyMappings, SubjectAltName, SubjectKeyIdentifier,
+};
 use x509_cert::name::Name;
 use x509_cert::request::{CertReq, CertReqInfo, ExtensionReq};
 use x509_cert::serial_number::SerialNumber;
@@ -46,6 +50,14 @@ impl Certificate {
     pub fn from_der(der: &[u8]) -> Result<Self, CryptoError> {
         let invalid = |e: String| CryptoError::InvalidCertificate(e);
         let inner = x509_cert::Certificate::from_der(der).map_err(|e| invalid(e.to_string()))?;
+        if let Some(extensions) = &inner.tbs_certificate.extensions {
+            let mut seen = std::collections::HashSet::new();
+            for extension in extensions {
+                if !seen.insert(extension.extn_id) {
+                    return Err(invalid(format!("duplicate extension {}", extension.extn_id)));
+                }
+            }
+        }
         let reencoded = inner.to_der().map_err(|e| invalid(e.to_string()))?;
         if reencoded != der {
             return Err(invalid("non-canonical DER encoding".into()));
@@ -98,7 +110,8 @@ impl Certificate {
         let signer_spki = signer
             .subject_public_key_info_der()
             .map_err(|e| CryptoError::CertificateKeyComparison(e.to_string()))?;
-        let signer_spki = SubjectPublicKeyInfoOwned::from_der(&signer_spki).map_err(|e| CryptoError::CertificateKeyComparison(e.to_string()))?;
+        let signer_spki = SubjectPublicKeyInfoOwned::from_der(&signer_spki)
+            .map_err(|e| CryptoError::CertificateKeyComparison(e.to_string()))?;
         if public_keys_match(spki, &signer_spki, signer.algorithm())? {
             Ok(())
         } else {
@@ -111,7 +124,151 @@ impl Certificate {
     /// normalization regardless of their string type, and multi-valued RDNs as sets. Returns an
     /// error, not `false`, when a name cannot be compared safely.
     pub fn subject_matches(&self, other: &Certificate) -> Result<bool, CryptoError> {
-        names_match(&self.inner.tbs_certificate.subject, &other.inner.tbs_certificate.subject)
+        names_match(
+            &self.inner.tbs_certificate.subject,
+            &other.inner.tbs_certificate.subject,
+        )
+    }
+
+    pub(crate) fn subject_name(&self) -> &Name {
+        &self.inner.tbs_certificate.subject
+    }
+
+    pub(crate) fn subject_is_empty(&self) -> bool {
+        self.inner.tbs_certificate.subject.is_empty()
+    }
+
+    /// Decode the certificate's Key Usage extension, rejecting duplicates and malformed values.
+    pub fn key_usage(&self) -> Result<Option<KeyUsage>, CryptoError> {
+        self.extension("2.5.29.15")
+            .map(|value| value.map(|(_, extension)| extension))
+    }
+
+    /// Decode the certificate's Extended Key Usage extension.
+    pub fn extended_key_usage(&self) -> Result<Option<ExtendedKeyUsage>, CryptoError> {
+        self.extension("2.5.29.37")
+            .map(|value| value.map(|(_, extension)| extension))
+    }
+
+    /// Return the criticality of an extension identified by its dotted-decimal OID.
+    pub fn extension_critical(&self, oid: &str) -> Result<Option<bool>, CryptoError> {
+        self.extension_by_oid(oid)
+            .map(|extension| extension.map(|extension| extension.critical))
+    }
+
+    /// Decode Basic Constraints, rejecting duplicate and malformed extension values.
+    pub fn basic_constraints(&self) -> Result<Option<BasicConstraints>, CryptoError> {
+        self.extension("2.5.29.19")
+            .map(|value| value.map(|(_, extension)| extension))
+    }
+
+    pub(crate) fn extension<T: for<'a> Decode<'a>>(&self, oid: &str) -> Result<Option<(bool, T)>, CryptoError> {
+        let Some(extension) = self.extension_by_oid(oid)? else {
+            return Ok(None);
+        };
+        let value = T::from_der(extension.extn_value.as_bytes())
+            .map_err(|error| CryptoError::InvalidCertificate(format!("invalid extension {oid}: {error}")))?;
+        Ok(Some((extension.critical, value)))
+    }
+
+    pub(crate) fn extensions(&self) -> &[Extension] {
+        self.inner.tbs_certificate.extensions.as_deref().unwrap_or(&[])
+    }
+
+    pub(crate) fn subject_alt_names(&self) -> Result<Option<SubjectAltName>, CryptoError> {
+        self.extension("2.5.29.17")
+            .map(|value| value.map(|(_, extension)| extension))
+    }
+
+    pub(crate) fn subject_key_identifier(&self) -> Result<Option<SubjectKeyIdentifier>, CryptoError> {
+        self.extension("2.5.29.14")
+            .map(|value| value.map(|(_, extension)| extension))
+    }
+
+    pub(crate) fn authority_key_identifier(&self) -> Result<Option<AuthorityKeyIdentifier>, CryptoError> {
+        self.extension("2.5.29.35")
+            .map(|value| value.map(|(_, extension)| extension))
+    }
+
+    pub(crate) fn name_constraints(&self) -> Result<Option<(bool, NameConstraints)>, CryptoError> {
+        self.extension("2.5.29.30")
+    }
+
+    pub(crate) fn certificate_policies(&self) -> Result<Option<(bool, CertificatePolicies)>, CryptoError> {
+        self.extension("2.5.29.32")
+    }
+
+    pub(crate) fn policy_mappings(&self) -> Result<Option<(bool, PolicyMappings)>, CryptoError> {
+        self.extension("2.5.29.33")
+    }
+
+    pub(crate) fn policy_constraints(&self) -> Result<Option<(bool, PolicyConstraints)>, CryptoError> {
+        self.extension("2.5.29.36")
+    }
+
+    pub(crate) fn inhibit_any_policy(&self) -> Result<Option<(bool, InhibitAnyPolicy)>, CryptoError> {
+        self.extension("2.5.29.54")
+    }
+
+    pub(crate) fn issuer_matches(&self, issuer: &Certificate) -> Result<bool, CryptoError> {
+        names_match(
+            &self.inner.tbs_certificate.issuer,
+            &issuer.inner.tbs_certificate.subject,
+        )
+    }
+
+    pub(crate) fn issuer_matches_name(&self, name: &Name) -> Result<bool, CryptoError> {
+        names_match(&self.inner.tbs_certificate.issuer, name)
+    }
+
+    pub(crate) fn authority_issuer_matches(&self, names: &GeneralNames) -> Result<bool, CryptoError> {
+        for name in names {
+            if let GeneralName::DirectoryName(name) = name {
+                if self.issuer_matches_name(name)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether the certificate is self-issued (issuer equals subject) and its signature verifies
+    /// with its own public key. This is not trust: a self-signed certificate is only trusted when
+    /// the caller configures it as a trust anchor.
+    pub fn is_self_signed(&self) -> bool {
+        self.is_self_issued().unwrap_or(false) && self.verify_signed_by(self).is_ok()
+    }
+
+    pub(crate) fn is_self_issued(&self) -> Result<bool, CryptoError> {
+        names_match(&self.inner.tbs_certificate.issuer, &self.inner.tbs_certificate.subject)
+    }
+
+    pub(crate) fn serial_number_matches(&self, serial: &x509_cert::serial_number::SerialNumber) -> bool {
+        &self.inner.tbs_certificate.serial_number == serial
+    }
+
+    pub(crate) fn verify_signed_by(&self, issuer: &Certificate) -> Result<(), CryptoError> {
+        if self.inner.tbs_certificate.signature != self.inner.signature_algorithm {
+            return Err(CryptoError::InvalidCertificate(
+                "TBSCertificate and Certificate signature algorithms differ".into(),
+            ));
+        }
+        let tbs_der = self.inner.tbs_certificate.to_der().map_err(encoding)?;
+        let algorithm_der = self.inner.signature_algorithm.to_der().map_err(encoding)?;
+        let signature = self.inner.signature.as_bytes().ok_or(CryptoError::InvalidSignature)?;
+        let public_key = super::PublicKey::from_spki_der(&issuer.subject_public_key_info_der()?)?;
+        public_key.verify(&algorithm_der, &tbs_der, signature)
+    }
+
+    fn extension_by_oid(&self, oid: &str) -> Result<Option<&Extension>, CryptoError> {
+        let oid = ObjectIdentifier::from_str(oid)
+            .map_err(|error| CryptoError::InvalidCertificate(format!("invalid extension OID {oid}: {error}")))?;
+        let mut matches = self.extensions().iter().filter(|extension| extension.extn_id == oid);
+        let extension = matches.next();
+        if matches.next().is_some() {
+            return Err(CryptoError::InvalidCertificate(format!("duplicate extension {oid}")));
+        }
+        Ok(extension)
     }
 }
 
@@ -119,6 +276,12 @@ fn names_match(a: &Name, b: &Name) -> Result<bool, CryptoError> {
     let a = canonical_name(a)?;
     let b = canonical_name(b)?;
     Ok(a == b)
+}
+
+pub(crate) fn name_is_within(name: &Name, base: &Name) -> Result<bool, CryptoError> {
+    let name = canonical_name(name)?;
+    let base = canonical_name(base)?;
+    Ok(name.starts_with(&base))
 }
 
 fn canonical_name(name: &Name) -> Result<Vec<Vec<(String, Vec<u8>)>>, CryptoError> {
@@ -138,9 +301,9 @@ fn canonical_value(value: &Any) -> Result<Vec<u8>, CryptoError> {
     let comparison_error = |what: &str| CryptoError::DnComparison(format!("undecodable {what} attribute value"));
     let bytes = value.value();
     let text: Option<String> = match value.tag() {
-        Tag::Utf8String | Tag::PrintableString | Tag::Ia5String => Some(
-            String::from_utf8(bytes.to_vec()).map_err(|_| comparison_error("UTF-8/printable/IA5 string"))?,
-        ),
+        Tag::Utf8String | Tag::PrintableString | Tag::Ia5String => {
+            Some(String::from_utf8(bytes.to_vec()).map_err(|_| comparison_error("UTF-8/printable/IA5 string"))?)
+        }
         Tag::TeletexString => Some(bytes.iter().map(|&b| b as char).collect()),
         Tag::BmpString => {
             if bytes.len() % 2 != 0 {
@@ -178,16 +341,17 @@ fn canonical_value(value: &Any) -> Result<Vec<u8>, CryptoError> {
     }
 }
 
-fn signing_alg_from_spki(spki: &SubjectPublicKeyInfoOwned) -> Result<SigningAlg, CryptoError> {
+pub(super) fn signing_alg_from_spki(spki: &SubjectPublicKeyInfoOwned) -> Result<SigningAlg, CryptoError> {
     let oid = spki.algorithm.oid.to_string();
     if let Some(algorithm) = SigningAlg::from_oid(&oid) {
         if spki.algorithm.parameters.is_some() {
-            return Err(CryptoError::InvalidCertificate("ML-DSA SPKI parameters must be absent".into()));
+            return Err(CryptoError::InvalidCertificate(
+                "ML-DSA SPKI parameters must be absent".into(),
+            ));
         }
-        let public_key = spki
-            .subject_public_key
-            .as_bytes()
-            .ok_or_else(|| CryptoError::InvalidCertificate("ML-DSA public key BIT STRING is not octet-aligned".into()))?;
+        let public_key = spki.subject_public_key.as_bytes().ok_or_else(|| {
+            CryptoError::InvalidCertificate("ML-DSA public key BIT STRING is not octet-aligned".into())
+        })?;
         let expected_length = match algorithm {
             SigningAlg::MlDsa44 => MLDSA44_PK_LEN,
             SigningAlg::MlDsa65 => MLDSA65_PK_LEN,
@@ -207,7 +371,9 @@ fn signing_alg_from_spki(spki: &SubjectPublicKeyInfoOwned) -> Result<SigningAlg,
         OID_RSA_ENCRYPTION => {
             if let Some(parameters) = &spki.algorithm.parameters {
                 if parameters.to_der().map_err(encoding)? != [0x05, 0x00] {
-                    return Err(CryptoError::InvalidCertificate("unsupported RSA SPKI parameters".into()));
+                    return Err(CryptoError::InvalidCertificate(
+                        "unsupported RSA SPKI parameters".into(),
+                    ));
                 }
             }
             let der = spki.to_der().map_err(encoding)?;
@@ -219,15 +385,16 @@ fn signing_alg_from_spki(spki: &SubjectPublicKeyInfoOwned) -> Result<SigningAlg,
             if algorithm.is_supported_profile() {
                 Ok(algorithm)
             } else {
-                Err(CryptoError::UnsupportedCertificateAlgorithm(format!("{oid} with {bits}-bit modulus")))
+                Err(CryptoError::UnsupportedCertificateAlgorithm(format!(
+                    "{oid} with {bits}-bit modulus"
+                )))
             }
         }
         OID_EC_PUBLIC_KEY => {
-            let parameters = spki
-                .algorithm
-                .parameters
-                .as_ref()
-                .ok_or_else(|| CryptoError::InvalidCertificate("EC SPKI requires a named-curve parameter".into()))?;
+            let parameters =
+                spki.algorithm.parameters.as_ref().ok_or_else(|| {
+                    CryptoError::InvalidCertificate("EC SPKI requires a named-curve parameter".into())
+                })?;
             let parameters_der = parameters.to_der().map_err(encoding)?;
             let curve = ObjectIdentifier::from_der(&parameters_der)
                 .map_err(|e| CryptoError::InvalidCertificate(format!("invalid EC named-curve parameter: {e}")))?
@@ -239,10 +406,9 @@ fn signing_alg_from_spki(spki: &SubjectPublicKeyInfoOwned) -> Result<SigningAlg,
                 "1.3.132.0.35" => SigningAlg::Ecdsa(521),
                 _ => return Err(CryptoError::UnsupportedCertificateAlgorithm(curve)),
             };
-            let point = spki
-                .subject_public_key
-                .as_bytes()
-                .ok_or_else(|| CryptoError::InvalidCertificate("EC public key BIT STRING is not octet-aligned".into()))?;
+            let point = spki.subject_public_key.as_bytes().ok_or_else(|| {
+                CryptoError::InvalidCertificate("EC public key BIT STRING is not octet-aligned".into())
+            })?;
             validate_ec_point(algorithm, point)?;
             Ok(algorithm)
         }
@@ -253,10 +419,18 @@ fn signing_alg_from_spki(spki: &SubjectPublicKeyInfoOwned) -> Result<SigningAlg,
 fn validate_ec_point(algorithm: SigningAlg, point: &[u8]) -> Result<(), CryptoError> {
     let invalid = |e: &dyn std::fmt::Display| CryptoError::InvalidCertificate(format!("invalid EC public point: {e}"));
     match algorithm {
-        SigningAlg::Ecdsa(224) => p224::ecdsa::VerifyingKey::from_sec1_bytes(point).map(|_| ()).map_err(|e| invalid(&e)),
-        SigningAlg::Ecdsa(256) => p256::ecdsa::VerifyingKey::from_sec1_bytes(point).map(|_| ()).map_err(|e| invalid(&e)),
-        SigningAlg::Ecdsa(384) => p384::ecdsa::VerifyingKey::from_sec1_bytes(point).map(|_| ()).map_err(|e| invalid(&e)),
-        SigningAlg::Ecdsa(521) => p521::ecdsa::VerifyingKey::from_sec1_bytes(point).map(|_| ()).map_err(|e| invalid(&e)),
+        SigningAlg::Ecdsa(224) => p224::ecdsa::VerifyingKey::from_sec1_bytes(point)
+            .map(|_| ())
+            .map_err(|e| invalid(&e)),
+        SigningAlg::Ecdsa(256) => p256::ecdsa::VerifyingKey::from_sec1_bytes(point)
+            .map(|_| ())
+            .map_err(|e| invalid(&e)),
+        SigningAlg::Ecdsa(384) => p384::ecdsa::VerifyingKey::from_sec1_bytes(point)
+            .map(|_| ())
+            .map_err(|e| invalid(&e)),
+        SigningAlg::Ecdsa(521) => p521::ecdsa::VerifyingKey::from_sec1_bytes(point)
+            .map(|_| ())
+            .map_err(|e| invalid(&e)),
         _ => Err(CryptoError::UnsupportedAlgorithmProfile(algorithm)),
     }
 }
@@ -280,11 +454,12 @@ fn public_keys_match(
                 .map_err(|e| CryptoError::CertificateKeyComparison(format!("invalid RSA signer public key: {e}")))?;
             Ok(certificate_key.n() == signer_key.n() && certificate_key.e() == signer_key.e())
         }
-        SigningAlg::Ecdsa(_) => Ok(ec_uncompressed_point(certificate_spki, algorithm)? == ec_uncompressed_point(signer_spki, algorithm)?),
-        SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
-            Ok(certificate_spki.algorithm == signer_spki.algorithm
-                && certificate_spki.subject_public_key.as_bytes() == signer_spki.subject_public_key.as_bytes())
+        SigningAlg::Ecdsa(_) => {
+            Ok(ec_uncompressed_point(certificate_spki, algorithm)? == ec_uncompressed_point(signer_spki, algorithm)?)
         }
+        SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => Ok(certificate_spki.algorithm
+            == signer_spki.algorithm
+            && certificate_spki.subject_public_key.as_bytes() == signer_spki.subject_public_key.as_bytes()),
     }
 }
 
@@ -293,7 +468,8 @@ fn ec_uncompressed_point(spki: &SubjectPublicKeyInfoOwned, algorithm: SigningAlg
         .subject_public_key
         .as_bytes()
         .ok_or_else(|| CryptoError::CertificateKeyComparison("EC public key BIT STRING is not octet-aligned".into()))?;
-    let invalid = |e: &dyn std::fmt::Display| CryptoError::CertificateKeyComparison(format!("invalid EC public point: {e}"));
+    let invalid =
+        |e: &dyn std::fmt::Display| CryptoError::CertificateKeyComparison(format!("invalid EC public point: {e}"));
     match algorithm {
         SigningAlg::Ecdsa(224) => p224::ecdsa::VerifyingKey::from_sec1_bytes(point)
             .map(|key| key.to_encoded_point(false).as_bytes().to_vec())
@@ -323,7 +499,7 @@ pub fn parse_certificates(input: &[u8]) -> Result<Vec<Certificate>, CryptoError>
     let mut certificates = Vec::new();
     if trimmed.starts_with(b"-----BEGIN") {
         let text = std::str::from_utf8(trimmed).map_err(|_| invalid("PEM input is not text"))?;
-        for der in parse_pem_blocks(text)? {
+        for (_, der) in parse_pem_blocks(text, &["CERTIFICATE"])? {
             certificates.push(Certificate::from_der(&der)?);
         }
     } else {
@@ -335,6 +511,32 @@ pub fn parse_certificates(input: &[u8]) -> Result<Vec<Certificate>, CryptoError>
         }
     }
     Ok(certificates)
+}
+
+/// Extract a bare public key's DER `SubjectPublicKeyInfo` from the content of a file, detecting the
+/// format by content: DER SPKI or exactly one PEM `PUBLIC KEY` block. Certificates are rejected;
+/// they are not bare keys. The SPKI itself is not checked here; see [`super::PublicKey`].
+pub fn public_key_spki_der(input: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    let invalid = |e: &str| CryptoError::InvalidPublicKey(e.to_string());
+    let trimmed = input.trim_ascii_start();
+    if trimmed.is_empty() {
+        return Err(invalid("empty public key input"));
+    }
+    if trimmed.starts_with(b"-----BEGIN") {
+        let text = std::str::from_utf8(trimmed).map_err(|_| invalid("PEM input is not text"))?;
+        if text.contains("-----BEGIN CERTIFICATE-----") {
+            return Err(invalid("input is a certificate, not a bare public key"));
+        }
+        let mut blocks = parse_pem_blocks(text, &["PUBLIC KEY"])?;
+        if blocks.len() != 1 {
+            return Err(invalid("expected exactly one PEM PUBLIC KEY block"));
+        }
+        return Ok(blocks.remove(0).1);
+    }
+    if Certificate::from_der(input).is_ok() {
+        return Err(invalid("input is a certificate, not a bare public key"));
+    }
+    Ok(input.to_vec())
 }
 
 fn der_element_length(bytes: &[u8]) -> Option<usize> {
@@ -349,17 +551,22 @@ fn der_element_length(bytes: &[u8]) -> Option<usize> {
             if count > 4 || bytes.len() < 2 + count {
                 return None;
             }
-            (2 + count, bytes[2..2 + count].iter().fold(0usize, |acc, &b| (acc << 8) | b as usize))
+            (
+                2 + count,
+                bytes[2..2 + count]
+                    .iter()
+                    .fold(0usize, |acc, &b| (acc << 8) | b as usize),
+            )
         }
     };
     let total = header.checked_add(length)?;
     (total <= bytes.len()).then_some(total)
 }
 
-fn parse_pem_blocks(text: &str) -> Result<Vec<Vec<u8>>, CryptoError> {
+fn parse_pem_blocks(text: &str, labels: &[&'static str]) -> Result<Vec<(&'static str, Vec<u8>)>, CryptoError> {
     let invalid = |e: &str| CryptoError::InvalidCertificate(e.to_string());
     let mut blocks = Vec::new();
-    let mut body: Option<String> = None;
+    let mut body: Option<(&'static str, String)> = None;
     for line in text.lines().map(str::trim) {
         match &mut body {
             None => {
@@ -367,17 +574,19 @@ fn parse_pem_blocks(text: &str) -> Result<Vec<Vec<u8>>, CryptoError> {
                     continue;
                 }
                 match line.strip_prefix("-----BEGIN ").and_then(|l| l.strip_suffix("-----")) {
-                    Some("CERTIFICATE") => body = Some(String::new()),
-                    Some(_) => return Err(invalid("unrelated PEM block")),
+                    Some(label) => match labels.iter().find(|accepted| **accepted == label) {
+                        Some(accepted) => body = Some((accepted, String::new())),
+                        None => return Err(invalid("unrelated PEM block")),
+                    },
                     None => return Err(invalid("unexpected text outside a PEM block")),
                 }
             }
-            Some(buffer) => {
-                if line == "-----END CERTIFICATE-----" {
+            Some((label, buffer)) => {
+                if line.strip_prefix("-----END ").and_then(|l| l.strip_suffix("-----")) == Some(*label) {
                     let der = BASE64_STANDARD
                         .decode(buffer.as_bytes())
                         .map_err(|_| invalid("malformed PEM base64"))?;
-                    blocks.push(der);
+                    blocks.push((*label, der));
                     body = None;
                 } else if line.starts_with("-----") {
                     return Err(invalid("mismatched PEM block"));
@@ -391,7 +600,7 @@ fn parse_pem_blocks(text: &str) -> Result<Vec<Vec<u8>>, CryptoError> {
         return Err(invalid("unterminated PEM block"));
     }
     if blocks.is_empty() {
-        return Err(invalid("no certificate found"));
+        return Err(invalid("no PEM block found"));
     }
     Ok(blocks)
 }
@@ -468,10 +677,13 @@ fn basic_constraints(ca: bool) -> Result<Extension, CryptoError> {
 /// Create a PKCS#10 CSR for `signer`'s public key, with a proof-of-possession signature over the
 /// DER `CertificationRequestInfo`. With empty `extensions`, no extension request is included.
 /// `subject_dn` is an RFC 4514 string such as `CN=Attestation Key,O=Example\, Inc.`.
-pub fn create_csr(signer: &dyn Signer, subject_dn: &str, extensions: &ExtensionRequests) -> Result<Vec<u8>, CryptoError> {
+pub fn create_csr(
+    signer: &dyn Signer,
+    subject_dn: &str,
+    extensions: &ExtensionRequests,
+) -> Result<Vec<u8>, CryptoError> {
     let subject = parse_name(subject_dn)?;
-    let public_key =
-        SubjectPublicKeyInfoOwned::from_der(&signer.subject_public_key_info_der()?).map_err(encoding)?;
+    let public_key = SubjectPublicKeyInfoOwned::from_der(&signer.subject_public_key_info_der()?).map_err(encoding)?;
     let mut attributes = SetOfVec::new();
     let requested = requested_extensions(extensions)?;
     if !requested.is_empty() {
@@ -501,7 +713,9 @@ fn random_serial() -> Result<SerialNumber, CryptoError> {
         .next_bytes(16)
         .map_err(|e| CryptoError::Randomness(format!("{e:?}")))?;
     if bytes.len() != 16 {
-        return Err(CryptoError::Randomness("short read from the random number generator".into()));
+        return Err(CryptoError::Randomness(
+            "short read from the random number generator".into(),
+        ));
     }
     // Clear the sign bit and set the next one so the integer is positive, nonzero and 16 octets.
     bytes[0] = (bytes[0] & 0x7f) | 0x40;
@@ -554,15 +768,18 @@ fn assemble(
 ///
 /// **For development and testing only.** This is not a production CA; never use it to issue
 /// certificates that anything should trust.
-pub fn create_test_ca_certificate(signer: &dyn Signer, subject_dn: &str, validity_days: u32) -> Result<Certificate, CryptoError> {
+pub fn create_test_ca_certificate(
+    signer: &dyn Signer,
+    subject_dn: &str,
+    validity_days: u32,
+) -> Result<Certificate, CryptoError> {
     let subject = parse_name(subject_dn)?;
     let now = unix_now()?;
     let validity = Validity {
         not_before: time(now)?,
         not_after: time(now + u64::from(validity_days) * 86_400)?,
     };
-    let public_key =
-        SubjectPublicKeyInfoOwned::from_der(&signer.subject_public_key_info_der()?).map_err(encoding)?;
+    let public_key = SubjectPublicKeyInfoOwned::from_der(&signer.subject_public_key_info_der()?).map_err(encoding)?;
     assemble(
         signer,
         random_serial()?,
@@ -570,7 +787,10 @@ pub fn create_test_ca_certificate(signer: &dyn Signer, subject_dn: &str, validit
         subject,
         validity,
         public_key,
-        vec![basic_constraints(true)?, key_usage_extension(&[KeyUsageBit::KeyCertSign])?],
+        vec![
+            basic_constraints(true)?,
+            key_usage_extension(&[KeyUsageBit::KeyCertSign])?,
+        ],
     )
 }
 
@@ -594,7 +814,9 @@ pub fn issue_certificate(
     let not_before = unix_now()?.max(ca_not_before);
     let not_after = (not_before + u64::from(validity_days) * 86_400).min(ca_not_after);
     if not_before >= not_after {
-        return Err(CryptoError::InvalidCertificate("the CA certificate is not currently valid".into()));
+        return Err(CryptoError::InvalidCertificate(
+            "the CA certificate is not currently valid".into(),
+        ));
     }
     let mut all_extensions = vec![basic_constraints(false)?];
     all_extensions.extend(requested_extensions(extensions)?);
@@ -610,4 +832,57 @@ pub fn issue_certificate(
         public_key,
         all_extensions,
     )
+}
+
+#[cfg(test)]
+pub(crate) fn issue_test_certificate(
+    ca: &Certificate,
+    ca_signer: &dyn Signer,
+    subject_dn: &str,
+    subject_spki_der: &[u8],
+    is_ca: bool,
+    path_len: Option<u8>,
+    extra_extensions: Vec<Extension>,
+    validity_days: u32,
+) -> Result<Certificate, CryptoError> {
+    ca.check_matches_signer(ca_signer)?;
+    let subject = parse_name(subject_dn)?;
+    let public_key = SubjectPublicKeyInfoOwned::from_der(subject_spki_der).map_err(encoding)?;
+    let (ca_not_before, ca_not_after) = ca.validity_unix_seconds();
+    let not_before = unix_now()?.max(ca_not_before);
+    let not_after = (not_before + u64::from(validity_days) * 86_400).min(ca_not_after);
+    if not_before >= not_after {
+        return Err(CryptoError::InvalidCertificate(
+            "the CA certificate is not currently valid".into(),
+        ));
+    }
+    let mut extensions = vec![extension(
+        OID_BASIC_CONSTRAINTS,
+        true,
+        &BasicConstraints {
+            ca: is_ca,
+            path_len_constraint: path_len,
+        },
+    )?];
+    if is_ca {
+        extensions.push(key_usage_extension(&[KeyUsageBit::KeyCertSign])?);
+    }
+    extensions.extend(extra_extensions);
+    assemble(
+        ca_signer,
+        random_serial()?,
+        ca.inner.tbs_certificate.subject.clone(),
+        subject,
+        Validity {
+            not_before: time(not_before)?,
+            not_after: time(not_after)?,
+        },
+        public_key,
+        extensions,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn test_extension<T: Encode>(oid: &str, critical: bool, value: &T) -> Result<Extension, CryptoError> {
+    extension(oid, critical, value)
 }

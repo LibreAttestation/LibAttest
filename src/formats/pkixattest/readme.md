@@ -1,6 +1,6 @@
 # LibAttest PKIX Attest
 
-Provides the ASN.1 model and a TBS evidence builder for
+Provides the ASN.1 model, strict parser, TBS evidence builder, and signing support for
 [draft-ietf-rats-pkix-key-attestation-08](https://www.ietf.org/archive/id/draft-ietf-rats-pkix-key-attestation-08.txt).
 
 ## OID root
@@ -54,10 +54,16 @@ borrows a generated `SigningKey` without serializing or copying it. Signing is
 randomized pure ML-DSA with an empty context.
 
 The certificate must be one complete canonical DER certificate. It is parsed
-for inclusion only: signing does not verify the certificate, establish trust,
-or check that its public key matches the private key. Evidence signatures cover
-the DER-encoded TBS evidence, not the signature block or certificate. Public
-signature verification and certificate/path validation are not implemented.
+for inclusion only: signing does not establish trust. The signer checks that
+the certificate public key matches the signing key. Evidence signatures cover
+the DER-encoded TBS evidence, not the signature block or certificate.
+
+`parser::parse_evidence` enforces exact canonical DER, validates known draft
+rules, parses intermediate certificates, and reports unrecognized OIDs without
+rejecting them. Signature verification and certificate trust are provided by
+[`attest::verifier::Verifier`](../../verifier/readme.md), not by this format
+module. See the [verifier documentation](../../verifier/readme.md) for API and
+CLI details.
 
 Building requires Rust 1.88 or newer and the local checkout at
 `../../bouncycastle/bc-rust` relative to this repository. The Cargo dependencies
@@ -66,25 +72,22 @@ relative path or adjust the dependency source.
 
 ## Test CA and attestation-key certificates
 
-The unit-test-only helpers in `src/formats/pkixattest/tests/create_ak.rs`
-construct an ML-DSA CA and a separately keyed attestation-key end-entity
-certificate using RustCrypto's X.509 structures. Both certificate TBS values
-are signed with the same Bouncy Castle ML-DSA adapter used for evidence. The
-end-entity profile includes critical `digitalSignature` key usage and a critical
-EKU containing only the attestation-key purpose placeholder.
+`create_test_ca_certificate` and `issue_certificate` in `attest::crypto` are
+development helpers for constructing a local ML-DSA CA and attestation-key
+certificate. The end-entity profile includes `digitalSignature` key usage and
+the attestation-key EKU placeholder used by the verifier.
 
 Draft-08 does not assign a numeric OID to `id-kp-attestationKey`. The tests use
-`1.3.6.1.4.1.32473.100.1` as a clearly labeled placeholder under an
+`1.3.6.1.4.1.32473.100.9999` as a clearly labeled placeholder under an
 example/private enterprise arc. It is not a standardized or interoperable
 assignment and must be replaced when the final identifier is assigned; it is
 distinct from the provisional evidence OID root above.
 
 These helpers are fixtures, not a production CA: they do not represent real
-attester endorsement and do not implement certificate/private-key matching,
-trust, revocation, path validation, or appraisal. Parsing a certificate and
-verifying a signature do not establish trust or key ownership. Treat every
-`SigningKey` and seed as secret, use unpredictable seeds, and avoid logging or
-unnecessary copies of key material.
+attester endorsement. The verifier checks certificate/key matching, trust and
+path validation, but does not check revocation or perform appraisal. Treat
+every `SigningKey` and seed as secret, use unpredictable seeds, and avoid
+logging or unnecessary copies of key material.
 
 ## Element and claim API names
 
@@ -104,6 +107,8 @@ access and enum matches when migrating. The old error variants
 available for source compatibility, but builder operations return
 `ClaimElementMismatch`, `ElementTypeUnknown`, and `ClaimTypeUnknown` instead.
 
-This module does **not** verify evidence signatures, establish trust in
-certificates, check freshness, or implement the separate generic `Attester`
-export. Callers must perform those security checks themselves.
+This module does **not** verify evidence signatures, establish certificate
+trust, check freshness, or implement appraisal policies. Use
+[`attest::verifier::Verifier`](../../verifier/readme.md) for the supported
+signature and trust checks; callers remain responsible for application-level
+appraisal.

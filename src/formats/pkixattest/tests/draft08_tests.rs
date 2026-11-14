@@ -1,5 +1,5 @@
 use super::*;
-use crate::formats::{eat, ClaimValue};
+use crate::formats::{ClaimValue, eat};
 
 const SPKI_DER: &[u8] = &[0x30, 0x0a, 0x30, 0x04, 0x06, 0x02, 0x2a, 0x03, 0x03, 0x02, 0x00, 0xaa];
 const CERT_DER: &[u8] = &[
@@ -37,6 +37,7 @@ fn known_claim_values_have_unwrapped_der_types() {
             ClaimValue::Bytes(vec![0xaa, 0xbb]),
             vec![0x04, 0x02, 0xaa, 0xbb],
         ),
+        ("hwmodel", ClaimValue::String("x".into()), vec![0x04, 0x01, b'x']),
         ("nonce", ClaimValue::Bytes(vec![1]), vec![0x04, 0x01, 0x01]),
         ("ccboot", ClaimValue::Bool(true), vec![0x01, 0x01, 0xff]),
         ("ccscheme", ClaimValue::String("s".into()), vec![0x0c, 0x01, b's']),
@@ -96,7 +97,7 @@ fn builder_rejects_missing_wrong_and_invalid_values() {
         Err(PkixAttestErrorCode::InvalidClaimValue)
     );
     assert_eq!(
-        builder.add_claim_by_name("hwmodel".into(), Some(ClaimValue::String("wrong".into()))),
+        builder.add_claim_by_name("hwmodel".into(), Some(ClaimValue::Bool(true))),
         Err(PkixAttestErrorCode::InvalidClaimValue)
     );
     assert_eq!(
@@ -136,31 +137,41 @@ fn rejects_trailing_and_truncated_der_values() {
     let mut builder = PkixAttest::new();
     let unknown_element = oid(&[1, 2, 4]);
     let unknown_claim = oid(&[1, 2, 3]);
-    assert!(builder
-        .add_custom_claim_der(unknown_element.clone(), unknown_claim.clone(), vec![0x04, 0x02, 0x01])
-        .is_err());
-    assert!(builder
-        .add_custom_claim_der(unknown_element, unknown_claim, vec![0x01, 0x01, 0xff, 0x05, 0x00])
-        .is_err());
-    assert!(builder
-        .add_custom_claim_der(
-            oids::ID_EVIDENCE_ELEMENT_KEY.clone(),
-            oids::ID_EVIDENCE_CLAIM_KEY_EXTRACTABLE.clone(),
-            vec![0x01, 0x01, 0xff, 0x05, 0x00],
-        )
-        .is_err());
-    assert!(builder
-        .add_custom_claim_der(
-            oids::ID_EVIDENCE_ELEMENT_KEY.clone(),
-            oids::ID_EVIDENCE_CLAIM_KEY_EXTRACTABLE.clone(),
-            vec![0x01, 0x01, 0x01],
-        )
-        .is_err());
+    assert!(
+        builder
+            .add_custom_claim_der(unknown_element.clone(), unknown_claim.clone(), vec![0x04, 0x02, 0x01])
+            .is_err()
+    );
+    assert!(
+        builder
+            .add_custom_claim_der(unknown_element, unknown_claim, vec![0x01, 0x01, 0xff, 0x05, 0x00])
+            .is_err()
+    );
+    assert!(
+        builder
+            .add_custom_claim_der(
+                oids::ID_EVIDENCE_ELEMENT_KEY.clone(),
+                oids::ID_EVIDENCE_CLAIM_KEY_EXTRACTABLE.clone(),
+                vec![0x01, 0x01, 0xff, 0x05, 0x00],
+            )
+            .is_err()
+    );
+    assert!(
+        builder
+            .add_custom_claim_der(
+                oids::ID_EVIDENCE_ELEMENT_KEY.clone(),
+                oids::ID_EVIDENCE_CLAIM_KEY_EXTRACTABLE.clone(),
+                vec![0x01, 0x01, 0x01],
+            )
+            .is_err()
+    );
     let mut spki_with_trailing = SPKI_DER.to_vec();
     spki_with_trailing.extend_from_slice(&[0x05, 0x00]);
-    assert!(builder
-        .add_claim_by_name("key_spki".into(), Some(ClaimValue::Bytes(spki_with_trailing)))
-        .is_err());
+    assert!(
+        builder
+            .add_claim_by_name("key_spki".into(), Some(ClaimValue::Bytes(spki_with_trailing)))
+            .is_err()
+    );
 }
 
 #[test]
@@ -454,13 +465,7 @@ fn custom_claim_aliases_are_rejected_when_they_shadow_known_names() {
     let before = builder
         .known_claims
         .iter()
-        .map(|config| {
-            (
-                config.name.clone(),
-                config.alt_names.clone(),
-                config.oid.clone(),
-            )
-        })
+        .map(|config| (config.name.clone(), config.alt_names.clone(), config.oid.clone()))
         .collect::<Vec<_>>();
     let mut custom = builder
         .known_claims
@@ -477,13 +482,7 @@ fn custom_claim_aliases_are_rejected_when_they_shadow_known_names() {
     let after = builder
         .known_claims
         .iter()
-        .map(|config| {
-            (
-                config.name.clone(),
-                config.alt_names.clone(),
-                config.oid.clone(),
-            )
-        })
+        .map(|config| (config.name.clone(), config.alt_names.clone(), config.oid.clone()))
         .collect::<Vec<_>>();
     assert_eq!(after, before);
 
@@ -508,18 +507,22 @@ fn custom_claim_aliases_are_rejected_when_they_shadow_known_names() {
         .iter()
         .flat_map(|element| element.claims.iter())
         .collect::<Vec<_>>();
-    assert!(claims
-        .iter()
-        .any(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER));
-    assert!(claims
-        .iter()
-        .any(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_PLATFORM_VENDOR));
+    assert!(
+        claims
+            .iter()
+            .any(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER)
+    );
+    assert!(
+        claims
+            .iter()
+            .any(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_PLATFORM_VENDOR)
+    );
 }
 
 #[test]
 #[allow(deprecated)]
 fn claim_config_registration_uses_shared_name_collision_checker() {
-    use super::known_claims::{has_duplicate_names, KNOWN_CLAIM_METADATA};
+    use super::known_claims::{KNOWN_CLAIM_METADATA, has_duplicate_names};
 
     assert!(!has_duplicate_names(&["one", "Two"]));
     assert!(has_duplicate_names(&["same", "same"]));
@@ -547,10 +550,7 @@ fn claim_config_registration_uses_shared_name_collision_checker() {
             ClaimValueType::Utf8String,
             false,
         );
-        config.alt_names = alt_names
-            .iter()
-            .map(|name| (*name).to_string())
-            .collect();
+        config.alt_names = alt_names.iter().map(|name| (*name).to_string()).collect();
         config
     };
 
@@ -668,7 +668,10 @@ fn known_oids_are_fixed_and_validation_uses_them() {
         .add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("key".into())))
         .unwrap();
     let tbs = builder.to_tbs_evidence().unwrap();
-    assert_eq!(tbs.reported_elements[0].element_type, oids::ID_EVIDENCE_ELEMENT_KEY.clone());
+    assert_eq!(
+        tbs.reported_elements[0].element_type,
+        oids::ID_EVIDENCE_ELEMENT_KEY.clone()
+    );
     assert_eq!(
         tbs.reported_elements[0].claims[0].claim_type,
         oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.clone()

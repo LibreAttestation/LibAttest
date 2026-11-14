@@ -11,10 +11,15 @@
 //! produced here.
 
 mod mldsa;
+pub mod path;
 mod rustcrypto;
+mod verify;
 mod x509;
 
-pub use x509::{Certificate, create_test_ca_certificate, create_csr, issue_certificate, parse_certificates};
+pub use verify::PublicKey;
+pub use x509::{
+    Certificate, create_csr, create_test_ca_certificate, issue_certificate, parse_certificates, public_key_spki_der,
+};
 
 use std::fmt;
 
@@ -56,8 +61,10 @@ impl SigningAlg {
     }
 
     fn is_supported_profile(self) -> bool {
-        matches!(self, Self::RsaPss(2048 | 3072 | 4096) | Self::Ecdsa(224 | 256 | 384 | 521))
-            || matches!(self, Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87)
+        matches!(
+            self,
+            Self::RsaPss(2048 | 3072 | 4096) | Self::Ecdsa(224 | 256 | 384 | 521)
+        ) || matches!(self, Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87)
     }
 }
 
@@ -96,7 +103,10 @@ impl fmt::Display for SigningAlg {
 pub enum CryptoError {
     UnsupportedAlgorithmProfile(SigningAlg),
     PrivateKeyAlgorithmMismatch,
-    InvalidKeyLength { algorithm: SigningAlg, actual_length: usize },
+    InvalidKeyLength {
+        algorithm: SigningAlg,
+        actual_length: usize,
+    },
     InvalidPrivateKey,
     KeyGeneration(String),
     Signing(String),
@@ -116,14 +126,24 @@ pub enum CryptoError {
     CertificateKeyMismatch,
     /// The comparison could not be completed, so it fails closed.
     CertificateKeyComparison(String),
+    InvalidPublicKey(String),
+    InvalidSignature,
+    UnsupportedSignatureAlgorithm(String),
+    InvalidAlgorithmParameters(String),
+    SignatureAlgorithmKeyMismatch,
 }
 
 impl fmt::Display for CryptoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnsupportedAlgorithmProfile(algorithm) => write!(f, "unsupported signing profile: {algorithm}"),
-            Self::PrivateKeyAlgorithmMismatch => f.write_str("private-key algorithm does not match the selected profile"),
-            Self::InvalidKeyLength { algorithm, actual_length } => {
+            Self::PrivateKeyAlgorithmMismatch => {
+                f.write_str("private-key algorithm does not match the selected profile")
+            }
+            Self::InvalidKeyLength {
+                algorithm,
+                actual_length,
+            } => {
                 write!(f, "invalid {algorithm} private-key length: {actual_length}")
             }
             Self::InvalidPrivateKey => f.write_str("invalid private key"),
@@ -142,6 +162,11 @@ impl fmt::Display for CryptoError {
             }
             Self::CertificateKeyMismatch => f.write_str("the certificate's public key does not match the signing key"),
             Self::CertificateKeyComparison(e) => write!(f, "cannot compare certificate and signing key: {e}"),
+            Self::InvalidPublicKey(e) => write!(f, "invalid public key: {e}"),
+            Self::InvalidSignature => f.write_str("signature verification failed"),
+            Self::UnsupportedSignatureAlgorithm(oid) => write!(f, "signature algorithm {oid} is not supported"),
+            Self::InvalidAlgorithmParameters(e) => write!(f, "invalid signature algorithm parameters: {e}"),
+            Self::SignatureAlgorithmKeyMismatch => f.write_str("signature algorithm does not match the public key"),
         }
     }
 }
@@ -166,7 +191,9 @@ impl SigningKey {
             SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
                 KeyBackend::MlDsa(mldsa::Key::generate(algorithm)?)
             }
-            SigningAlg::RsaPss(_) | SigningAlg::Ecdsa(_) => KeyBackend::RustCrypto(rustcrypto::Key::generate(algorithm)?),
+            SigningAlg::RsaPss(_) | SigningAlg::Ecdsa(_) => {
+                KeyBackend::RustCrypto(rustcrypto::Key::generate(algorithm)?)
+            }
         };
         Ok(Self(backend))
     }
@@ -180,7 +207,9 @@ impl SigningKey {
             SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
                 KeyBackend::MlDsa(mldsa::Key::import(algorithm, key)?)
             }
-            SigningAlg::RsaPss(_) | SigningAlg::Ecdsa(_) => KeyBackend::RustCrypto(rustcrypto::Key::import(algorithm, key)?),
+            SigningAlg::RsaPss(_) | SigningAlg::Ecdsa(_) => {
+                KeyBackend::RustCrypto(rustcrypto::Key::import(algorithm, key)?)
+            }
         };
         Ok(Self(backend))
     }

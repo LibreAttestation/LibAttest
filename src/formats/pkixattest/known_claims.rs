@@ -1,4 +1,4 @@
-use crate::formats::pkixattest::{oids, ClaimConfig, ClaimValueType, ElementConfig};
+use crate::formats::pkixattest::{ClaimConfig, ClaimValueType, ElementConfig, oids};
 use rasn::prelude::ObjectIdentifier;
 use std::sync::LazyLock;
 
@@ -107,7 +107,11 @@ pub fn get_claim_config_by_name(known_claims: &Vec<ClaimConfig>, name: &str) -> 
     known_claims
         .iter()
         .find(|claim| claim.name == name)
-        .or_else(|| known_claims.iter().find(|claim| claim.alt_names.iter().any(|alt_name| alt_name == name)))
+        .or_else(|| {
+            known_claims
+                .iter()
+                .find(|claim| claim.alt_names.iter().any(|alt_name| alt_name == name))
+        })
         .cloned()
 }
 

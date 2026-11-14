@@ -31,3 +31,18 @@ $ attesttool pres
 ```
 $ attesttool ver
 ```
+
+## Shell tests
+
+`src/cli/tests/test_*.sh` exercise the binary end to end. `test_pkix_round_trip.sh`
+attests every file in `src/cli/sample_claims` under a fresh test CA, once per
+signing algorithm. It then checks that `attesttool verify` accepts the Evidence,
+and that it rejects tampered Evidence, a wrong or missing trust anchor, and
+malformed input. Run all of them, building first, with:
+
+```
+$ src/cli/tests/test_all.sh
+```
+
+Set `ATTESTTOOL` to test another binary (nothing is built). Set
+`ATTESTTOOL_SLOW_TESTS=1` to include the RSA-3072/4096 round trips.

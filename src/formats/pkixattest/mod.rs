@@ -9,6 +9,7 @@ pub mod json;
 mod known_claims;
 mod known_elements;
 pub mod oids;
+pub mod parser;
 pub mod signing;
 
 pub use signing::{SignedEvidence, SigningError, extension_requests};
@@ -19,10 +20,14 @@ use rasn_pkix::SubjectPublicKeyInfo;
 use std::collections::HashSet;
 
 use crate::formats;
+use crate::formats::ClaimValue;
 use crate::formats::pkixattest::known_claims::KNOWN_CLAIMS;
 use crate::formats::pkixattest::known_elements::KNOWN_ELEMENTS;
 use std::sync::LazyLock;
-use crate::formats::ClaimValue;
+
+pub(crate) fn claim_config_by_oid(oid: &ObjectIdentifier) -> Option<&'static ClaimConfig> {
+    KNOWN_CLAIMS.iter().find(|config| config.oid == *oid).copied()
+}
 
 fn encode_any<T: rasn::Encode>(value: &T) -> Result<Any, PkixAttestErrorCode> {
     rasn::der::encode(value)
@@ -32,11 +37,7 @@ fn encode_any<T: rasn::Encode>(value: &T) -> Result<Any, PkixAttestErrorCode> {
 
 fn decode_der_exact<T: rasn::Decode>(der: &[u8]) -> Option<T> {
     let (value, remainder) = rasn::der::decode_with_remainder::<T>(der).ok()?;
-    if remainder.is_empty() {
-        Some(value)
-    } else {
-        None
-    }
+    if remainder.is_empty() { Some(value) } else { None }
 }
 
 fn is_canonical_der<T: rasn::Decode + rasn::Encode>(der: &[u8]) -> bool {
@@ -169,6 +170,9 @@ fn validate_tbs(tbs: &asn1::TbsEvidence) -> Result<(), asn1::EvidenceValidationE
                 .find(|config| config.oid == claim.claim_type)
                 .copied();
             if let Some(config) = config {
+                if element.element_type != config.element_type {
+                    return Err(Error::ClaimElementMismatch);
+                }
                 if !validate_claim_der(&config.valuetype, &claim.value) {
                     return Err(Error::InvalidClaimValue);
                 }
@@ -190,6 +194,36 @@ fn validate_tbs(tbs: &asn1::TbsEvidence) -> Result<(), asn1::EvidenceValidationE
                 return Err(Error::DuplicateClaim);
             }
         }
+        if element.element_type == platform {
+            let fips_level = element
+                .claims
+                .iter()
+                .find(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_PLATFORM_FIPSLEVEL);
+            if let Some(claim) = fips_level {
+                let value = decode_der_exact::<Integer>(claim.value.as_bytes()).ok_or(Error::InvalidClaimValue)?;
+                if value < Integer::from(1) || value > Integer::from(4) {
+                    return Err(Error::InvalidFipsLevel);
+                }
+            }
+
+            let cc_scheme = element
+                .claims
+                .iter()
+                .find(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_PLATFORM_CCSCHEME)
+                .and_then(|claim| decode_der_exact::<Utf8String>(claim.value.as_bytes()));
+            let cc_eal_level = element
+                .claims
+                .iter()
+                .find(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_PLATFORM_CCEALLEVEL)
+                .and_then(|claim| decode_der_exact::<Utf8String>(claim.value.as_bytes()));
+            if cc_scheme.is_some_and(|scheme| {
+                let scheme = scheme.to_string();
+                (scheme.starts_with("ISO15408") || scheme.starts_with("CCRA") || scheme.starts_with("EUCC"))
+                    && cc_eal_level.is_some_and(|level| !valid_cc_eal_level(&level.to_string()))
+            }) {
+                return Err(Error::InvalidCcEalLevel);
+            }
+        }
         if element.element_type == key {
             if key_identifiers.is_empty() {
                 return Err(Error::MissingKeyIdentifier);
@@ -198,9 +232,77 @@ fn validate_tbs(tbs: &asn1::TbsEvidence) -> Result<(), asn1::EvidenceValidationE
                 return Err(Error::DuplicateKeyIdentifier);
             }
             previous_key_identifiers.extend(key_identifiers);
+
+            let mut device_bound = false;
+            let mut local = None;
+            let mut extractable = None;
+            let mut never_extractable = None;
+            for claim in &element.claims {
+                let target = if claim.claim_type == *oids::ID_EVIDENCE_CLAIM_KEY_DEVICE_BOUND {
+                    Some(&mut device_bound)
+                } else if claim.claim_type == *oids::ID_EVIDENCE_CLAIM_KEY_LOCAL {
+                    Some(local.get_or_insert(false))
+                } else if claim.claim_type == *oids::ID_EVIDENCE_CLAIM_KEY_EXTRACTABLE {
+                    Some(extractable.get_or_insert(false))
+                } else if claim.claim_type == *oids::ID_EVIDENCE_CLAIM_KEY_NEVER_EXTRACTABLE {
+                    Some(never_extractable.get_or_insert(false))
+                } else {
+                    None
+                };
+                if let Some(target) = target {
+                    *target = decode_der_exact::<bool>(claim.value.as_bytes()).ok_or(Error::InvalidClaimValue)?;
+                }
+            }
+            if device_bound
+                && (local.is_some_and(|value| !value)
+                    || extractable.is_some_and(|value| value)
+                    || never_extractable.is_some_and(|value| !value))
+            {
+                return Err(Error::ContradictoryDeviceBound);
+            }
         }
     }
     Ok(())
+}
+
+fn valid_cc_eal_level(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() < 4 || &bytes[..3] != b"EAL" || !(b'1'..=b'7').contains(&bytes[3]) {
+        return false;
+    }
+    if bytes.len() == 4 {
+        return true;
+    }
+    if bytes.get(4) != Some(&b'+') {
+        return false;
+    }
+
+    let mut index = 5;
+    loop {
+        if index + 7 > bytes.len()
+            || !bytes[index..index + 3].iter().all(u8::is_ascii_uppercase)
+            || bytes[index + 3] != b'_'
+            || !bytes[index + 4..index + 7].iter().all(u8::is_ascii_uppercase)
+            || bytes.get(index + 7) != Some(&b'.')
+        {
+            return false;
+        }
+        index += 8;
+        let digits_start = index;
+        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+            index += 1;
+        }
+        if index == digits_start {
+            return false;
+        }
+        if index == bytes.len() {
+            return true;
+        }
+        if bytes[index] != b',' {
+            return false;
+        }
+        index += 1;
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -289,10 +391,9 @@ impl PkixAttest {
                 claims
             }),
 
-            replace_if_dup: true,
+            replace_if_dup: false,
         }
     }
-
 
     pub fn set_replace_if_dup(&mut self, replace_if_dup: bool) {
         self.replace_if_dup = replace_if_dup;
@@ -323,11 +424,7 @@ impl PkixAttest {
             .known_claims
             .iter()
             .position(|existing| existing.oid == claim_config.oid);
-        if known_claims::claim_config_names_collide(
-            &self.known_claims,
-            &claim_config,
-            replacing_index,
-        ) {
+        if known_claims::claim_config_names_collide(&self.known_claims, &claim_config, replacing_index) {
             return Err(PkixAttestErrorCode::DuplicateClaimName);
         }
 
@@ -339,10 +436,7 @@ impl PkixAttest {
     }
 
     #[deprecated(note = "use add_known_claim_config")]
-    pub fn add_known_attribute_config(
-        &mut self,
-        attribute_config: AttributeConfig,
-    ) -> Result<(), PkixAttestErrorCode> {
+    pub fn add_known_attribute_config(&mut self, attribute_config: AttributeConfig) -> Result<(), PkixAttestErrorCode> {
         self.add_known_claim_config(attribute_config)
     }
 
@@ -494,17 +588,10 @@ impl PkixAttest {
         let claim = Self::make_claim(claim_config, value)?;
 
         match self.elements.iter_mut().find(|e| e.oid == element_config.oid) {
-            Some(element) => {
-                Self::insert_claim_into_element(&self.known_claims, element, claim, replace_if_dup)?
-            }
+            Some(element) => Self::insert_claim_into_element(&self.known_claims, element, claim, replace_if_dup)?,
             None => {
                 let mut element_to_add = Element::new_from_oid(element_config.oid.clone());
-                Self::insert_claim_into_element(
-                    &self.known_claims,
-                    &mut element_to_add,
-                    claim,
-                    replace_if_dup,
-                )?;
+                Self::insert_claim_into_element(&self.known_claims, &mut element_to_add, claim, replace_if_dup)?;
                 self.add_element(element_to_add)?;
             }
         }
@@ -600,19 +687,22 @@ impl PkixAttest {
             elements.push(asn1::ReportedElement::new(element.oid.clone(), element.claims.clone()));
         }
         let tbs = asn1::TbsEvidence::new(Integer::from(1), elements);
-        tbs.validate()
-            .map_err(|error| match error {
-                asn1::EvidenceValidationError::NoReportedElements => PkixAttestErrorCode::NoReportedElements,
-                asn1::EvidenceValidationError::EmptyElement => PkixAttestErrorCode::EmptyElement,
-                asn1::EvidenceValidationError::InvalidObjectIdentifier => PkixAttestErrorCode::InvalidObjectIdentifier,
-                asn1::EvidenceValidationError::InvalidClaimValue => PkixAttestErrorCode::InvalidClaimValue,
-                asn1::EvidenceValidationError::MissingKeyIdentifier => PkixAttestErrorCode::MissingKeyIdentifier,
-                asn1::EvidenceValidationError::DuplicateKeyIdentifier => PkixAttestErrorCode::DuplicateKeyIdentifier,
-                asn1::EvidenceValidationError::DuplicateElement | asn1::EvidenceValidationError::DuplicateClaim => {
-                    PkixAttestErrorCode::DuplicateNotAllowed
-                }
-                other => PkixAttestErrorCode::OtherError(format!("{other:?}")),
-            })?;
+        tbs.validate().map_err(|error| match error {
+            asn1::EvidenceValidationError::NoReportedElements => PkixAttestErrorCode::NoReportedElements,
+            asn1::EvidenceValidationError::EmptyElement => PkixAttestErrorCode::EmptyElement,
+            asn1::EvidenceValidationError::InvalidObjectIdentifier => PkixAttestErrorCode::InvalidObjectIdentifier,
+            asn1::EvidenceValidationError::InvalidClaimValue => PkixAttestErrorCode::InvalidClaimValue,
+            asn1::EvidenceValidationError::ClaimElementMismatch => PkixAttestErrorCode::ClaimElementMismatch,
+            asn1::EvidenceValidationError::InvalidFipsLevel => PkixAttestErrorCode::InvalidFipsLevel,
+            asn1::EvidenceValidationError::InvalidCcEalLevel => PkixAttestErrorCode::InvalidCcEalLevel,
+            asn1::EvidenceValidationError::ContradictoryDeviceBound => PkixAttestErrorCode::ContradictoryDeviceBound,
+            asn1::EvidenceValidationError::MissingKeyIdentifier => PkixAttestErrorCode::MissingKeyIdentifier,
+            asn1::EvidenceValidationError::DuplicateKeyIdentifier => PkixAttestErrorCode::DuplicateKeyIdentifier,
+            asn1::EvidenceValidationError::DuplicateElement | asn1::EvidenceValidationError::DuplicateClaim => {
+                PkixAttestErrorCode::DuplicateNotAllowed
+            }
+            other => PkixAttestErrorCode::OtherError(format!("{other:?}")),
+        })?;
         Ok(tbs)
     }
 
@@ -766,6 +856,9 @@ pub enum PkixAttestErrorCode {
     InvalidClaimValue,
     InvalidDerValue,
     InvalidObjectIdentifier,
+    InvalidFipsLevel,
+    InvalidCcEalLevel,
+    ContradictoryDeviceBound,
     EmptyElement,
     NoReportedElements,
     MissingKeyIdentifier,
@@ -819,15 +912,18 @@ mod tests {
     #[test]
     fn test_add_claim_various_claim_values() {
         let mut pkix = PkixAttest::new();
-        assert!(pkix
-            .add_claim_by_name("key_extractable".to_string(), Some(formats::ClaimValue::Bool(false)))
-            .is_ok());
-        assert!(pkix
-            .add_claim_by_name("key_expiry".to_string(), Some(formats::ClaimValue::Time(1700000000)))
-            .is_ok());
-        assert!(pkix
-            .add_claim_by_name("key_device_bound".to_string(), Some(formats::ClaimValue::Bool(true)))
-            .is_ok());
+        assert!(
+            pkix.add_claim_by_name("key_extractable".to_string(), Some(formats::ClaimValue::Bool(false)))
+                .is_ok()
+        );
+        assert!(
+            pkix.add_claim_by_name("key_expiry".to_string(), Some(formats::ClaimValue::Time(1700000000)))
+                .is_ok()
+        );
+        assert!(
+            pkix.add_claim_by_name("key_device_bound".to_string(), Some(formats::ClaimValue::Bool(true)))
+                .is_ok()
+        );
     }
 
     #[test]

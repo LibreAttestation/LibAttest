@@ -138,6 +138,22 @@ fn import_seed_and_full_key_for_every_algorithm() {
         let a = SigningKey::import(alg, &[7; 32]).unwrap();
         let b = SigningKey::import(alg, &[7; 32]).unwrap();
         assert_eq!(a.subject_public_key_info_der().unwrap(), b.subject_public_key_info_der().unwrap());
+        let message = b"ML-DSA public-key verification";
+        let signature = a.sign(message).unwrap();
+        let public_key = PublicKey::from_spki_der(&a.subject_public_key_info_der().unwrap()).unwrap();
+        public_key.verify(&a.algorithm_identifier_der(), message, &signature).unwrap();
+        let mut tampered_message = message.to_vec();
+        tampered_message[0] ^= 1;
+        assert_eq!(
+            public_key.verify(&a.algorithm_identifier_der(), &tampered_message, &signature),
+            Err(CryptoError::InvalidSignature)
+        );
+        let wrong_key = SigningKey::import(alg, &[8; 32]).unwrap();
+        let wrong_public_key = PublicKey::from_spki_der(&wrong_key.subject_public_key_info_der().unwrap()).unwrap();
+        assert_eq!(
+            wrong_public_key.verify(&a.algorithm_identifier_der(), message, &signature),
+            Err(CryptoError::InvalidSignature)
+        );
         assert!(SigningKey::import(alg, &[1; 31]).is_err());
         assert_eq!(a.sign(b"m").unwrap().len(), full.sign(b"m").unwrap().len());
     }
@@ -195,6 +211,14 @@ fn rustcrypto_profiles_round_trip_and_verify() {
         let signature = key.sign(message).unwrap();
         let algorithm_identifier = spki::AlgorithmIdentifierOwned::from_der(&key.algorithm_identifier_der()).unwrap();
         assert_eq!(algorithm_identifier.oid.to_string(), alg.oid());
+        let public_key = PublicKey::from_spki_der(&public_key_der).unwrap();
+        public_key.verify(&key.algorithm_identifier_der(), message, &signature).unwrap();
+        let mut tampered_message = message.to_vec();
+        tampered_message[0] ^= 1;
+        assert_eq!(
+            public_key.verify(&key.algorithm_identifier_der(), &tampered_message, &signature),
+            Err(CryptoError::InvalidSignature)
+        );
 
         if let SigningAlg::RsaPss(_) = alg {
             let public_key = rsa::RsaPublicKey::from_public_key_der(&public_key_der).unwrap();
@@ -230,6 +254,28 @@ fn rustcrypto_profiles_round_trip_and_verify() {
             assert!(algorithm_identifier.parameters.is_none());
         }
     }
+}
+
+#[test]
+fn public_key_verification_rejects_wrong_keys_and_reports_unsupported_algorithms() {
+    let message = b"public-key verification error handling";
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    let wrong_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    let signature = key.sign(message).unwrap();
+    let public_key = PublicKey::from_spki_der(&key.subject_public_key_info_der().unwrap()).unwrap();
+    let wrong_public_key = PublicKey::from_spki_der(&wrong_key.subject_public_key_info_der().unwrap()).unwrap();
+    let algorithm_identifier = key.algorithm_identifier_der();
+    assert_eq!(
+        wrong_public_key.verify(&algorithm_identifier, message, &signature),
+        Err(CryptoError::InvalidSignature)
+    );
+
+    let mut unsupported_algorithm = spki::AlgorithmIdentifierOwned::from_der(&algorithm_identifier).unwrap();
+    unsupported_algorithm.oid = ObjectIdentifier::new_unwrap("1.2.3.4");
+    assert_eq!(
+        public_key.verify(&unsupported_algorithm.to_der().unwrap(), message, &signature),
+        Err(CryptoError::UnsupportedSignatureAlgorithm("1.2.3.4".into()))
+    );
 }
 
 #[test]

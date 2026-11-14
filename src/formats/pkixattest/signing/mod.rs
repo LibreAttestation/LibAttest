@@ -136,7 +136,9 @@ impl SignedEvidence {
             certificate.check_matches_signer(key)?;
             for previous in &self.leaves {
                 if !previous.subject_matches(certificate)? {
-                    return Err(SigningError::Pkix(PkixAttestErrorCode::MultipleAKCertificateDNsMustMatch));
+                    return Err(SigningError::Pkix(
+                        PkixAttestErrorCode::MultipleAKCertificateDNsMustMatch,
+                    ));
                 }
             }
         }
@@ -163,7 +165,11 @@ impl SignedEvidence {
         if signature_value.is_empty() {
             return Err(SigningError::EmptySignature);
         }
-        let sid = asn1::SignerIdentifier::new(key_id.map(OctetString::from_slice), subject_public_key_info, certificate);
+        let sid = asn1::SignerIdentifier::new(
+            key_id.map(OctetString::from_slice),
+            subject_public_key_info,
+            certificate,
+        );
         let block = asn1::SignatureBlock::new(sid, algorithm, OctetString::from(signature_value));
 
         let mut signatures = self.signatures.clone();

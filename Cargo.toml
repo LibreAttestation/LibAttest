@@ -5,7 +5,9 @@ edition = "2024"
 rust-version = "1.88"
 
 [dependencies]
+bouncycastle-base64 = { path = "../../bouncycastle/bc-rust/crypto/base64" }
 bouncycastle-core = { path = "../../bouncycastle/bc-rust/crypto/core" }
+bouncycastle-hex = { path = "../../bouncycastle/bc-rust/crypto/hex" }
 bouncycastle-mldsa = { path = "../../bouncycastle/bc-rust/crypto/mldsa" }
 bouncycastle-rng = { path = "../../bouncycastle/bc-rust/crypto/rng" }
 der = { version = "0.7.9", features = ["alloc", "pem"] }
@@ -22,7 +24,7 @@ signature = "2.2.0"
 x509-cert = { version = "0.2.5", default-features = false, features = ["std", "pem"] }
 clap = { version = "4.5.48", features = ["derive"] }
 rasn = { version = "0.27.3"}
-base64 = { version = "0.22.1"}
+base64 = { version = "0.22.1"} #TODO: remove this and use exclusively bouncycastle-base64
 rasn-pkix = "0.27.3"
 serde_json = "1.0.145"
 serde = { version = "1.0.228", features = ["derive"] }

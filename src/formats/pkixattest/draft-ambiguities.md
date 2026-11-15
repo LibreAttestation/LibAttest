@@ -6,6 +6,12 @@ It distinguishes potentially unclear wording from choices the draft already
 permits; it does not treat an implementation policy choice as a specification
 defect.
 
+## Are bare signing keys allowed?
+
+Is there any good reason to support bare verification keys (ie not in a certificate)?
+Parsing would get a lot simpler if we just banned those.
+
+
 ## `keyId` resolution when another identifier is present
 
 Section 5 permits a signer identifier containing a certificate, `subjectPublicKeyInfo`

@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, HashSet};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
+use bouncycastle_base64 as base64;
+use bouncycastle_hex as hex;
+
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Utf8String};
+
 
 use crate::crypto::path::{PathValidationOptions, validate_path};
 use crate::crypto::{Certificate, CryptoError, PublicKey};
@@ -21,19 +23,13 @@ pub(super) struct AkCertificate {
     pub public_key: PublicKey,
 }
 
-/// A pinned AK public key supplied out of band. A signer using it is trusted without a path.
-pub(super) struct AkKey {
-    pub spki_der: Vec<u8>,
-    pub public_key: PublicKey,
-}
-
 /// Everything the caller configured to decide trust.
-pub(super) struct TrustInputs<'a> {
+pub(super) struct TrustedCerts<'a> {
     pub trust_anchors: &'a [Certificate],
     pub ak_certificates: &'a [AkCertificate],
-    pub ak_keys: &'a [AkKey],
 }
 
+// TODO: why is this necessary?
 enum KeySource<'a> {
     Owned(PublicKey),
     Borrowed(&'a PublicKey),
@@ -48,7 +44,7 @@ impl KeySource<'_> {
     }
 }
 
-pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verification_time: u64) -> VerificationReport {
+pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustedCerts<'_>, verification_time: u64) -> VerificationReport {
     let mut signatures = Vec::with_capacity(parsed.evidence.signatures.len());
     let mut failures = Vec::new();
     let mut warnings = Vec::new();
@@ -69,8 +65,9 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
         }
     }
 
-    for (index, block) in parsed.evidence.signatures.iter().enumerate() {
-        let algorithm_der = match rasn::der::encode(&block.signature_algorithm) {
+    // Process the signature blocks one at a time.
+    for (index, sig_block) in parsed.evidence.signatures.iter().enumerate() {
+        let algorithm_der = match rasn::der::encode(&sig_block.signature_algorithm) {
             Ok(der) => der,
             Err(error) => {
                 failures.push(FailReason::Malformed(format!(
@@ -91,7 +88,8 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
         let mut errors = Vec::new();
         let mut path_subjects = Vec::new();
 
-        let embedded_certificate = if let Some(certificate) = &block.sid.certificate {
+        // Try verifying first with the certificate embedded in the signature block.
+        let embedded_certificate = if let Some(certificate) = &sig_block.sid.certificate {
             match rasn::der::encode(certificate)
                 .map_err(|error| error.to_string())
                 .and_then(|der| Certificate::from_der(&der).map_err(|error| error.to_string()))
@@ -117,7 +115,7 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
             None
         };
 
-        let sid_spki_der = match block.sid.subject_public_key_info.as_ref() {
+        let sid_spki_der = match sig_block.sid.subject_public_key_info.as_ref() {
             Some(spki) => match rasn::der::encode(spki) {
                 Ok(der) => Some(der),
                 Err(error) => {
@@ -125,7 +123,7 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
                     failures.push(FailReason::Malformed(format!("signer SPKI in block {index}: {error}")));
                     signatures.push(SignatureReport {
                         index,
-                        signer: signer_description(&block.sid, embedded_certificate.as_ref()),
+                        signer: signer_description(&sig_block.sid, embedded_certificate.as_ref()),
                         algorithm,
                         status: SignatureStatus::Invalid,
                         path_subjects,
@@ -147,7 +145,7 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
                         &mut signatures,
                         &mut failures,
                         index,
-                        signer_description(&block.sid, Some(&certificate)),
+                        signer_description(&sig_block.sid, Some(&certificate)),
                         algorithm,
                         error.to_string(),
                     );
@@ -208,7 +206,7 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
                     Err(error) if is_unsupported(&error) => {
                         signatures.push(SignatureReport {
                             index,
-                            signer: signer_description(&block.sid, None),
+                            signer: signer_description(&sig_block.sid, None),
                             algorithm,
                             status: SignatureStatus::Unsupported,
                             path_subjects,
@@ -221,7 +219,7 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
                             &mut signatures,
                             &mut failures,
                             index,
-                            signer_description(&block.sid, None),
+                            signer_description(&sig_block.sid, None),
                             algorithm,
                             error.to_string(),
                         );
@@ -229,18 +227,16 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
                     }
                 }
             }
-        } else if let Some(key_id) = &block.sid.key_id {
-            // A keyId is opaque: the signer is whichever configured AK certificate or AK key
-            // verifies the signature.
+        } else if let Some(key_id) = &sig_block.sid.key_id {
+            // A keyId is opaque: the signer is whichever configured AK certificate verifies the signature.
             let candidates = trust
                 .ak_certificates
                 .iter()
-                .map(|ak| (Some(&ak.certificate), &ak.public_key, &ak.spki_der))
-                .chain(trust.ak_keys.iter().map(|ak| (None, &ak.public_key, &ak.spki_der)));
+                .map(|ak| (Some(&ak.certificate), &ak.public_key, &ak.spki_der));
             let mut found = None;
             for (candidate_certificate, public_key, candidate_spki) in candidates {
                 if public_key
-                    .verify(&algorithm_der, parsed.tbs_der(), block.signature_value.as_ref())
+                    .verify(&algorithm_der, parsed.tbs_der(), sig_block.signature_value.as_ref())
                     .is_ok()
                 {
                     found = Some((candidate_certificate.cloned(), public_key, candidate_spki.clone()));
@@ -251,14 +247,14 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
                 failures.push(FailReason::UnverifiableKeyId(index));
                 signatures.push(SignatureReport {
                     index,
-                    signer: Some(format!("keyId:{}", hex(key_id.as_ref()))),
+                    signer: Some(format!("keyId:{}", hex::encode(key_id.as_ref()))),
                     algorithm,
                     status: SignatureStatus::Unverifiable,
                     path_subjects,
-                    errors: vec![if trust.ak_certificates.is_empty() && trust.ak_keys.is_empty() {
-                        "no AK certificate or AK key is configured for this keyId-only signer".into()
+                    errors: vec![if trust.ak_certificates.is_empty() {
+                        "no AK certificate is configured for this keyId-only signer".into()
                     } else {
-                        "no configured AK certificate or AK key verifies this keyId-only signature".into()
+                        "no configured AK certificate verifies this keyId-only signature".into()
                     }],
                 });
                 continue;
@@ -280,11 +276,11 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
             continue;
         };
 
-        let signer = signer_description(&block.sid, certificate.as_ref());
+        let signer = signer_description(&sig_block.sid, certificate.as_ref());
         if !signature_checked {
             match key_source
                 .public_key()
-                .verify(&algorithm_der, parsed.tbs_der(), block.signature_value.as_ref())
+                .verify(&algorithm_der, parsed.tbs_der(), sig_block.signature_value.as_ref())
             {
                 Err(error) if is_unsupported(&error) => {
                     signatures.push(SignatureReport {
@@ -312,19 +308,7 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
             }
         }
 
-        let pinned = trust.ak_keys.iter().any(|ak_key| ak_key.spki_der == spki_der);
         let Some(certificate) = certificate else {
-            if pinned {
-                verified_spkis.push(spki_der);
-                signatures.push(SignatureReport {
-                    index,
-                    signer,
-                    algorithm,
-                    status: SignatureStatus::Valid,
-                    path_subjects,
-                    errors,
-                });
-            } else {
                 failures.push(FailReason::Untrusted {
                     signature: index,
                     reason: "public key is not a configured AK key and has no AK certificate".into(),
@@ -337,7 +321,6 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
                     path_subjects,
                     errors: vec!["public key is not trusted".into()],
                 });
-            }
             continue;
         };
 
@@ -361,18 +344,6 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
             });
             continue;
         }
-        if pinned {
-            verified_spkis.push(spki_der);
-            signatures.push(SignatureReport {
-                index,
-                signer,
-                algorithm,
-                status: SignatureStatus::Valid,
-                path_subjects,
-                errors,
-            });
-            continue;
-        }
 
         let path_options = PathValidationOptions {
             time: verification_time,
@@ -385,7 +356,7 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
         };
         let path_result = if anchors.is_empty() {
             // Still validate the certificate itself (validity, extensions, EKU) so that the report
-            // explains every problem, but without a trust anchor it can never be trusted.
+            // explains every problem, but without a trust anchor it can never pass.
             validate_path(
                 &certificate,
                 parsed.intermediates(),
@@ -456,6 +427,7 @@ pub(super) fn verify(parsed: &ParsedEvidence, trust: &TrustInputs<'_>, verificat
     }
 }
 
+/// Validate all the required AK certificate properties, according to §3.2. Attestation Key Certificate Chain
 fn validate_ak_certificate(index: usize, certificate: &Certificate, warnings: &mut Vec<String>) -> Result<(), String> {
     let usage = certificate
         .key_usage()
@@ -506,7 +478,7 @@ fn claim_json_value(value_type: &ClaimValueType, value: &Any) -> Result<serde_js
     match value_type {
         ClaimValueType::Bytes => {
             let value = decode_claim::<OctetString>(der)?;
-            Ok(Value::String(BASE64.encode(value.as_ref())))
+            Ok(Value::String(base64::encode(value.as_ref())))
         }
         ClaimValueType::Utf8String => decode_claim::<Utf8String>(der).map(|value| Value::String(value.to_string())),
         ClaimValueType::Bool => decode_claim::<bool>(der).map(Value::Bool),
@@ -521,13 +493,13 @@ fn claim_json_value(value_type: &ClaimValueType, value: &Any) -> Result<serde_js
                 values.0.iter().map(|oid| Value::String(oid.to_string())).collect(),
             ))
         }
-        ClaimValueType::SubjectPublicKeyInfo => Ok(Value::String(BASE64.encode(der))),
+        ClaimValueType::SubjectPublicKeyInfo => Ok(Value::String(base64::encode(der))),
         ClaimValueType::Array => {
             let values = decode_claim::<Vec<Any>>(der)?;
             Ok(Value::Array(
                 values
                     .iter()
-                    .map(|value| Value::String(BASE64.encode(value.as_bytes())))
+                    .map(|value| Value::String(base64::encode(value.as_bytes())))
                     .collect(),
             ))
         }
@@ -558,12 +530,12 @@ fn report_ak_spkis(parsed: &ParsedEvidence, verified_spkis: &[Vec<u8>], warnings
             match decoded {
                 Ok(spki_der) if verified_spkis.iter().any(|verified| *verified == spki_der) => {
                     if matched_der.insert(spki_der.clone()) {
-                        report.matched.push(BASE64.encode(spki_der));
+                        report.matched.push(base64::encode(spki_der));
                     }
                 }
                 Ok(spki_der) => {
                     if unbacked_der.insert(spki_der.clone()) {
-                        report.unbacked.push(BASE64.encode(spki_der));
+                        report.unbacked.push(base64::encode(spki_der));
                     }
                 }
                 Err(error) => warnings.push(format!("ak-spki claim could not be decoded: {error}")),
@@ -593,11 +565,11 @@ fn signer_description(sid: &asn1::SignerIdentifier, certificate: Option<&Certifi
     if let Some(certificate) = certificate {
         Some(certificate.subject_string())
     } else if let Some(key_id) = &sid.key_id {
-        Some(format!("keyId:{}", hex(key_id.as_ref())))
+        Some(format!("keyId:{}", hex::encode(key_id.as_ref())))
     } else if let Some(spki) = &sid.subject_public_key_info {
         rasn::der::encode(spki)
             .ok()
-            .map(|der| format!("spki:{}", BASE64.encode(der)))
+            .map(|der| format!("spki:{}", base64::encode(der)))
     } else {
         None
     }
@@ -633,8 +605,4 @@ fn add_invalid(
         path_subjects: Vec::new(),
         errors: vec![error],
     });
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

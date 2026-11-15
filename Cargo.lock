@@ -117,7 +117,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bouncycastle-base64"
+version = "0.1.3"
+dependencies = [
+ "bouncycastle-core",
+ "bouncycastle-utils",
+]
+
+[[package]]
 name = "bouncycastle-core"
+version = "0.1.3"
+dependencies = [
+ "bouncycastle-utils",
+]
+
+[[package]]
+name = "bouncycastle-hex"
 version = "0.1.3"
 dependencies = [
  "bouncycastle-utils",
@@ -592,7 +607,9 @@ name = "libattest"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bouncycastle-base64",
  "bouncycastle-core",
+ "bouncycastle-hex",
  "bouncycastle-mldsa",
  "bouncycastle-rng",
  "chrono",

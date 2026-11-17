@@ -14,14 +14,12 @@ mod mldsa;
 pub mod path;
 mod rustcrypto;
 mod verify;
-mod x509;
-
+pub mod x509;
 pub use verify::PublicKey;
-pub use x509::{
-    Certificate, create_csr, create_test_ca_certificate, issue_certificate, parse_certificates, public_key_spki_der,
-};
 
 use std::fmt;
+
+use x509::Certificate;
 
 /// A supported signature algorithm. ML-DSA is used in its randomized pure form with an empty context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -160,8 +160,18 @@ name = "bouncycastle-mldsa"
 version = "0.1.3"
 dependencies = [
  "bouncycastle-core",
+ "bouncycastle-mldsa-common",
  "bouncycastle-rng",
  "bouncycastle-sha2",
+ "bouncycastle-sha3",
+ "bouncycastle-utils",
+]
+
+[[package]]
+name = "bouncycastle-mldsa-common"
+version = "0.1.3"
+dependencies = [
+ "bouncycastle-core",
  "bouncycastle-sha3",
  "bouncycastle-utils",
 ]
@@ -612,6 +622,7 @@ dependencies = [
  "bouncycastle-hex",
  "bouncycastle-mldsa",
  "bouncycastle-rng",
+ "bouncycastle-utils",
  "chrono",
  "clap",
  "der",

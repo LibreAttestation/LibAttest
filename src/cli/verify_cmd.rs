@@ -12,19 +12,20 @@ use attest::verifier::{ResultEncoding, Verifier};
 use super::OutputEncoding;
 
 /// Files that configure trust. `--ak-key` excludes the other two; clap enforces that.
-pub(super) struct CertFiles<'a> {
-    pub ca_certs: &'a [String],
+pub(super) struct TrustedKeyFiles<'a> {
+    pub ak_keys: &'a [String],
     pub ak_certs: &'a [String],
+    pub ca_certs: &'a [String],
 }
 
 pub(super) fn run(
     input_file: Option<&str>,
     format: Option<SupportedFormat>,
-    trust: &CertFiles<'_>,
+    trust_files: &TrustedKeyFiles<'_>,
     verification_time: Option<u64>,
     verbose: bool,
 ) -> i32 {
-    match run_inner(input_file, format, trust, verification_time, verbose) {
+    match run_inner(input_file, format, trust_files, verification_time, verbose) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("Error: {error}");
@@ -36,7 +37,7 @@ pub(super) fn run(
 fn run_inner(
     input_file: Option<&str>,
     format: Option<SupportedFormat>,
-    trust: &CertFiles<'_>,
+    trust_files: &TrustedKeyFiles<'_>,
     verification_time: Option<u64>,
     verbose: bool,
 ) -> Result<i32, String> {
@@ -56,16 +57,27 @@ fn run_inner(
     }
     let mut verifier = Verifier::new(input, format).map_err(|error| error.to_string())?;
 
-    let ca_certs = read_certificates(trust.ca_certs, "CA certificates")?;
-    let ca_count = ca_certs.len();
-    verifier
-        .add_trust_anchors(ca_certs)
-        .map_err(|error| format!("--ca-certs: {error}"))?;
-    let ak_certs = read_certificates(trust.ak_certs, "AK certificates")?;
+    // Read bare ak key files
+    for path in trust_files.ak_keys {
+        let key = fs::read(path).map_err(|error| format!("cannot read AK public key {path}: {error}"))?;
+        verifier
+            .add_ak_key(key)
+            .map_err(|error| format!("--ak-key {path}: {error}"))?;
+    }
+    // Read AK certificate files
+    let ak_certs = read_certificates(trust_files.ak_certs, "AK certificates")?;
     let ak_cert_count = ak_certs.len();
     verifier
         .add_ak_certificates(ak_certs)
         .map_err(|error| format!("--ak-cert: {error}"))?;
+    // Read CA certificate files
+    let ca_certs = read_certificates(trust_files.ca_certs, "CA certificates")?;
+    let ca_count = ca_certs.len();
+    verifier
+        .add_trust_anchors(ca_certs)
+        .map_err(|error| format!("--ca-certs: {error}"))?;
+
+    // Parse the verification at time
     if let Some(time) = verification_time {
         verifier.set_verification_time(time);
     }
@@ -76,11 +88,11 @@ fn run_inner(
         );
     }
 
-    let report = verifier.verify();
+    let (passed, report) = verifier.verify();
     if verbose {
         eprintln!(
             "Verification result: {}",
-            if report.passed() { "passed" } else { "failed" }
+            if passed { "passed" } else { "failed" }
         );
     }
     let output = report
@@ -93,15 +105,15 @@ fn run_inner(
     stdout
         .write_all(b"\n")
         .map_err(|error| format!("cannot write verification report: {error}"))?;
-    Ok(if report.passed() { 0 } else { 1 })
+    Ok(if passed { 0 } else { 1 })
 }
 
 /// Read all the provided certificate files.
-fn read_certificates(paths: &[String], what: &str) -> Result<Vec<crypto::Certificate>, String> {
+fn read_certificates(paths: &[String], what: &str) -> Result<Vec<crypto::x509::Certificate>, String> {
     let mut certificates = Vec::new();
     for path in paths {
         let encoded = fs::read(path).map_err(|error| format!("cannot read {what} {path}: {error}"))?;
-        let parsed = crypto::parse_certificates(&encoded).map_err(|error| format!("{path}: {error}"))?;
+        let parsed = crypto::x509::parse_certificates(&encoded).map_err(|error| format!("{path}: {error}"))?;
         if parsed.is_empty() {
             return Err(format!("{path}: no certificates found"));
         }

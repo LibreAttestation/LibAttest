@@ -18,8 +18,8 @@ use x509_cert::ext::pkix::name::GeneralName;
 use x509_cert::name::Name;
 
 use super::*;
-use crate::crypto::x509::{issue_test_certificate, test_extension};
-use crate::crypto::{Signer, SigningAlg, SigningKey, create_test_ca_certificate};
+use crate::crypto::x509::{create_test_ca_certificate, issue_test_certificate, test_extension};
+use crate::crypto::{Signer, SigningAlg, SigningKey};
 
 struct TestChain {
     root: Certificate,
@@ -45,7 +45,7 @@ fn options(time: u64) -> PathValidationOptions {
 
 fn build_chain(intermediate_path_len: Option<u8>, intermediate_extensions: Vec<Extension>) -> TestChain {
     let root_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let root = create_test_ca_certificate(&root_key, "CN=Path Root", 30).unwrap();
+    let root = create_test_ca_certificate(&root_key, "CN=Path Root").unwrap();
     let intermediate_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
     let intermediate = issue_test_certificate(
         &root,
@@ -141,7 +141,7 @@ fn validates_a_signed_leaf_to_intermediate_to_anchor_path() {
 #[test]
 fn terminates_on_a_loop_in_the_intermediate_set() {
     let a_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let a_root = create_test_ca_certificate(&a_key, "CN=Loop A", 30).unwrap();
+    let a_root = create_test_ca_certificate(&a_key, "CN=Loop A").unwrap();
     let b_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
     let b = issue_test_certificate(
         &a_root,
@@ -178,7 +178,7 @@ fn terminates_on_a_loop_in_the_intermediate_set() {
     )
     .unwrap();
     let unrelated_anchor_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let unrelated_anchor = create_test_ca_certificate(&unrelated_anchor_key, "CN=Unrelated", 30).unwrap();
+    let unrelated_anchor = create_test_ca_certificate(&unrelated_anchor_key, "CN=Unrelated").unwrap();
 
     assert_eq!(
         validate_path(&leaf, &[a_cross, b], &[unrelated_anchor], &options(now()),),
@@ -192,7 +192,7 @@ fn rejects_bad_signatures_expired_certificates_and_over_depth_paths() {
     let leaf = issue_leaf(&chain, "CN=Attestation Key", Vec::new());
 
     let wrong_root_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let wrong_root = create_test_ca_certificate(&wrong_root_key, "CN=Path Root", 30).unwrap();
+    let wrong_root = create_test_ca_certificate(&wrong_root_key, "CN=Path Root").unwrap();
     assert!(matches!(
         validate_path(
             &leaf,
@@ -217,7 +217,7 @@ fn rejects_bad_signatures_expired_certificates_and_over_depth_paths() {
 #[test]
 fn enforces_ca_basic_constraints_key_usage_and_path_length() {
     let root_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let root = create_test_ca_certificate(&root_key, "CN=Path Root", 30).unwrap();
+    let root = create_test_ca_certificate(&root_key, "CN=Path Root").unwrap();
     let intermediate_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
     let intermediate = issue_test_certificate(
         &root,

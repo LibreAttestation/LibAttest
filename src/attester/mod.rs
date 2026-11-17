@@ -1,5 +1,5 @@
 use std::time::{SystemTime, UNIX_EPOCH};
-
+use crate::crypto::x509::Certificate;
 use crate::formats;
 pub use crate::formats::{Claim, ClaimType, ClaimValue};
 
@@ -102,10 +102,6 @@ impl Attester {
         self.add_timestamp = false;
     }
 
-    pub fn set_signing_key(&mut self /*private key*/) {
-        // TODO
-    }
-
     fn add_auto_timestamp(&mut self) {
         if self.add_timestamp
             && !self
@@ -172,8 +168,8 @@ impl Attester {
     pub fn encode_signed_pkix(
         &mut self,
         key: &dyn crate::crypto::Signer,
-        ak_cert: Option<&crate::crypto::Certificate>,
-        ak_cert_chain: Option<&[&crate::crypto::Certificate]>,
+        ak_cert: Option<&Certificate>,
+        ak_cert_chain: Option<&[&Certificate]>,
         key_id: Option<&[u8]>,
     ) -> Result<Vec<u8>, formats::FormatError> {
         let mut signed = self.start_pkix_signing()?;
@@ -250,16 +246,3 @@ impl Attester {
 fn signing_error(error: formats::pkixattest::SigningError) -> formats::FormatError {
     formats::FormatError::EncodingError(error.to_string())
 }
-
-// pub struct PkixAttestElement {
-//     t: pkixattest::Element,
-//     v: Vec<ClaimValue>,
-// }
-
-// impl PkixAttestElement {
-//     pub fn add_claim(&mut self, value: ClaimValue) {
-//         // block recursive PkixAttestElement
-//     }
-// }
-
-// TODO: add tests; possibly hard-code the hsm_sim manual calls and JSON blob.

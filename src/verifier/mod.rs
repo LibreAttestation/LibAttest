@@ -3,18 +3,12 @@ pub mod results;
 
 use std::fmt;
 
-use crate::crypto::{Certificate, CryptoError, PublicKey};
+use crate::crypto::{CryptoError, PublicKey};
 use crate::formats::SupportedFormat;
-use crate::formats::pkixattest::parser::{ParseError, ParsedEvidence, parse_evidence};
+use crate::formats::pkixattest::parser::{ParseError, ParsedPkixEvidence, parse_evidence};
 
 pub use results::{FailReason, ResultEncoding, SignatureStatus, VerificationReport};
-
-pub struct Verifier {
-    parsed: ParsedEvidence,
-    trust_anchors: Vec<Certificate>,
-    ak_certificates: Vec<pkixattest::AkCertificate>,
-    verification_time: u64,
-}
+use crate::crypto::x509::{public_key_spki_der, Certificate, TrustedKeysAndCerts, SubjectPublicKey};
 
 #[derive(Debug)]
 pub enum VerifierError {
@@ -39,6 +33,42 @@ impl fmt::Display for VerifierError {
 
 impl std::error::Error for VerifierError {}
 
+enum ParsedEvidence {
+    PkixAttest(ParsedPkixEvidence),
+}
+
+/// Callback for externally resolving a `keyId` to an AK raw public key or certificate.
+///
+/// Called with the raw bytes of the `keyId` (format left up to callee to interpret).
+///
+/// Return `(Some(key), _)` and/or `(_, Some(certificate))` for a key ID you recognise, or
+/// `(None, None)` for one you do not.
+///
+/// * A returned certificate is used only to obtain the public key and to name the signer in the
+///   report.
+///
+/// # 🚨 Security Considerations 🚨
+///
+/// * **Whatever the callback returns is trusted unconditionally as a trust anchor.**
+/// The key (or the public key of
+///   the certificate) is treated as an explicitly trusted AK: no path building or validation is
+///   performed, and KU/EKU of a returned certificate are not checked. The callback is therefore
+///   the place to enforce your own policy, for example looking the key ID up in a database of
+///   enrolled devices. Never return a key merely because the Evidence asked for it.
+/// * The `keyId` is attacker-controlled input; treat it as untrusted data when looking it up.
+/// * If both a key and a certificate are returned, their public keys must be identical, otherwise
+///   undefined behavior may occur.
+pub type KeyIdResolver = dyn Fn(&[u8]) -> (Option<PublicKey>, Option<Certificate>);
+
+pub struct Verifier {
+    evidence: ParsedEvidence,
+    ak_keys: Vec<SubjectPublicKey>,
+    ak_certificates: Vec<Certificate>,
+    trust_anchors: Vec<Certificate>,
+    key_id_resolver: Option<Box<KeyIdResolver>>,
+    verification_time: u64,
+}
+
 impl Verifier {
     /// Parse one PkixAttest Evidence value. With no format provided, PkixAttest is assumed; no
     /// format sniffing or fallback parser is attempted.
@@ -48,11 +78,45 @@ impl Verifier {
         }
         let parsed = parse_evidence(&bytes).map_err(VerifierError::Parse)?;
         Ok(Self {
-            parsed,
-            trust_anchors: Vec::new(),
+            evidence: ParsedEvidence::PkixAttest(parsed),
+            ak_keys: Vec::new(),
             ak_certificates: Vec::new(),
+            trust_anchors: Vec::new(),
+            key_id_resolver: None,
             verification_time: now_unix_seconds(),
         })
+    }
+
+    /// Pins a bare AK public key (DER SubjectPublicKeyInfo or PEM `PUBLIC KEY`; certificates are
+    /// rejected). A signer using this key is trusted without path validation, whether the Evidence
+    /// identifies it by keyId, by SPKI or by a certificate for the key (whose KU/EKU are still
+    /// checked). Cannot be combined with trust anchors or AK certificates.
+    pub fn add_ak_key(&mut self, key: Vec<u8>) -> Result<(), VerifierError> {
+        let spki_der = public_key_spki_der(&key).map_err(VerifierError::InvalidAkKey)?;
+        let public_key = PublicKey::from_spki_der(&spki_der).map_err(VerifierError::InvalidAkKey)?;
+        if !self.ak_keys.iter().any(|existing| existing.spki_der == spki_der) {
+            self.ak_keys.push(SubjectPublicKey { spki_der, public_key });
+        }
+        Ok(())
+    }
+
+    /// Adds AK certificates supplied out of band. A self-signed AK
+    /// certificate is its own trust anchor; any other AK certificate is untrusted unless it chains
+    /// to a certificate added with [`Self::add_trust_anchors`].
+    /// Not necessary for verifying Evidence that carries AK certificates in the Evidence.
+    pub fn add_ak_certificates(&mut self, certificates: Vec<Certificate>) -> Result<(), VerifierError> {
+        for certificate in certificates {
+            // Don't re-add duplicates.
+            if self
+                .ak_certificates
+                .iter()
+                .any(|existing| existing.der() == certificate.der())
+            {
+                continue;
+            }
+            self.ak_certificates.push(certificate.clone());
+        }
+        Ok(())
     }
 
     /// Adds CA certificates used for path building. Every certificate is accepted as a trust anchor
@@ -71,51 +135,42 @@ impl Verifier {
         Ok(())
     }
 
-    /// Adds AK certificates supplied out of band. A self-signed AK
-    /// certificate is its own trust anchor; any other AK certificate is untrusted unless it chains
-    /// to a certificate added with [`Self::add_trust_anchors`].
-    /// Not necessary for verifying Evidence that carries AK certificates in the Evidence.
-    pub fn add_ak_certificates(&mut self, certificates: Vec<Certificate>) -> Result<(), VerifierError> {
-        for certificate in certificates {
-            if self
-                .ak_certificates
-                .iter()
-                .any(|existing| existing.certificate.der() == certificate.der())
-            {
-                continue;
-            }
-            let spki_der = certificate
-                .subject_public_key_info_der()
-                .map_err(VerifierError::InvalidAkCertificate)?;
-            let public_key = PublicKey::from_spki_der(&spki_der).map_err(VerifierError::InvalidAkCertificate)?;
-            self.ak_certificates.push(pkixattest::AkCertificate {
-                certificate,
-                spki_der,
-                public_key,
-            });
-        }
-        Ok(())
+    /// Installs a [`KeyIdResolver`] used for SignatureBlocks that identify their signer only by
+    /// `keyId`. Without one, such blocks are reported as malformed. Replaces any previous resolver.
+    /// See [`KeyIdResolver`] for the trust implications: **returned keys are trusted as-is**.
+    pub fn set_key_id_resolver<F>(&mut self, resolver: F)
+    where
+        F: Fn(&[u8]) -> (Option<PublicKey>, Option<Certificate>) + 'static,
+    {
+        self.key_id_resolver = Some(Box::new(resolver));
     }
 
     pub fn set_verification_time(&mut self, unix_seconds: u64) {
         self.verification_time = unix_seconds;
     }
 
-    pub fn verify(&self) -> VerificationReport {
-        pkixattest::verify(
-            &self.parsed,
-            &pkixattest::TrustedCerts {
-                trust_anchors: &self.trust_anchors,
-                ak_certificates: &self.ak_certificates,
-            },
-            self.verification_time,
-        )
-    }
+    pub fn verify(&self) -> (bool, VerificationReport) {
+        match &self.evidence {
+            ParsedEvidence::PkixAttest(pkix_evidence) => {
+                let (verified, signature_reports) = pkixattest::verify_v2(
+                    &pkix_evidence,
+                    &TrustedKeysAndCerts {
+                        ak_keys: &self.ak_keys,
+                        ak_certificates: &self.ak_certificates,
+                        trust_anchors: &self.trust_anchors,
+                    },
+                    self.key_id_resolver.as_deref(),
+                    self.verification_time,
+                );
 
-    pub fn get_results(&self, encoding: ResultEncoding) -> Result<Vec<u8>, VerifierError> {
-        self.verify()
-            .encode(encoding)
-            .map_err(|error| VerifierError::ResultEncoding(error.to_string()))
+                (verified, VerificationReport {
+                    success: verified,
+                    signatures: signature_reports,
+                })
+            }
+        }
+
+
     }
 }
 

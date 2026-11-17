@@ -52,12 +52,19 @@ enum PublicKeyBackend {
 }
 
 /// A backend-independent public key for verifying supported signature algorithms.
+// TODO don't need both this and [crate::x509::SubjectPublicKey]
 pub struct PublicKey {
     algorithm: SigningAlg,
     backend: PublicKeyBackend,
+    spki_der: Vec<u8>,
 }
 
 impl PublicKey {
+    /// The canonical DER `SubjectPublicKeyInfo` this key was parsed from.
+    pub fn spki_der(&self) -> &[u8] {
+        &self.spki_der
+    }
+
     /// Parse exactly one canonical DER SubjectPublicKeyInfo.
     pub fn from_spki_der(der: &[u8]) -> Result<Self, CryptoError> {
         let spki = <SubjectPublicKeyInfoOwned as der::Decode>::from_der(der)
@@ -86,7 +93,11 @@ impl PublicKey {
                 PublicKeyBackend::RustCrypto(super::rustcrypto::PublicKey::from_spki_der(algorithm, der)?)
             }
         };
-        Ok(Self { algorithm, backend })
+        Ok(Self {
+            algorithm,
+            backend,
+            spki_der: der.to_vec(),
+        })
     }
 
     /// Verify a message using a DER `AlgorithmIdentifier` and a raw signature value.

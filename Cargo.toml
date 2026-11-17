@@ -10,6 +10,7 @@ bouncycastle-core = { path = "../../bouncycastle/bc-rust/crypto/core" }
 bouncycastle-hex = { path = "../../bouncycastle/bc-rust/crypto/hex" }
 bouncycastle-mldsa = { path = "../../bouncycastle/bc-rust/crypto/mldsa" }
 bouncycastle-rng = { path = "../../bouncycastle/bc-rust/crypto/rng" }
+bouncycastle-utils = { path = "../../bouncycastle/bc-rust/crypto/utils" }
 der = { version = "0.7.9", features = ["alloc", "pem"] }
 spki = { version = "0.7.3", features = ["alloc"] }
 pkcs8 = { version = "0.10.2", features = ["alloc"] }

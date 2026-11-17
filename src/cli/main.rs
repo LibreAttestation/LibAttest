@@ -166,11 +166,11 @@ enum Subcommands {
         /// as hexadecimal is hex, otherwise input that decodes as Base64 is Base64, otherwise it is
         /// raw DER. Whitespace in hex or Base64 input is ignored.
         in_file: Option<String>,
-
-        #[arg(long = "ca-certs", value_name = "FILE")]
-        /// Bag of CA certificates (DER, PEM, or a PEM bundle) used for path building; each is accepted
-        /// as a trust anchor for AK certificates from the Evidence or --ak-cert. May be repeated.
-        ca_certs: Vec<String>,
+        
+        #[arg(long = "ak-key", value_name = "FILE", conflicts_with_all = ["ak_cert", "ca_certs"])]
+        /// Bare AK public key (DER SubjectPublicKeyInfo or PEM "PUBLIC KEY"; not a certificate) that
+        /// is trusted as given, without path validation. May be repeated. Where possible, `ak-cert` is preferred.
+        ak_key: Vec<String>,
 
         #[arg(long = "ak-cert", value_name = "FILE")]
         /// AK certificate(s) (DER, PEM, or a PEM bundle) for signers that the Evidence identifies only
@@ -178,6 +178,11 @@ enum Subcommands {
         /// path to --ca-certs); without a path the result is untrusted (exit 1), unless the AK
         /// certificate is self-signed, in which case it is its own trust anchor. May be repeated.
         ak_cert: Vec<String>,
+        
+        #[arg(long = "ca-certs", value_name = "FILE")]
+        /// Bag of CA certificates (DER, PEM, or a PEM bundle) used for path building; each is accepted
+        /// as a trust anchor for AK certificates from the Evidence or --ak-cert. May be repeated.
+        ca_certs: Vec<String>,
 
         #[arg(long, value_name = "TIME", value_parser = verify_cmd::parse_verification_time)]
         /// Verification time (defaults to the current time). Accepts Unix seconds (1794651240),
@@ -338,17 +343,19 @@ fn main() {
         Some(Subcommands::Verify {
             format,
             in_file,
-            ca_certs,
             ak_cert,
+            ca_certs,
+            ak_key,
             at_time,
             verbose,
         }) => {
             let output_code = verify_cmd::run(
                 in_file.as_deref(),
                 map_format(format),
-                &verify_cmd::CertFiles {
-                    ca_certs,
+                &verify_cmd::TrustedKeyFiles {
+                    ak_keys: ak_key,
                     ak_certs: ak_cert,
+                    ca_certs,
                 },
                 *at_time,
                 *verbose,

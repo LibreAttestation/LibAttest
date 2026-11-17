@@ -2,7 +2,9 @@
 
 use super::{CryptoError, Signer, SigningAlg};
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-use bouncycastle_core::traits::{SignaturePrivateKey, SignaturePublicKey, SignatureVerifier, Signer as BcSigner};
+use bouncycastle_core::signature_key::{SigningKey, VerifyingKey};
+use bouncycastle_core::traits::{SignaturePrivateKey, SignaturePublicKey};
+use bouncycastle_rng::DefaultRNG;
 use bouncycastle_mldsa::{
     MLDSA_SEED_LEN, MLDSA44, MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65,
     MLDSA65_PK_LEN, MLDSA65_SK_LEN, MLDSA65PrivateKey, MLDSA65PublicKey, MLDSA87, MLDSA87_PK_LEN, MLDSA87_SK_LEN,
@@ -66,9 +68,9 @@ impl PublicKey {
 
     pub(super) fn verify(&self, message: &[u8], signature: &[u8]) -> Result<(), CryptoError> {
         let verified = match &self.0 {
-            PublicInner::MlDsa44(key) => MLDSA44::verify(key, message, Some(&[]), signature),
-            PublicInner::MlDsa65(key) => MLDSA65::verify(key, message, Some(&[]), signature),
-            PublicInner::MlDsa87(key) => MLDSA87::verify(key, message, Some(&[]), signature),
+            PublicInner::MlDsa44(key) => key.verify(message, Some(&[]), signature),
+            PublicInner::MlDsa65(key) => key.verify(message, Some(&[]), signature),
+            PublicInner::MlDsa87(key) => key.verify(message, Some(&[]), signature),
         };
         verified.map_err(|_| CryptoError::InvalidSignature)
     }
@@ -95,9 +97,9 @@ impl Key {
     /// Generate a fresh key using the backend's native key generation.
     pub(super) fn generate(algorithm: SigningAlg) -> Result<Self, CryptoError> {
         let inner = match algorithm {
-            SigningAlg::MlDsa44 => Inner::MlDsa44(MLDSA44::keygen().map_err(|e| key_error(algorithm, e))?.1),
-            SigningAlg::MlDsa65 => Inner::MlDsa65(MLDSA65::keygen().map_err(|e| key_error(algorithm, e))?.1),
-            SigningAlg::MlDsa87 => Inner::MlDsa87(MLDSA87::keygen().map_err(|e| key_error(algorithm, e))?.1),
+            SigningAlg::MlDsa44 => Inner::MlDsa44(MLDSA44::keygen(&mut DefaultRNG::default()).map_err(|e| key_error(algorithm, e))?.1),
+            SigningAlg::MlDsa65 => Inner::MlDsa65(MLDSA65::keygen(&mut DefaultRNG::default()).map_err(|e| key_error(algorithm, e))?.1),
+            SigningAlg::MlDsa87 => Inner::MlDsa87(MLDSA87::keygen(&mut DefaultRNG::default()).map_err(|e| key_error(algorithm, e))?.1),
             _ => return Err(CryptoError::UnsupportedAlgorithmProfile(algorithm)),
         };
         Ok(Self {
@@ -280,13 +282,13 @@ impl Signer for Key {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let failure = |e: &dyn std::fmt::Debug| CryptoError::Signing(format!("{}: {e:?}", self.algorithm()));
         match &self.inner {
-            Inner::MlDsa44(key) => MLDSA44::sign(key, message, Some(&[]))
+            Inner::MlDsa44(key) => key.sign(&mut DefaultRNG::default(), message, Some(&[]))
                 .map(|s| s.to_vec())
                 .map_err(|e| failure(&e)),
-            Inner::MlDsa65(key) => MLDSA65::sign(key, message, Some(&[]))
+            Inner::MlDsa65(key) => key.sign(&mut DefaultRNG::default(), message, Some(&[]))
                 .map(|s| s.to_vec())
                 .map_err(|e| failure(&e)),
-            Inner::MlDsa87(key) => MLDSA87::sign(key, message, Some(&[]))
+            Inner::MlDsa87(key) => key.sign(&mut DefaultRNG::default(), message, Some(&[]))
                 .map(|s| s.to_vec())
                 .map_err(|e| failure(&e)),
         }

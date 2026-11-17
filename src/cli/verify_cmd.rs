@@ -12,20 +12,20 @@ use attest::verifier::{ResultEncoding, Verifier};
 use super::OutputEncoding;
 
 /// Files that configure trust. `--ak-key` excludes the other two; clap enforces that.
-pub(super) struct TrustFiles<'a> {
-    pub ca_certs: &'a [String],
-    pub ak_certs: &'a [String],
+pub(super) struct TrustedKeyFiles<'a> {
     pub ak_keys: &'a [String],
+    pub ak_certs: &'a [String],
+    pub ca_certs: &'a [String],
 }
 
 pub(super) fn run(
     input_file: Option<&str>,
     format: Option<SupportedFormat>,
-    trust: &TrustFiles<'_>,
+    trust_files: &TrustedKeyFiles<'_>,
     verification_time: Option<u64>,
     verbose: bool,
 ) -> i32 {
-    match run_inner(input_file, format, trust, verification_time, verbose) {
+    match run_inner(input_file, format, trust_files, verification_time, verbose) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("Error: {error}");
@@ -37,7 +37,7 @@ pub(super) fn run(
 fn run_inner(
     input_file: Option<&str>,
     format: Option<SupportedFormat>,
-    trust: &TrustFiles<'_>,
+    trust_files: &TrustedKeyFiles<'_>,
     verification_time: Option<u64>,
     verbose: bool,
 ) -> Result<i32, String> {
@@ -51,44 +51,48 @@ fn run_inner(
             input
         }
     };
-    let (input, input_encoding) = sniff_input(input);
+    let (input, input_encoding) = sniff_encoding_and_decode(input);
     if verbose {
-        eprintln!("Evidence input detected as {input_encoding:?}");
+        eprintln!("Input encoding detected as {input_encoding:?}");
     }
     let mut verifier = Verifier::new(input, format).map_err(|error| error.to_string())?;
 
-    let ca_certs = read_certificates(trust.ca_certs, "CA certificates")?;
-    let ca_count = ca_certs.len();
-    verifier
-        .add_trust_anchors(ca_certs)
-        .map_err(|error| format!("--ca-certs: {error}"))?;
-    let ak_certs = read_certificates(trust.ak_certs, "AK certificates")?;
-    let ak_cert_count = ak_certs.len();
-    verifier
-        .add_ak_certificates(ak_certs)
-        .map_err(|error| format!("--ak-cert: {error}"))?;
-    for path in trust.ak_keys {
+    // Read bare ak key files
+    for path in trust_files.ak_keys {
         let key = fs::read(path).map_err(|error| format!("cannot read AK public key {path}: {error}"))?;
         verifier
             .add_ak_key(key)
             .map_err(|error| format!("--ak-key {path}: {error}"))?;
     }
+    // Read AK certificate files
+    let ak_certs = read_certificates(trust_files.ak_certs, "AK certificates")?;
+    let ak_cert_count = ak_certs.len();
+    verifier
+        .add_ak_certificates(ak_certs)
+        .map_err(|error| format!("--ak-cert: {error}"))?;
+    // Read CA certificate files
+    let ca_certs = read_certificates(trust_files.ca_certs, "CA certificates")?;
+    let ca_count = ca_certs.len();
+    verifier
+        .add_trust_anchors(ca_certs)
+        .map_err(|error| format!("--ca-certs: {error}"))?;
+
+    // Parse the verification at time
     if let Some(time) = verification_time {
         verifier.set_verification_time(time);
     }
     if verbose {
         eprintln!(
-            "Parsed PkixAttest Evidence; loaded {ca_count} CA certificates, {ak_cert_count} AK \
-             certificates and {} pinned AK keys",
-            trust.ak_keys.len()
+            "Parsed PkixAttest Evidence; loaded  {ak_cert_count} AK \
+             certificates, and {ca_count} CA certificates",
         );
     }
 
-    let report = verifier.verify();
+    let (passed, report) = verifier.verify();
     if verbose {
         eprintln!(
             "Verification result: {}",
-            if report.passed() { "passed" } else { "failed" }
+            if passed { "passed" } else { "failed" }
         );
     }
     let output = report
@@ -101,14 +105,15 @@ fn run_inner(
     stdout
         .write_all(b"\n")
         .map_err(|error| format!("cannot write verification report: {error}"))?;
-    Ok(if report.passed() { 0 } else { 1 })
+    Ok(if passed { 0 } else { 1 })
 }
 
-fn read_certificates(paths: &[String], what: &str) -> Result<Vec<crypto::Certificate>, String> {
+/// Read all the provided certificate files.
+fn read_certificates(paths: &[String], what: &str) -> Result<Vec<crypto::x509::Certificate>, String> {
     let mut certificates = Vec::new();
     for path in paths {
         let encoded = fs::read(path).map_err(|error| format!("cannot read {what} {path}: {error}"))?;
-        let parsed = crypto::parse_certificates(&encoded).map_err(|error| format!("{path}: {error}"))?;
+        let parsed = crypto::x509::parse_certificates(&encoded).map_err(|error| format!("{path}: {error}"))?;
         if parsed.is_empty() {
             return Err(format!("{path}: no certificates found"));
         }
@@ -177,10 +182,11 @@ fn parse_certificate_time(value: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(&full, "%Y%m%d%H%M%S").ok()
 }
 
-/// Detects the input encoding: text that decodes as hexadecimal is hex, otherwise text that
-/// decodes as standard Base64 is Base64, otherwise the bytes are used as they are. ASCII
-/// whitespace (such as a trailing newline or line wrapping) is ignored when decoding text.
-fn sniff_input(input: Vec<u8>) -> (Vec<u8>, OutputEncoding) {
+/// Attempt to decode the input as:
+/// * hex
+/// * base64
+/// * else return as raw
+fn sniff_encoding_and_decode(input: Vec<u8>) -> (Vec<u8>, OutputEncoding) {
     let text: Vec<u8> = input.iter().copied().filter(|byte| !byte.is_ascii_whitespace()).collect();
     if let Some(decoded) = std::str::from_utf8(&text).ok().and_then(decode_hex) {
         return (decoded, OutputEncoding::Hex);
@@ -212,16 +218,16 @@ mod tests {
 
     #[test]
     fn hex_input_is_decoded() {
-        let (bytes, encoding) = sniff_input(b"3003020101\n".to_vec());
+        let (bytes, encoding) = sniff_encoding_and_decode(b"3003020101\n".to_vec());
         assert_eq!(bytes, DER);
         assert!(matches!(encoding, OutputEncoding::Hex));
-        let (bytes, _) = sniff_input(b"30030201 01".to_vec());
+        let (bytes, _) = sniff_encoding_and_decode(b"30030201 01".to_vec());
         assert_eq!(bytes, DER);
     }
 
     #[test]
     fn base64_input_is_decoded() {
-        let (bytes, encoding) = sniff_input(b"MAMCAQE=\n".to_vec());
+        let (bytes, encoding) = sniff_encoding_and_decode(b"MAMCAQE=\n".to_vec());
         assert_eq!(bytes, DER);
         assert!(matches!(encoding, OutputEncoding::Base64));
     }
@@ -229,7 +235,7 @@ mod tests {
     #[test]
     fn hex_is_preferred_over_base64() {
         // "abcd" is valid as both; hex wins.
-        let (bytes, encoding) = sniff_input(b"abcd".to_vec());
+        let (bytes, encoding) = sniff_encoding_and_decode(b"abcd".to_vec());
         assert_eq!(bytes, [0xab, 0xcd]);
         assert!(matches!(encoding, OutputEncoding::Hex));
     }
@@ -281,10 +287,10 @@ mod tests {
 
     #[test]
     fn anything_else_is_raw() {
-        let (bytes, encoding) = sniff_input(DER.to_vec());
+        let (bytes, encoding) = sniff_encoding_and_decode(DER.to_vec());
         assert_eq!(bytes, DER);
         assert!(matches!(encoding, OutputEncoding::Raw));
-        let (bytes, encoding) = sniff_input(Vec::new());
+        let (bytes, encoding) = sniff_encoding_and_decode(Vec::new());
         assert!(bytes.is_empty());
         assert!(matches!(encoding, OutputEncoding::Raw));
     }

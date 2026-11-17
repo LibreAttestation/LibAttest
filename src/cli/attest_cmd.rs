@@ -156,8 +156,8 @@ fn decode_hex_arg(text: &str) -> Result<Vec<u8>, String> {
 
 struct LoadedSigner {
     key: attest::SigningKey,
-    cert: Option<attest::crypto::Certificate>,
-    chain: Vec<attest::crypto::Certificate>,
+    cert: Option<attest::crypto::x509::Certificate>,
+    chain: Vec<attest::crypto::x509::Certificate>,
     key_id: Option<Vec<u8>>,
 }
 
@@ -167,7 +167,7 @@ fn load_signer(spec: &SignerSpec) -> Result<LoadedSigner, String> {
     let cert = match &spec.ak_cert_file {
         Some(path) => {
             let data = fs::read(path).map_err(|e| format!("cannot read AK certificate {path}: {e}"))?;
-            let mut certs = attest::crypto::parse_certificates(&data).map_err(|e| format!("{path}: {e}"))?;
+            let mut certs = attest::crypto::x509::parse_certificates(&data).map_err(|e| format!("{path}: {e}"))?;
             if certs.len() != 1 {
                 return Err(format!("{path}: the AK certificate file must contain exactly one certificate"));
             }
@@ -193,7 +193,7 @@ fn load_signer(spec: &SignerSpec) -> Result<LoadedSigner, String> {
     let mut chain = Vec::new();
     for path in &spec.chain_files {
         let data = fs::read(path).map_err(|e| format!("cannot read certificate chain {path}: {e}"))?;
-        chain.extend(attest::crypto::parse_certificates(&data).map_err(|e| format!("{path}: {e}"))?);
+        chain.extend(attest::crypto::x509::parse_certificates(&data).map_err(|e| format!("{path}: {e}"))?);
     }
     let key_id = spec.key_id.as_deref().map(decode_hex_arg).transpose()?;
     // A certificate that conflicts with its key is rejected here, before anything is signed.
@@ -221,7 +221,7 @@ fn sign_pkix(attester: &mut Attester, opts: &SigningOptions) -> Result<Vec<u8>, 
     let mut signed = attester.start_pkix_signing().map_err(|e| describe_format_error(&e))?;
     for (n, spec) in specs.iter().enumerate() {
         let loaded = load_signer(spec).map_err(|e| format!("signer {}: {e}", n + 1))?;
-        let chain_refs: Vec<&attest::crypto::Certificate> = loaded.chain.iter().collect();
+        let chain_refs: Vec<&attest::crypto::x509::Certificate> = loaded.chain.iter().collect();
         signed
             .sign(
                 &loaded.key,

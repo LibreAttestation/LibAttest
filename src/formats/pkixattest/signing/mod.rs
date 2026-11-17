@@ -8,6 +8,7 @@
 
 use super::{PkixAttestErrorCode, asn1};
 use crate::crypto::{self, CryptoError, ExtensionRequests, KeyUsageBit, Signer};
+use crate::crypto::x509::Certificate as CryptoCertificate;
 use rasn::prelude::OctetString;
 use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
 use std::fmt;
@@ -74,7 +75,7 @@ impl fmt::Display for SigningError {
 
 impl std::error::Error for SigningError {}
 
-fn to_rasn_certificate(certificate: &crypto::Certificate) -> Result<Certificate, SigningError> {
+fn to_rasn_certificate(certificate: &CryptoCertificate) -> Result<Certificate, SigningError> {
     if !super::is_canonical_der::<Certificate>(certificate.der()) {
         return Err(SigningError::InvalidCertificate);
     }
@@ -89,7 +90,7 @@ pub struct SignedEvidence {
     signatures: Vec<asn1::SignatureBlock>,
     intermediates: Vec<Certificate>,
     /// Leaf certificates included in signer identifiers, kept for subject comparison.
-    leaves: Vec<crypto::Certificate>,
+    leaves: Vec<CryptoCertificate>,
 }
 
 impl SignedEvidence {
@@ -125,8 +126,8 @@ impl SignedEvidence {
     pub fn sign(
         &mut self,
         key: &dyn Signer,
-        ak_cert: Option<&crypto::Certificate>,
-        ak_cert_chain: Option<&[&crypto::Certificate]>,
+        ak_cert: Option<&CryptoCertificate>,
+        ak_cert_chain: Option<&[&CryptoCertificate]>,
         key_id: Option<&[u8]>,
     ) -> Result<(), SigningError> {
         if matches!(key_id, Some([])) {

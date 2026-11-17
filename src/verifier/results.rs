@@ -1,16 +1,19 @@
-use std::collections::BTreeMap;
 
 use serde::Serialize;
-use serde_json::Value;
+
+// TODO: go hunting through this file for stuff that's not used.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignatureStatus {
-    Valid,
-    Invalid,
+    /// The success state. All other states represent an error.
+    Ok,
+    Malformed,
     Unsupported,
-    Unverifiable,
-    Untrusted,
+    /// The signature in the SignatureBlock validates under the AK key in the SignatureBlock, but its DN does not match the other signers.
+    SignerIdentityMismatch,
+    /// The signature in the SignatureBlock validates under the AK key in the SignatureBlock, but does not chain to a provided trust anchor.
+    ValidButUntrusted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -36,6 +39,15 @@ pub struct SignatureReport {
     pub errors: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SignatureReportV2 {
+    pub signer: Option<String>,
+    pub trust_anchor: Option<String>,
+    pub algorithm: Option<String>,
+    pub status: SignatureStatus,
+    pub status_msg: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct AkSpkiReport {
     /// Base64 DER SPKIs matched to a successfully verified signer.
@@ -53,25 +65,23 @@ pub enum UnrecognizedReport {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VerificationReport {
-    pub format: String,
-    pub verified: bool,
-    pub signatures: Vec<SignatureReport>,
-    pub ak_spki: AkSpkiReport,
-    pub claims: BTreeMap<String, Vec<Value>>,
-    pub unrecognized: Vec<UnrecognizedReport>,
-    pub warnings: Vec<String>,
-    pub failures: Vec<FailReason>,
+    pub success: bool,
+    pub signatures: Vec<SignatureReportV2>,
+    // TODO: Is it actually useful to try to return these?
+    // pub unrecognized: Vec<UnrecognizedReport>,
+    // pub warnings: Vec<String>,
+    // pub failures: Vec<FailReason>,
 }
 
 impl VerificationReport {
     pub fn passed(&self) -> bool {
-        self.verified
+        self.success
     }
 
     pub fn encode(&self, encoding: ResultEncoding) -> Result<Vec<u8>, serde_json::Error> {
         match encoding {
             ResultEncoding::Json => serde_json::to_vec_pretty(self),
-            ResultEncoding::Bool => Ok(if self.verified {
+            ResultEncoding::Bool => Ok(if self.success {
                 b"true".to_vec()
             } else {
                 b"false".to_vec()

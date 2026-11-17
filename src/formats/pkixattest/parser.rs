@@ -2,22 +2,24 @@ use rasn::prelude::ObjectIdentifier;
 use rasn_pkix::Certificate as RasnCertificate;
 use std::fmt;
 
+use crate::crypto::x509::Certificate;
+
 use super::{KNOWN_CLAIMS, KNOWN_ELEMENTS, asn1};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedEvidence {
+pub struct ParsedPkixEvidence {
     pub evidence: asn1::Evidence,
     tbs_der: Vec<u8>,
     pub unrecognized: Vec<UnrecognizedItem>,
-    intermediates: Vec<crate::crypto::Certificate>,
+    intermediates: Vec<Certificate>,
 }
 
-impl ParsedEvidence {
+impl ParsedPkixEvidence {
     pub fn tbs_der(&self) -> &[u8] {
         &self.tbs_der
     }
 
-    pub fn intermediates(&self) -> &[crate::crypto::Certificate] {
+    pub fn intermediates(&self) -> &[Certificate] {
         &self.intermediates
     }
 }
@@ -59,7 +61,7 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-pub fn parse_evidence(der: &[u8]) -> Result<ParsedEvidence, ParseError> {
+pub fn parse_evidence(der: &[u8]) -> Result<ParsedPkixEvidence, ParseError> {
     let (evidence, remainder) =
         rasn::der::decode_with_remainder::<asn1::Evidence>(der).map_err(|error| ParseError::Der(error.to_string()))?;
     if !remainder.is_empty() {
@@ -79,7 +81,7 @@ pub fn parse_evidence(der: &[u8]) -> Result<ParsedEvidence, ParseError> {
         for (index, certificate) in certificates.iter().enumerate() {
             let certificate_der =
                 rasn::der::encode::<RasnCertificate>(certificate).map_err(|_| ParseError::InvalidCertificate(index))?;
-            let certificate = crate::crypto::Certificate::from_der(&certificate_der)
+            let certificate = Certificate::from_der(&certificate_der)
                 .map_err(|_| ParseError::InvalidCertificate(index))?;
             intermediates.push(certificate);
         }
@@ -102,7 +104,7 @@ pub fn parse_evidence(der: &[u8]) -> Result<ParsedEvidence, ParseError> {
     }
 
     let tbs_der = rasn::der::encode(&evidence.tbs).map_err(|error| ParseError::Der(error.to_string()))?;
-    Ok(ParsedEvidence {
+    Ok(ParsedPkixEvidence {
         evidence,
         tbs_der,
         unrecognized,

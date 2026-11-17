@@ -2,12 +2,12 @@
 //!
 //! The local CA exists for testing only. It keeps no issuance database and is not a production CA.
 
-use super::{CryptoError, ExtensionRequests, KeyUsageBit, Signer, SigningAlg};
+use super::{CryptoError, ExtensionRequests, KeyUsageBit, PublicKey, Signer, SigningAlg};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bouncycastle_core::traits::RNG;
 use bouncycastle_mldsa::{MLDSA44_PK_LEN, MLDSA65_PK_LEN, MLDSA87_PK_LEN};
-use der::asn1::{BitString, ObjectIdentifier, OctetString, SetOfVec};
+use der::asn1::{BitString, ObjectIdentifier, OctetString, SetOfVec, UtcTime};
 use der::flagset::FlagSet;
 use der::{Any, Decode, Encode, Tag, Tagged};
 use pkcs8::DecodePublicKey;
@@ -27,12 +27,30 @@ use x509_cert::request::{CertReq, CertReqInfo, ExtensionReq};
 use x509_cert::serial_number::SerialNumber;
 use x509_cert::time::{Time, Validity};
 
+// TODO: surely these exist in the X.509 library and don't need to be hard-coded here?
 const OID_BASIC_CONSTRAINTS: &str = "2.5.29.19";
 const OID_KEY_USAGE: &str = "2.5.29.15";
 const OID_EXTENDED_KEY_USAGE: &str = "2.5.29.37";
+const OID_SUBJECT_KEY_IDENTIFIER: &str = "2.5.29.14";
+const OID_AUTHORITY_KEY_IDENTIFIER: &str = "2.5.29.35";
 const OID_RSA_ENCRYPTION: &str = "1.2.840.113549.1.1.1";
 const OID_EC_PUBLIC_KEY: &str = "1.2.840.10045.2.1";
 
+/// A pinned AK public key supplied out of band. A signer using it is trusted without a path.
+pub struct SubjectPublicKey {
+    pub spki_der: Vec<u8>,
+    pub public_key: PublicKey,
+}
+
+/// Everything the caller configured to decide trust.
+pub struct TrustedKeysAndCerts<'a> {
+    pub ak_keys: &'a [SubjectPublicKey],
+    /// These are not explicitly trusted TAs, but are provided to facilitate path-building.
+    pub ak_certificates: &'a [Certificate],
+    pub trust_anchors: &'a [Certificate],
+}
+
+// TODO: that's a weird function name
 fn encoding(error: der::Error) -> CryptoError {
     CryptoError::Encoding(error.to_string())
 }
@@ -631,9 +649,13 @@ fn extension<T: Encode>(oid: &str, critical: bool, value: &T) -> Result<Extensio
 
 fn requested_extensions(requests: &ExtensionRequests) -> Result<Vec<Extension>, CryptoError> {
     let mut extensions = Vec::new();
-    if !requests.key_usage.is_empty() {
-        extensions.push(key_usage_extension(&requests.key_usage)?);
+    // draft-ietf-rats-pkix-key-attestation-08: the KeyUsage extension MUST have digitalSignature set,
+    // whatever else was requested.
+    let mut key_usage = requests.key_usage.clone();
+    if !key_usage.contains(&KeyUsageBit::DigitalSignature) {
+        key_usage.push(KeyUsageBit::DigitalSignature);
     }
+    extensions.push(key_usage_extension(&key_usage)?);
     if !requests.extended_key_usage.is_empty() {
         let mut oids = Vec::new();
         for oid in &requests.extended_key_usage {
@@ -675,7 +697,8 @@ fn basic_constraints(ca: bool) -> Result<Extension, CryptoError> {
 }
 
 /// Create a PKCS#10 CSR for `signer`'s public key, with a proof-of-possession signature over the
-/// DER `CertificationRequestInfo`. With empty `extensions`, no extension request is included.
+/// DER `CertificationRequestInfo`. The extension request always includes a KeyUsage with `digitalSignature` set
+/// (draft-ietf-rats-pkix-key-attestation-08).
 /// `subject_dn` is an RFC 4514 string such as `CN=Attestation Key,O=Example\, Inc.`.
 pub fn create_csr(
     signer: &dyn Signer,
@@ -729,8 +752,45 @@ fn unix_now() -> Result<u64, CryptoError> {
         .as_secs())
 }
 
+/// RFC 5280 section 4.1.2.5: validity dates through 2049 are UTCTime, 2050 and later GeneralizedTime.
+///
+/// `Time::try_from(SystemTime)` always yields GeneralizedTime, and the crate's own
+/// `rfc5280_adjust_utc_time` is private to its certificate builder, so the choice is made here
+/// with the crate's `UtcTime` type, whose `MAX_YEAR` is 2049.
 fn time(seconds: u64) -> Result<Time, CryptoError> {
-    Time::try_from(UNIX_EPOCH + Duration::from_secs(seconds)).map_err(encoding)
+    let general = Time::try_from(UNIX_EPOCH + Duration::from_secs(seconds)).map_err(encoding)?;
+    let date = general.to_date_time();
+    if date.year() <= UtcTime::MAX_YEAR {
+        Ok(Time::UtcTime(UtcTime::from_date_time(date).map_err(encoding)?))
+    } else {
+        Ok(general)
+    }
+}
+
+/// Lifetime of certificates from the test CA helpers.
+const TEST_CERT_VALIDITY_SECONDS: u64 = 10 * 86_400;
+
+/// RFC 7093 section 2 method 1: the leftmost 160 bits of the SHA-256 of the subjectPublicKey BIT STRING value.
+fn key_identifier(spki: &SubjectPublicKeyInfoOwned) -> Result<OctetString, CryptoError> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(spki.subject_public_key.raw_bytes());
+    OctetString::new(&digest[..20]).map_err(encoding)
+}
+
+fn subject_key_identifier_extension(key_id: &OctetString) -> Result<Extension, CryptoError> {
+    extension(OID_SUBJECT_KEY_IDENTIFIER, false, &SubjectKeyIdentifier(key_id.clone()))
+}
+
+fn authority_key_identifier_extension(key_id: &OctetString) -> Result<Extension, CryptoError> {
+    extension(
+        OID_AUTHORITY_KEY_IDENTIFIER,
+        false,
+        &AuthorityKeyIdentifier {
+            key_identifier: Some(key_id.clone()),
+            authority_cert_issuer: None,
+            authority_cert_serial_number: None,
+        },
+    )
 }
 
 fn assemble(
@@ -764,22 +824,22 @@ fn assemble(
     Certificate::from_der(&certificate.to_der().map_err(encoding)?)
 }
 
-/// Create a self-signed CA certificate (CA basic constraints, `keyCertSign`) valid for `validity_days`.
+/// Create a self-signed CA certificate (CA basic constraints, `keyCertSign` and `digitalSignature`) valid for 10 days from now, with matching subject and authority key identifiers.
 ///
 /// **For development and testing only.** This is not a production CA; never use it to issue
 /// certificates that anything should trust.
 pub fn create_test_ca_certificate(
     signer: &dyn Signer,
     subject_dn: &str,
-    validity_days: u32,
 ) -> Result<Certificate, CryptoError> {
     let subject = parse_name(subject_dn)?;
     let now = unix_now()?;
     let validity = Validity {
         not_before: time(now)?,
-        not_after: time(now + u64::from(validity_days) * 86_400)?,
+        not_after: time(now + TEST_CERT_VALIDITY_SECONDS)?,
     };
     let public_key = SubjectPublicKeyInfoOwned::from_der(&signer.subject_public_key_info_der()?).map_err(encoding)?;
+    let key_id = key_identifier(&public_key)?;
     assemble(
         signer,
         random_serial()?,
@@ -789,7 +849,9 @@ pub fn create_test_ca_certificate(
         public_key,
         vec![
             basic_constraints(true)?,
-            key_usage_extension(&[KeyUsageBit::KeyCertSign])?,
+            key_usage_extension(&[KeyUsageBit::DigitalSignature, KeyUsageBit::KeyCertSign])?,
+            subject_key_identifier_extension(&key_id)?,
+            authority_key_identifier_extension(&key_id)?,
         ],
     )
 }
@@ -797,7 +859,7 @@ pub fn create_test_ca_certificate(
 /// **For development and testing only**, together with [`create_test_ca_certificate`].
 ///
 /// Issue an end-entity certificate for `subject_spki_der` from `ca`, signed by `ca_signer`, which must
-/// hold the CA certificate's key. The validity is `validity_days` from now, never extending past the
+/// hold the CA certificate's key. The validity is 10 days from now, never extending past the
 /// CA certificate's own validity.
 pub fn issue_certificate(
     ca: &Certificate,
@@ -805,21 +867,26 @@ pub fn issue_certificate(
     subject_dn: &str,
     subject_spki_der: &[u8],
     extensions: &ExtensionRequests,
-    validity_days: u32,
 ) -> Result<Certificate, CryptoError> {
     ca.check_matches_signer(ca_signer)?;
     let subject = parse_name(subject_dn)?;
     let public_key = SubjectPublicKeyInfoOwned::from_der(subject_spki_der).map_err(encoding)?;
     let (ca_not_before, ca_not_after) = ca.validity_unix_seconds();
     let not_before = unix_now()?.max(ca_not_before);
-    let not_after = (not_before + u64::from(validity_days) * 86_400).min(ca_not_after);
+    let not_after = (not_before + TEST_CERT_VALIDITY_SECONDS).min(ca_not_after);
     if not_before >= not_after {
         return Err(CryptoError::InvalidCertificate(
             "the CA certificate is not currently valid".into(),
         ));
     }
+    let ca_key_id = match ca.subject_key_identifier()? {
+        Some(ski) => ski.0,
+        None => key_identifier(&ca.inner.tbs_certificate.subject_public_key_info)?,
+    };
     let mut all_extensions = vec![basic_constraints(false)?];
     all_extensions.extend(requested_extensions(extensions)?);
+    all_extensions.push(subject_key_identifier_extension(&key_identifier(&public_key)?)?);
+    all_extensions.push(authority_key_identifier_extension(&ca_key_id)?);
     assemble(
         ca_signer,
         random_serial()?,
@@ -885,4 +952,21 @@ pub(crate) fn issue_test_certificate(
 #[cfg(test)]
 pub(crate) fn test_extension<T: Encode>(oid: &str, critical: bool, value: &T) -> Result<Extension, CryptoError> {
     extension(oid, critical, value)
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::*;
+
+    #[test]
+    fn utctime_through_2049_and_generalizedtime_from_2050() {
+        // 2049-12-31T23:59:59Z is the last UTCTime; 2050-01-01T00:00:00Z the first GeneralizedTime.
+        let last_utc = time(2_524_607_999).unwrap();
+        let first_general = time(2_524_608_000).unwrap();
+        assert!(matches!(last_utc, Time::UtcTime(_)));
+        assert!(matches!(first_general, Time::GeneralTime(_)));
+        assert_eq!(last_utc.to_der().unwrap()[0], 0x17);
+        assert_eq!(first_general.to_der().unwrap()[0], 0x18);
+        assert!(matches!(time(unix_now().unwrap()).unwrap(), Time::UtcTime(_)));
+    }
 }

@@ -56,7 +56,7 @@ fn parses_canonical_evidence_and_rejects_trailing_data() {
 #[test]
 fn decodes_intermediate_certificates_as_canonical_crypto_certificates() {
     let key = crate::crypto::SigningKey::generate(crate::crypto::SigningAlg::MlDsa44).unwrap();
-    let certificate = crate::crypto::create_test_ca_certificate(&key, "CN=Parser Intermediate", 30).unwrap();
+    let certificate = crate::crypto::x509::create_test_ca_certificate(&key, "CN=Parser Intermediate").unwrap();
     let rasn_certificate = rasn::der::decode::<rasn_pkix::Certificate>(certificate.der()).unwrap();
     let platform = asn1::ReportedElement::new(
         oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),

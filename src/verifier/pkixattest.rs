@@ -5,14 +5,13 @@ use std::collections::{BTreeMap, HashSet};
 use bouncycastle_base64 as base64;
 use bouncycastle_hex as hex;
 use bouncycastle_utils::ct;
-use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Utf8String};
 
 use crate::crypto::{CryptoError, PublicKey};
 use crate::verifier::KeyIdResolver;
 use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
 use crate::formats::pkixattest::{SignedPkixEvidence, UnrecognizedItem};
-use crate::formats::pkixattest::{self, ClaimValueType, asn1};
+use crate::formats::pkixattest::{self, asn1};
 use crate::formats::pkixattest::asn1::{SignatureBlock, TbsEvidence};
 use crate::verifier::results::{AkSpkiReport, FailReason, SignatureReport, SignatureReportV2, SignatureStatus, UnrecognizedReport};
 
@@ -162,7 +161,7 @@ fn validate_signature(ak: &PublicKey, tbs_evidence: &TbsEvidence, signature_bloc
 /// Flow for each SignatureBlock:
 /// 1. Verify the Evidence with the embedded AK (raw SPKI or cert)
 /// 2. Built a path from the AK to a trust anchor
-pub(super) fn verify_v2(
+pub(super) fn verify(
     evidence: &SignedPkixEvidence<'_>,
     trust_anchors: &TrustedKeysAndCerts<'_>,
     key_resolver: Option<&KeyIdResolver>,
@@ -382,49 +381,13 @@ fn report_claims(parsed: &SignedPkixEvidence<'_>, warnings: &mut Vec<String>) ->
             let Some(config) = parsed.known_claim_types().get_by_oid(&claim.claim_type) else {
                 continue;
             };
-            match claim_json_value(&config.valuetype, &claim.value) {
+            match pkixattest::claim_json_value(&config.valuetype, &claim.value) {
                 Ok(value) => claims.entry(config.name.clone()).or_insert_with(Vec::new).push(value),
                 Err(error) => warnings.push(format!("claim {} could not be rendered: {error}", config.name)),
             }
         }
     }
     claims
-}
-
-fn claim_json_value(value_type: &ClaimValueType, value: &Any) -> Result<serde_json::Value, String> {
-    use serde_json::Value;
-
-    let der = value.as_bytes();
-    match value_type {
-        ClaimValueType::Bytes => {
-            let value = decode_claim::<OctetString>(der)?;
-            Ok(Value::String(base64::encode(value.as_ref())))
-        }
-        ClaimValueType::Utf8String => decode_claim::<Utf8String>(der).map(|value| Value::String(value.to_string())),
-        ClaimValueType::Bool => decode_claim::<bool>(der).map(Value::Bool),
-        ClaimValueType::Time => decode_claim::<GeneralizedTime>(der).map(|value| Value::from(value.timestamp())),
-        ClaimValueType::Int => decode_claim::<Integer>(der)
-            .and_then(|value| value.to_string().parse::<i64>().map_err(|error| error.to_string()))
-            .map(Value::from),
-        ClaimValueType::Oid => decode_claim::<ObjectIdentifier>(der).map(|value| Value::String(value.to_string())),
-        ClaimValueType::KeyPurposes => {
-            let values = decode_claim::<asn1::KeyPurposes>(der)?;
-            Ok(Value::Array(
-                values.0.iter().map(|oid| Value::String(oid.to_string())).collect(),
-            ))
-        }
-        ClaimValueType::SubjectPublicKeyInfo => Ok(Value::String(base64::encode(der))),
-        ClaimValueType::Array => {
-            let values = decode_claim::<Vec<Any>>(der)?;
-            Ok(Value::Array(
-                values
-                    .iter()
-                    .map(|value| Value::String(base64::encode(value.as_bytes())))
-                    .collect(),
-            ))
-        }
-        ClaimValueType::Null => Ok(Value::Null),
-    }
 }
 
 fn decode_claim<T: rasn::Decode>(der: &[u8]) -> Result<T, String> {

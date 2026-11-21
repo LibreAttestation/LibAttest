@@ -3,6 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::crypto::x509::Certificate;
 use crate::formats;
+use crate::formats::EvidenceFormat;
 pub use crate::formats::{Claim, ClaimType, ClaimValue};
 
 #[cfg(test)]
@@ -41,7 +42,7 @@ impl Attester {
     /// `claims` field or is not valid JSON, in which case the flat error is more relevant.
     pub fn try_from_json(json: String) -> Result<Attester, formats::FormatError> {
         let mut attester: Attester = Attester::new();
-        let serdejson: formats::plainjson::PlainJsonBlob = match serde_json::from_str(&json) {
+        let serdejson = match formats::plainjson::PlainJsonBlob::from_json(&json) {
             Ok(blob) => blob,
             Err(flat_error) => {
                 return match formats::pkixattest::PkixEvidenceBuilder::from_json(&json) {
@@ -56,7 +57,7 @@ impl Attester {
                         let has_claims = serde_json::from_str::<serde_json::Value>(&json)
                             .map_or(true, |v| v.get("claims").is_some());
                         if has_claims {
-                            Err(formats::FormatError::EncodingError(flat_error.to_string()))
+                            Err(flat_error)
                         } else {
                             Err(structured_error)
                         }
@@ -175,7 +176,7 @@ impl Attester {
         signed
             .sign(key, ak_cert, ak_cert_chain, key_id)
             .map_err(signing_error)?;
-        signed.encode().map_err(signing_error)
+        EvidenceFormat::encode(&signed)
     }
 
     /// Encodes to the requested format without signing: PKIX yields unsigned `TbsEvidence` DER,
@@ -233,15 +234,10 @@ impl Attester {
                         } // plain json carries no signature
                     }
                 }
-                match json.encode() {
-                    Ok(bytes) => Ok(bytes),
-                    Err(e) => Err(formats::FormatError::EncodingError(e.to_string())),
-                }
+                EvidenceFormat::encode(&json)
             }
             formats::SupportedFormat::PkixAttest => {
-                let pkixattest = self.build_pkix()?;
-                let tbs = pkixattest.to_tbs_evidence()?;
-                rasn::der::encode(&tbs).map_err(|error| formats::FormatError::EncodingError(error.to_string()))
+                EvidenceFormat::encode(&self.build_pkix()?)
             } // pkixattest
         }; // match format
     } // fn encode()

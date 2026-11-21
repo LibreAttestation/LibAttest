@@ -3,7 +3,7 @@ use indexmap::IndexMap;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Utf8String};
 use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
 use crate::attester::ClaimValue;
-use crate::formats::FormatError;
+use crate::formats::{FormatError, FormatMetadata};
 use crate::{formats, Signer};
 use crate::formats::pkixattest::known_claims::{ClaimConfig, KnownClaimTypes, BUILTIN_CLAIM_TYPES};
 use crate::formats::pkixattest::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
@@ -15,6 +15,11 @@ use crate::crypto::der_util::{decode_der_exact, encode_any, is_canonical_der};
 use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::formats::pkixattest::asn1::ReportedClaim;
 use crate::formats::pkixattest::parser::{ParseError, UnrecognizedItem};
+
+const PKIX_ATTEST_METADATA: FormatMetadata = FormatMetadata {
+    name: "PkixAttest",
+    description: "A key attestation evidence format standardized by the IETF in draft-ietf-rats-pkix-key-attestation-08 for an HSM to describe keys it holds as well as the platform environment.",
+};
 
 /// The main public interface for the PkixAttest format
 ///
@@ -47,7 +52,7 @@ impl PkixEvidenceBuilder<'static> {
     /// Parses structured PkixAttest JSON using only the built-in element and claim types.
     ///
     /// To use customized registries, see [PkixEvidenceBuilder::from_json_with_types].
-    pub fn from_json(json: &str) -> Result<PkixEvidenceBuilder<'static>, FormatError> {
+    fn from_json(json: &str) -> Result<PkixEvidenceBuilder<'static>, FormatError> {
         PkixEvidenceBuilder::from_json_with_types(json, None, None)
     }
 }
@@ -91,6 +96,11 @@ impl<'a> PkixEvidenceBuilder<'a> {
         let mut evidence = PkixEvidenceBuilder::new_with_types(known_element_types, known_claim_types);
         super::json::parse_structured(json, &mut evidence)?;
         Ok(evidence)
+    }
+
+    /// The claim registry this evidence uses.
+    pub(super) fn known_claim_types(&self) -> &'a KnownClaimTypes {
+        self.known_claim_types
     }
 
     /// True if any element of this evidence contains a claim of the given type.
@@ -528,7 +538,7 @@ impl<'a> SignedPkixEvidence<'a> {
     }
 
     /// DER-encode the complete Evidence. Repeatable; reuses the frozen TBS.
-    pub fn encode(&self) -> Result<Vec<u8>, PkixAttestError> {
+    fn encode(&self) -> Result<Vec<u8>, PkixAttestError> {
         let evidence = self.evidence();
         
         // In debug mode, check all the signatures. Useful for debugging unit tests.
@@ -538,7 +548,124 @@ impl<'a> SignedPkixEvidence<'a> {
     }
 }
 
+impl formats::EvidenceFormat for PkixEvidenceBuilder<'static> {
+    /// Parses structured PkixAttest JSON with the built-in types; see [`PkixEvidenceBuilder::from_json`].
+    fn from_json(json_blob: &str) -> Result<Self, FormatError> {
+        PkixEvidenceBuilder::from_json(json_blob)
+    }
 
+    /// Renders the elements in the structured JSON form that `from_json` accepts.
+    fn to_json(&self) -> Result<String, FormatError> {
+        let elements = super::json::render_structured(
+            self.elements.iter().map(|e| (&e.oid, e.claims.as_slice())),
+            self.known_element_types,
+            self.known_claim_types,
+        )?;
+        super::json::to_json_string(&elements)
+    }
+
+    /// DER of the unsigned `TbsEvidence` (see [`PkixEvidenceBuilder::to_tbs_evidence`]).
+    fn encode(&self) -> Result<Vec<u8>, FormatError> {
+        rasn::der::encode(&self.to_tbs_evidence()?).map_err(|_| PkixAttestError::TbsEncoding.into())
+    }
+
+    /// Decodes canonical-DER `TbsEvidence` (with no trailing data) into a builder that uses the
+    /// built-in types. Elements and claims that are not in the registries are kept as-is.
+    fn decode(data: &[u8]) -> Result<Self, FormatError> {
+        if !is_canonical_der::<asn1::TbsEvidence>(data) {
+            return Err(FormatError::EncodingError("TbsEvidence is not canonical DER".to_string()));
+        }
+        let tbs = decode_der_exact::<asn1::TbsEvidence>(data)
+            .ok_or_else(|| FormatError::EncodingError("TbsEvidence could not be decoded".to_string()))?;
+        tbs.validate().map_err(PkixAttestError::from)?;
+
+        let mut builder = PkixEvidenceBuilder::new();
+        for reported in tbs.reported_elements {
+            let mut element = Element::new(reported.element_type, builder.known_claim_types);
+            for claim in reported.claims {
+                element.add_claim(claim, false)?;
+            }
+            builder.add_element(element)?;
+        }
+        Ok(builder)
+    }
+
+    fn x509_ak_extensions() -> ExtensionRequests {
+        super::x509_extensions()
+    }
+
+    fn format_metadata() -> FormatMetadata<'static> {
+        PKIX_ATTEST_METADATA
+    }
+}
+
+impl formats::EvidenceFormat for SignedPkixEvidence<'static> {
+    /// Builds *unsigned* evidence (frozen TBS, no signature blocks) from structured PkixAttest
+    /// JSON with the built-in types. Add signatures with [`SignedPkixEvidence::sign`].
+    ///
+    /// Accepts either the bare structured form (what [`PkixEvidenceBuilder`] writes) or the
+    /// `{"TbsEvidence": {...}}` wrapper that `to_json` writes. Signatures cannot be rebuilt from
+    /// JSON, so a wrapper with a non-empty `"signatures"` array is an error.
+    fn from_json(json_blob: &str) -> Result<Self, FormatError> {
+        let value: serde_json::Value =
+            serde_json::from_str(json_blob).map_err(|e| FormatError::EncodingError(e.to_string()))?;
+        let tbs_json = match value.get("TbsEvidence") {
+            Some(tbs) => {
+                let has_signatures = value
+                    .get("signatures")
+                    .and_then(|s| s.as_array())
+                    .is_some_and(|s| !s.is_empty());
+                if has_signatures {
+                    return Err(FormatError::EncodingError(
+                        "signatures cannot be reconstructed from JSON".to_string(),
+                    ));
+                }
+                tbs.to_string()
+            }
+            None => json_blob.to_string(),
+        };
+        let tbs = PkixEvidenceBuilder::from_json(&tbs_json)?.to_tbs_evidence()?;
+        Ok(SignedPkixEvidence::new(tbs, None, None)?)
+    }
+
+    /// Renders `{"TbsEvidence": <same as PkixEvidenceBuilder::to_json>, "signatures": [...]}`,
+    /// plus `"intermediateCertificates"` when present.
+    fn to_json(&self) -> Result<String, FormatError> {
+        let tbs = super::json::render_structured(
+            self.tbs.reported_elements.iter().map(|e| (&e.element_type, e.claims.as_slice())),
+            self.known_element_types,
+            self.known_claim_types,
+        )?;
+        let mut root = serde_json::Map::new();
+        root.insert("TbsEvidence".into(), tbs);
+        if let serde_json::Value::Object(rest) =
+            super::json::render_signatures(&self.signatures, &self.intermediates_certs)?
+        {
+            root.extend(rest);
+        }
+        super::json::to_json_string(&serde_json::Value::Object(root))
+    }
+
+    /// DER of the full `Evidence`: the TBS plus all signature blocks.
+    fn encode(&self) -> Result<Vec<u8>, FormatError> {
+        Ok(SignedPkixEvidence::encode(self)?)
+    }
+
+    /// Decodes received canonical-DER `Evidence` using the built-in types. Parse failures are
+    /// returned as [`FormatError::PkixParseError`], keeping the typed [`ParseError`]; use
+    /// [`SignedPkixEvidence::from_der`] for custom registries.
+    fn decode(data: &[u8]) -> Result<Self, FormatError> {
+        SignedPkixEvidence::from_der(data, None, None).map_err(FormatError::PkixParseError)
+    }
+
+    fn x509_ak_extensions() -> ExtensionRequests {
+        super::x509_extensions()
+    }
+
+    fn format_metadata() -> FormatMetadata<'static> {
+        PKIX_ATTEST_METADATA
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Element<'a> {
@@ -786,7 +913,7 @@ mod tests {
     #[test]
     fn test_from_json() {
         let pkix = PkixEvidenceBuilder::from_json(
-            r#"{ "platform": { "hwmodel": "x" },
+            r#"{ "platform": { "hwmodel": "eA==" },
                  "transaction": { "nonce": "AAEC" },
                  "key": [ { "key_identifier": "a" }, { "key_identifier": "b" } ] }"#,
         )
@@ -868,5 +995,120 @@ mod tests {
         assert_eq!(evidence.signatures[1].sid.key_id.as_ref().unwrap().as_ref(), b"kid");
         // No signatures yet: not valid evidence.
         assert!(unsigned().encode().is_err());
+    }
+
+    #[test]
+    fn evidence_format_json_round_trip() {
+        use crate::formats::EvidenceFormat;
+        let json = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"1","key_extractable":false},{"key_identifier":"2"}]}"#;
+
+        let builder = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(json).unwrap();
+        let out = builder.to_json().unwrap();
+        let a: serde_json::Value = serde_json::from_str(json).unwrap();
+        let b: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(a, b);
+
+        let signed = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(json).unwrap();
+        assert_eq!(signed.signature_count(), 0);
+        let signed_json: serde_json::Value = serde_json::from_str(&signed.to_json().unwrap()).unwrap();
+        assert_eq!(signed_json["TbsEvidence"], a);
+        assert_eq!(signed_json["signatures"], serde_json::json!([]));
+
+        assert!(!<PkixEvidenceBuilder<'static> as EvidenceFormat>::x509_ak_extensions().extended_key_usage.is_empty());
+        assert!(<PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json("{\"bogus\":{}}").is_err());
+    }
+
+    #[test]
+    fn from_json_base64_decodes_bytes_claims() {
+        let pkix = PkixEvidenceBuilder::from_json(r#"{ "transaction": { "nonce": "AAEC" } }"#).unwrap();
+        let claim = &pkix.elements()[0].claims()[0];
+        assert_eq!(claim.value.as_bytes(), [0x04, 0x03, 0x00, 0x01, 0x02]); // OCTET STRING 00 01 02
+        assert!(PkixEvidenceBuilder::from_json(r#"{ "transaction": { "nonce": "!!!" } }"#).is_err());
+    }
+
+    #[test]
+    fn signed_to_json_has_tbs_element_and_signatures() {
+        use crate::formats::EvidenceFormat;
+        let json = r#"{"platform":{"hwmodel":"eA=="},"transaction":{"nonce":"AAEC"}}"#;
+        let (key, cert) = signing_fixtures("CN=AK");
+        let mut signed = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(json).unwrap();
+        signed.sign(&key, Some(&cert), None, Some(b"kid")).unwrap();
+
+        let out: serde_json::Value = serde_json::from_str(&signed.to_json().unwrap()).unwrap();
+        let builder_json: serde_json::Value = serde_json::from_str(
+            &<PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(json).unwrap().to_json().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(out["TbsEvidence"], builder_json);
+        assert_eq!(out["signatures"].as_array().unwrap().len(), 1);
+        let block = &out["signatures"][0];
+        assert_eq!(block["sid"]["keyId"], "a2lk"); // base64("kid")
+        assert!(block["sid"]["certificate"].is_string());
+        assert!(block["signatureAlgorithm"]["algorithm"].is_string());
+        assert!(block["signatureValue"].is_string());
+
+        // The wrapper is accepted back only when it carries no signatures.
+        let unsigned_json = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(json).unwrap().to_json().unwrap();
+        assert!(<SignedPkixEvidence<'static> as EvidenceFormat>::from_json(&unsigned_json).is_ok());
+        assert!(<SignedPkixEvidence<'static> as EvidenceFormat>::from_json(&signed.to_json().unwrap()).is_err());
+    }
+
+    #[test]
+    fn from_json_parses_time_claims() {
+        use crate::formats::EvidenceFormat;
+        // Integer seconds and RFC 3339 are equivalent.
+        let a = PkixEvidenceBuilder::from_json(r#"{ "transaction": { "timestamp": 1763726400 } }"#).unwrap();
+        let b = PkixEvidenceBuilder::from_json(r#"{ "transaction": { "timestamp": "2025-11-21T12:00:00Z" } }"#).unwrap();
+        let c = PkixEvidenceBuilder::from_json(r#"{ "transaction": { "timestamp": "2025-11-21T07:00:00-05:00" } }"#).unwrap();
+        assert_eq!(a.elements(), b.elements());
+        assert_eq!(a.elements(), c.elements());
+        // The "iat" alias works too.
+        assert!(PkixEvidenceBuilder::from_json(r#"{ "transaction": { "iat": 1763726400 } }"#).is_ok());
+
+        // to_json writes integer seconds, which round-trips.
+        let out = <PkixEvidenceBuilder<'static> as EvidenceFormat>::to_json(&a).unwrap();
+        assert_eq!(out, r#"{"transaction":{"timestamp":1763726400}}"#);
+        let again = PkixEvidenceBuilder::from_json(&out).unwrap();
+        assert_eq!(again.elements(), a.elements());
+
+        for bad in [
+            r#"{ "transaction": { "timestamp": -1 } }"#,
+            r#"{ "transaction": { "timestamp": 1.5 } }"#,
+            r#"{ "transaction": { "timestamp": "yesterday" } }"#,
+            r#"{ "transaction": { "timestamp": "1969-12-31T23:59:59Z" } }"#,
+            r#"{ "transaction": { "timestamp": true } }"#,
+        ] {
+            assert!(PkixEvidenceBuilder::from_json(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn evidence_format_encode_decode_round_trips() {
+        use crate::formats::EvidenceFormat;
+        let json = r#"{"platform":{"vendor":"Acme"},"transaction":{"nonce":"AAEC"},"key":[{"key_identifier":"1"}]}"#;
+
+        // Builder <-> TbsEvidence DER.
+        let builder = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(json).unwrap();
+        let tbs_der = EvidenceFormat::encode(&builder).unwrap();
+        assert_eq!(tbs_der, rasn::der::encode(&builder.to_tbs_evidence().unwrap()).unwrap());
+        let decoded = <PkixEvidenceBuilder<'static> as EvidenceFormat>::decode(&tbs_der).unwrap();
+        assert_eq!(decoded.elements(), builder.elements());
+        assert!(<PkixEvidenceBuilder<'static> as EvidenceFormat>::decode(&tbs_der[..tbs_der.len() - 1]).is_err());
+        let mut trailing = tbs_der.clone();
+        trailing.push(0);
+        assert!(<PkixEvidenceBuilder<'static> as EvidenceFormat>::decode(&trailing).is_err());
+        // Empty evidence can't be encoded.
+        assert!(EvidenceFormat::encode(&PkixEvidenceBuilder::new()).is_err());
+
+        // Signed <-> Evidence DER.
+        let (key, cert) = signing_fixtures("CN=AK");
+        let mut signed = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(json).unwrap();
+        signed.sign(&key, Some(&cert), None, None).unwrap();
+        let der = EvidenceFormat::encode(&signed).unwrap();
+        assert_eq!(der, signed.encode().unwrap());
+        let back = <SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der).unwrap();
+        assert_eq!(back.signature_count(), 1);
+        assert_eq!(back.tbs(), signed.tbs());
+        assert!(<SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der[..der.len() - 1]).is_err());
     }
 }

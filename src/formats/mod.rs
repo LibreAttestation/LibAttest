@@ -4,88 +4,75 @@
 #![allow(unused_imports)]
 #![allow(unused_variables)]
 
+use std::error::Error;
 use std::fmt;
-
+use std::fmt::{Display, Formatter};
 use std::io;
-use crate::formats::pkixattest::PkixAttestError;
+use crate::formats::pkixattest::{ParseError, PkixAttestError};
 
 pub mod eat;
 pub mod pkixattest;
 pub mod plainjson;
 // pub mod format_sniffer;
 
-struct FormatVerificationError {
-    reason: String,
+/// A format for representing Evidence.
+pub trait EvidenceFormat: Sized {
+    /// Constructor from a structured JSON representation.
+    fn from_json(json_blob: &str) -> Result<Self, FormatError>;
+
+    /// Output a JSON representation.
+    fn to_json(&self) -> Result<String, FormatError>;
+
+    /// Encode to this format's default wire encoding.
+    ///
+    /// May fail if the content cannot be represented (for example, PKIX evidence with no elements).
+    fn encode(&self) -> Result<Vec<u8>, FormatError>;
+
+    /// Decode from this format's default wire encoding; the inverse of [`EvidenceFormat::encode`].
+    fn decode(data: &[u8]) -> Result<Self, FormatError>;
+
+    /// Any X.509 extensions that must be in a CSR for an AK certificate, if that certificate
+    /// is to be allowed to sign this evidence format.
+    fn x509_ak_extensions() -> crate::crypto::ExtensionRequests;
+
+    /// Get the metadata for this format.
+    fn format_metadata() -> FormatMetadata<'static>;
 }
 
-/// The X.509 extensions that keys, CSRs or certificates need in order to be usable with the
-/// selected formats. Repeated entries do not duplicate extensions; formats that need nothing from
-/// the certificate (e.g. `PlainJSON`) contribute nothing, and with no formats nothing is requested.
-/// Rules for resolving conflicts between different formats are deferred until a second
-/// certificate-affecting format exists.
-pub fn extension_requests(formats: &[SupportedFormat]) -> crate::crypto::ExtensionRequests {
-    let mut requests = crate::crypto::ExtensionRequests::default();
-    for format in formats {
-        match format {
-            SupportedFormat::PlainJSON => {}
-            SupportedFormat::PkixAttest => requests.add(&pkixattest::x509_extensions()),
+#[derive(Debug, Eq, PartialEq)]
+pub enum FormatError {
+    FormatNotSupportedError,
+    EncodingError(String),
+    PkixAttestError(PkixAttestError),
+    /// Received PKIX Evidence could not be parsed.
+    PkixParseError(ParseError),
+}
+
+impl From<PkixAttestError> for FormatError {
+    fn from(error: PkixAttestError) -> Self {
+        Self::PkixAttestError(error)
+    }
+}
+
+impl Display for FormatError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::FormatNotSupportedError => write!(f, "format not supported"),
+            Self::EncodingError(msg) => write!(f, "encoding error: {msg}"),
+            Self::PkixAttestError(e) => write!(f, "{e}"),
+            Self::PkixParseError(e) => write!(f, "{e}"),
         }
     }
-    requests
 }
 
-/// An attestation wire format, selected when encoding or decoding evidence, or (as a set, via
-/// [`extension_requests`]) when creating keys, CSRs or certificates.
+impl Error for FormatError {}
+
+/// An attestation wire format, selected when encoding or decoding evidence, or (as a set) when
+/// creating keys, CSRs or certificates; see [`EvidenceFormat::x509_ak_extensions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SupportedFormat {
     PlainJSON,
     PkixAttest,
-}
-
-pub trait AttestationFormat {
-    fn metadata() -> FormatMetadata<'static>;
-
-    /// Encode to the default encoding.
-    /// May return io::Error of type io::ErrorKind::InvalidData if the underlying encode operation
-    /// fails.
-    fn encode(&self) -> Result<Vec<u8>, io::Error>;
-
-    /// Encode to the specified encoding.
-    /// May return io::Error of type io::ErrorKind::Unsupported if the requested encoding is
-    /// not supported for this format.
-    /// May return io::Error of type io::ErrorKind::InvalidData if the underlying encode operation
-    /// fails.
-    fn encode_as(&self, encoding: SupportedEncoding) -> Result<Vec<u8>, io::Error>;
-
-    /* Looks like you can't have non-method trait functions -- hunh
-
-     /// Decode from the default encoding.
-     /// May return io::Error of type io::ErrorKind::InvalidData if the underlying decode operation
-     /// fails.
-     fn decode(bytes: &Vec<u8>) -> Result<Self, io::Error> where Self: Sized;
-
-
-     /// Decode from the specified encoding.
-     /// May return io::Error of type io::ErrorKind::Unsupported if the requested encoding is
-     /// not supported for this format.
-     /// May return io::Error of type io::ErrorKind::InvalidData if the underlying decode operation
-     /// fails.
-     fn decode_as(bytes: &Vec<u8>, encoding: SupportedEncoding) -> Result<Self, io::Error> where Self: Sized;
-    */
-
-    /*
-    /// Perform a cryptographic verification.
-    /// Formats may specify required setup before calling this, such as setting a verification public key.
-    fn verify() -> Result<bool, FormatVerificationError>;
-    */
-}
-
-#[derive(Clone, Debug)]
-pub enum SupportedEncoding {
-    Raw,
-    Der,
-    Json,
-    Cbor,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,20 +114,5 @@ pub struct FormatMetadata<'a> {
 
     /// Human-readable description.
     pub description: &'a str,
-
-    /// A list of input / output encodings that this format supports
-    pub supported_encodings: &'a [SupportedEncoding],
 }
 
-#[derive(Debug)]
-pub enum FormatError {
-    FormatNotSupportedError,
-    EncodingError(String),
-    PkixAttestError(PkixAttestError),
-}
-
-impl From<PkixAttestError> for FormatError {
-    fn from(error: PkixAttestError) -> Self {
-        Self::PkixAttestError(error)
-    }
-}

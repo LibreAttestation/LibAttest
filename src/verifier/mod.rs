@@ -4,7 +4,7 @@ pub mod results;
 use std::fmt;
 
 use crate::crypto::{CryptoError, PublicKey};
-use crate::formats::SupportedFormat;
+use crate::formats::{EvidenceFormat, FormatError, SupportedFormat};
 use crate::formats::pkixattest::{ParseError, SignedPkixEvidence};
 
 pub use results::{FailReason, ResultEncoding, SignatureStatus, VerificationReport};
@@ -14,6 +14,8 @@ use crate::crypto::x509::{public_key_spki_der, Certificate, TrustedKeysAndCerts,
 pub enum VerifierError {
     UnsupportedFormat,
     Parse(ParseError),
+    /// Any other failure to decode the Evidence.
+    Decode(FormatError),
     InvalidAkKey(CryptoError),
     InvalidAkCertificate(CryptoError),
     ResultEncoding(String),
@@ -24,6 +26,7 @@ impl fmt::Display for VerifierError {
         match self {
             Self::UnsupportedFormat => formatter.write_str("only PkixAttest Evidence verification is supported"),
             Self::Parse(error) => write!(formatter, "{error}"),
+            Self::Decode(error) => write!(formatter, "{error}"),
             Self::InvalidAkKey(error) => write!(formatter, "invalid AK public key: {error}"),
             Self::InvalidAkCertificate(error) => write!(formatter, "invalid AK certificate: {error}"),
             Self::ResultEncoding(error) => write!(formatter, "failed to encode verification result: {error}"),
@@ -76,7 +79,10 @@ impl Verifier {
         if matches!(format, Some(SupportedFormat::PlainJSON)) {
             return Err(VerifierError::UnsupportedFormat);
         }
-        let parsed = SignedPkixEvidence::from_der(&bytes, None, None).map_err(VerifierError::Parse)?;
+        let parsed = <SignedPkixEvidence<'static> as EvidenceFormat>::decode(&bytes).map_err(|error| match error {
+            FormatError::PkixParseError(parse_error) => VerifierError::Parse(parse_error),
+            other => VerifierError::Decode(other),
+        })?;
         Ok(Self {
             evidence: ParsedEvidence::PkixAttest(parsed),
             ak_keys: Vec::new(),
@@ -152,7 +158,7 @@ impl Verifier {
     pub fn verify(&self) -> (bool, VerificationReport) {
         match &self.evidence {
             ParsedEvidence::PkixAttest(pkix_evidence) => {
-                let (verified, signature_reports) = pkixattest::verify_v2(
+                let (verified, signature_reports) = pkixattest::verify(
                     &pkix_evidence,
                     &TrustedKeysAndCerts {
                         ak_keys: &self.ak_keys,

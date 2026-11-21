@@ -1,7 +1,10 @@
 use attest::SigningAlg;
 use attest::crypto::x509::{create_csr, create_test_ca_certificate, issue_certificate};
 use attest::crypto::{DEFAULT_VALIDITY_DAYS, Signer, SigningKey};
-use attest::formats::{SupportedFormat, extension_requests};
+use attest::crypto::ExtensionRequests;
+use attest::formats::pkixattest::PkixEvidenceBuilder;
+use attest::formats::plainjson::PlainJsonBlob;
+use attest::formats::{EvidenceFormat, SupportedFormat};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -72,7 +75,14 @@ pub fn create_ak(opts: &CreateAkOptions) -> Result<(), String> {
         }
         None => (SigningKey::generate(opts.alg).map_err(|e| e.to_string())?, true),
     };
-    let extensions = extension_requests(&opts.profiles);
+    // Union of what each selected format requires of the AK certificate.
+    let mut extensions = ExtensionRequests::default();
+    for format in &opts.profiles {
+        extensions.add(&match format {
+            SupportedFormat::PlainJSON => PlainJsonBlob::x509_ak_extensions(),
+            SupportedFormat::PkixAttest => PkixEvidenceBuilder::x509_ak_extensions(),
+        });
+    }
 
     let mut files: Vec<(PathBuf, Vec<u8>, bool)> = Vec::new();
     if generated {

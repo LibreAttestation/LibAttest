@@ -15,6 +15,7 @@ pub use pkix_evidence::{ClaimValueType, PkixEvidenceBuilder, SignedPkixEvidence}
 pub(crate) mod asn1;
 mod config;
 mod json;
+pub(crate) use json::claim_json_value;
 pub(crate) mod known_claims;
 mod known_elements;
 mod pkix_evidence;

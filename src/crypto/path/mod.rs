@@ -316,5 +316,4 @@ fn map_signature_error(error: CryptoError) -> PathError {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
 mod tests;

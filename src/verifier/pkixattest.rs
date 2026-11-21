@@ -11,7 +11,7 @@ use crate::crypto::{CryptoError, PublicKey};
 use crate::verifier::KeyIdResolver;
 use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
-use crate::formats::pkixattest::parser::{ParsedPkixEvidence, UnrecognizedItem};
+use crate::formats::pkixattest::{SignedPkixEvidence, UnrecognizedItem};
 use crate::formats::pkixattest::{self, ClaimValueType, asn1};
 use crate::formats::pkixattest::asn1::{SignatureBlock, TbsEvidence};
 use crate::verifier::results::{AkSpkiReport, FailReason, SignatureReport, SignatureReportV2, SignatureStatus, UnrecognizedReport};
@@ -163,15 +163,15 @@ fn validate_signature(ak: &PublicKey, tbs_evidence: &TbsEvidence, signature_bloc
 /// 1. Verify the Evidence with the embedded AK (raw SPKI or cert)
 /// 2. Built a path from the AK to a trust anchor
 pub(super) fn verify_v2(
-    evidence: &ParsedPkixEvidence,
+    evidence: &SignedPkixEvidence<'_>,
     trust_anchors: &TrustedKeysAndCerts<'_>,
     key_resolver: Option<&KeyIdResolver>,
     verification_time: u64
 ) -> (bool, Vec<SignatureReportV2>) {
-    let mut signature_reports = Vec::<SignatureReportV2>::with_capacity(evidence.evidence.signatures.len());
+    let mut signature_reports = Vec::<SignatureReportV2>::with_capacity(evidence.signatures().len());
 
     // Process each SignatureBlock one at a time.
-    for sig_block in evidence.evidence.signatures.iter() {
+    for sig_block in evidence.signatures().iter() {
         let ak = match extract_ak_from_signerblock(sig_block, key_resolver) {
             Ok(extracted) => extracted,
             Err(report) => {
@@ -181,7 +181,7 @@ pub(super) fn verify_v2(
         };
 
         let ExtractedAk { key: ak, resolved } = ak;
-        if validate_signature(&ak.public_key, &evidence.evidence.tbs, sig_block).is_err() {
+        if validate_signature(&ak.public_key, evidence.tbs(), sig_block).is_err() {
             signature_reports.push(SignatureReportV2 {
                 signer: None,
                 trust_anchor: None,
@@ -268,7 +268,7 @@ pub(super) fn verify_v2(
             explicit_policy: false,
             inhibit_policy_mapping: false,
             inhibit_any_policy: false,
-            required_leaf_eku: Some(pkixattest::signing::ATTESTATION_KEY_EKU_PLACEHOLDER_OID.to_string()),
+            required_leaf_eku: Some(pkixattest::oids::ATTESTATION_KEY_EKU_OID.to_string()),
             max_depth: 16,
         };
         match validate_path(
@@ -326,389 +326,6 @@ pub(super) fn verify_v2(
     (all_passed, signature_reports)
 }
 
-// pub(super) fn verify(parsed: &ParsedPkixEvidence, trust: &TrustedKeysAndCerts<'_>, verification_time: u64) -> VerificationReport {
-//     let mut signatures = Vec::with_capacity(parsed.evidence.signatures.len());
-//     let mut failures = Vec::new();
-//     let mut warnings = Vec::new();
-//     let mut signer_certificates: Vec<(usize, Certificate)> = Vec::new();
-//     let mut signer_identity_mismatch = false;
-//     let mut verified_spkis = Vec::new();
-//
-//     // Configured CA certificates are trust anchors; a self-signed AK certificate supplied out of
-//     // band is its own trust anchor.
-//     let mut anchors: Vec<Certificate> = trust.trust_anchors.to_vec();
-//     for ak_certificate in trust.ak_certificates {
-//         if ak_certificate.is_self_signed()
-//             && !anchors
-//                 .iter()
-//                 .any(|anchor| anchor.der() == ak_certificate.der())
-//         {
-//             anchors.push(ak_certificate.clone());
-//         }
-//     }
-//
-//     // Process the signature blocks one at a time.
-//     for (sid_index, sig_block) in parsed.evidence.signatures.iter().enumerate() {
-//         let algorithm_der = match rasn::der::encode(&sig_block.signature_algorithm) {
-//             Ok(der) => der,
-//             Err(error) => {
-//                 failures.push(FailReason::Malformed(format!(
-//                     "signature block {sid_index} algorithm: {error}"
-//                 )));
-//                 signatures.push(SignatureReport {
-//                     index: sid_index,
-//                     signer: None,
-//                     algorithm: "invalid".into(),
-//                     status: SignatureStatus::Malformed,
-//                     path_subjects: Vec::new(),
-//                     errors: vec![error.to_string()],
-//                 });
-//                 continue;
-//             }
-//         };
-//         let algorithm = algorithm_oid(&algorithm_der).unwrap_or_else(|| "unknown".into());
-//         let mut errors = Vec::new();
-//         let mut path_subjects = Vec::new();
-//
-//         // Try verifying first with the certificate embedded in the signature block.
-//         let embedded_certificate = if let Some(certificate) = &sig_block.sid.certificate {
-//             match rasn::der::encode(certificate)
-//                 .map_err(|error| error.to_string())
-//                 .and_then(|der| Certificate::from_der(&der).map_err(|error| error.to_string()))
-//             {
-//                 Ok(certificate) => Some(certificate),
-//                 Err(error) => {
-//                     errors.push(error.clone());
-//                     failures.push(FailReason::Malformed(format!(
-//                         "signer certificate in block {sid_index}: {error}"
-//                     )));
-//                     signatures.push(SignatureReport {
-//                         index: sid_index,
-//                         signer: None,
-//                         algorithm,
-//                         status: SignatureStatus::Malformed,
-//                         path_subjects,
-//                         errors,
-//                     });
-//                     continue;
-//                 }
-//             }
-//         } else {
-//             None
-//         };
-//
-//         let sid_spki_der = match sig_block.sid.subject_public_key_info.as_ref() {
-//             Some(spki) => match rasn::der::encode(spki) {
-//                 Ok(der) => Some(der),
-//                 Err(error) => {
-//                     errors.push(error.to_string());
-//                     failures.push(FailReason::Malformed(format!("signer SPKI in block {sid_index}: {error}")));
-//                     signatures.push(SignatureReport {
-//                         index: sid_index,
-//                         signer: signer_description(&sig_block.sid, embedded_certificate.as_ref()),
-//                         algorithm,
-//                         status: SignatureStatus::Malformed,
-//                         path_subjects,
-//                         errors,
-//                     });
-//                     continue;
-//                 }
-//             },
-//             None => None,
-//         };
-//
-//         // Resolve the signer's certificate (if any), public key and SPKI.
-//         let mut signature_checked = false;
-//         let (certificate, key_source, spki_der) = if let Some(certificate) = embedded_certificate {
-//             let cert_spki = match certificate.subject_public_key_info_der() {
-//                 Ok(spki) => spki,
-//                 Err(error) => {
-//                     add_invalid(
-//                         &mut signatures,
-//                         &mut failures,
-//                         sid_index,
-//                         signer_description(&sig_block.sid, Some(&certificate)),
-//                         algorithm,
-//                         error.to_string(),
-//                     );
-//                     continue;
-//                 }
-//             };
-//             if sid_spki_der.as_ref().is_some_and(|spki| *spki != cert_spki) {
-//                 failures.push(FailReason::SignerPublicKeyMismatch(sid_index));
-//                 signatures.push(SignatureReport {
-//                     index: sid_index,
-//                     signer: Some(certificate.subject_string()),
-//                     algorithm,
-//                     status: SignatureStatus::Malformed,
-//                     path_subjects,
-//                     errors: vec!["signer identifiers contain different public keys".into()],
-//                 });
-//                 continue;
-//             }
-//             match PublicKey::from_spki_der(&cert_spki) {
-//                 Ok(key) => (Some(certificate), KeySource::Owned(key), cert_spki),
-//                 Err(error) if is_unsupported(&error) => {
-//                     signatures.push(SignatureReport {
-//                         index: sid_index,
-//                         signer: Some(certificate.subject_string()),
-//                         algorithm,
-//                         status: SignatureStatus::Unsupported,
-//                         path_subjects,
-//                         errors: vec![error.to_string()],
-//                     });
-//                     continue;
-//                 }
-//                 Err(error) => {
-//                     add_invalid(
-//                         &mut signatures,
-//                         &mut failures,
-//                         sid_index,
-//                         Some(certificate.subject_string()),
-//                         algorithm,
-//                         error.to_string(),
-//                     );
-//                     continue;
-//                 }
-//             }
-//         } else if let Some(spki_der) = sid_spki_der {
-//             if let Some(ak_certificate) = trust
-//                 .ak_certificates
-//                 .iter()
-//                 .find(|ak_certificate| ak_certificate.spki_der == spki_der)
-//             {
-//                 (
-//                     Some(ak_certificate.clone()),
-//                     KeySource::Borrowed(&ak_certificate.public_key),
-//                     spki_der,
-//                 )
-//             } else {
-//                 match PublicKey::from_spki_der(&spki_der) {
-//                     Ok(key) => (None, KeySource::Owned(key), spki_der),
-//                     Err(error) if is_unsupported(&error) => {
-//                         signatures.push(SignatureReport {
-//                             index: sid_index,
-//                             signer: signer_description(&sig_block.sid, None),
-//                             algorithm,
-//                             status: SignatureStatus::Unsupported,
-//                             path_subjects,
-//                             errors: vec![error.to_string()],
-//                         });
-//                         continue;
-//                     }
-//                     Err(error) => {
-//                         add_invalid(
-//                             &mut signatures,
-//                             &mut failures,
-//                             sid_index,
-//                             signer_description(&sig_block.sid, None),
-//                             algorithm,
-//                             error.to_string(),
-//                         );
-//                         continue;
-//                     }
-//                 }
-//             }
-//         } else if let Some(key_id) = &sig_block.sid.key_id {
-//             // A keyId is opaque: the signer is whichever configured AK certificate verifies the signature.
-//             let candidates = trust
-//                 .ak_certificates
-//                 .iter()
-//                 .map(|ak| (Some(&ak.certificate), &ak.public_key, &ak.spki_der));
-//             let mut found = None;
-//             for (candidate_certificate, public_key, candidate_spki) in candidates {
-//                 if public_key
-//                     .verify(&algorithm_der, parsed.tbs_der(), sig_block.signature_value.as_ref())
-//                     .is_ok()
-//                 {
-//                     found = Some((candidate_certificate.cloned(), public_key, candidate_spki.clone()));
-//                     break;
-//                 }
-//             }
-//             let Some((certificate, public_key, spki_der)) = found else {
-//                 failures.push(FailReason::UnverifiableKeyId(sid_index));
-//                 signatures.push(SignatureReport {
-//                     index: sid_index,
-//                     signer: Some(format!("keyId:{}", hex::encode(key_id.as_ref()))),
-//                     algorithm,
-//                     status: SignatureStatus::Malformed,
-//                     path_subjects,
-//                     errors: vec![if trust.ak_certificates.is_empty() {
-//                         "no AK certificate is configured for this keyId-only signer".into()
-//                     } else {
-//                         "no configured AK certificate verifies this keyId-only signature".into()
-//                     }],
-//                 });
-//                 continue;
-//             };
-//             signature_checked = true;
-//             (certificate, KeySource::Borrowed(public_key), spki_der)
-//         } else {
-//             failures.push(FailReason::Malformed(format!(
-//                 "signature block {sid_index} has no signer identifier"
-//             )));
-//             signatures.push(SignatureReport {
-//                 index: sid_index,
-//                 signer: None,
-//                 algorithm,
-//                 status: SignatureStatus::Malformed,
-//                 path_subjects,
-//                 errors: vec!["no signer identifier".into()],
-//             });
-//             continue;
-//         };
-//
-//         let signer = signer_description(&sig_block.sid, certificate.as_ref());
-//         if !signature_checked {
-//             match key_source
-//                 .public_key()
-//                 .verify(&algorithm_der, parsed.tbs_der(), sig_block.signature_value.as_ref())
-//             {
-//                 Err(error) if is_unsupported(&error) => {
-//                     signatures.push(SignatureReport {
-//                         index: sid_index,
-//                         signer,
-//                         algorithm,
-//                         status: SignatureStatus::Unsupported,
-//                         path_subjects,
-//                         errors: vec![error.to_string()],
-//                     });
-//                     continue;
-//                 }
-//                 Err(error) => {
-//                     add_invalid(
-//                         &mut signatures,
-//                         &mut failures,
-//                         sid_index,
-//                         signer,
-//                         algorithm,
-//                         error.to_string(),
-//                     );
-//                     continue;
-//                 }
-//                 Ok(()) => {}
-//             }
-//         }
-//
-//         let Some(certificate) = certificate else {
-//                 failures.push(FailReason::Untrusted {
-//                     signature: sid_index,
-//                     reason: "public key is not a configured AK key and has no AK certificate".into(),
-//                 });
-//                 signatures.push(SignatureReport {
-//                     index: sid_index,
-//                     signer,
-//                     algorithm,
-//                     status: SignatureStatus::ValidButUntrusted,
-//                     path_subjects,
-//                     errors: vec!["public key is not trusted".into()],
-//                 });
-//             continue;
-//         };
-//
-//         for (_, previous) in &signer_certificates {
-//             if !previous.subject_matches(&certificate).unwrap_or(false) {
-//                 signer_identity_mismatch = true;
-//             }
-//         }
-//         signer_certificates.push((sid_index, certificate.clone()));
-//
-//         if let Err(reason) = validate_ak_certificate(sid_index, &certificate, &mut warnings) {
-//             failures.push(FailReason::KeyUsage(sid_index));
-//             errors.push(reason);
-//             signatures.push(SignatureReport {
-//                 index: sid_index,
-//                 signer,
-//                 algorithm,
-//                 status: SignatureStatus::Malformed,
-//                 path_subjects,
-//                 errors,
-//             });
-//             continue;
-//         }
-//
-//         let path_options = PathValidationOptions {
-//             time: verification_time,
-//             initial_policy_set: Vec::new(),
-//             explicit_policy: false,
-//             inhibit_policy_mapping: false,
-//             inhibit_any_policy: false,
-//             required_leaf_eku: Some(pkixattest::signing::ATTESTATION_KEY_EKU_PLACEHOLDER_OID.to_string()),
-//             max_depth: 16,
-//         };
-//         let path_result = if anchors.is_empty() {
-//             // Still validate the certificate itself (validity, extensions, EKU) so that the report
-//             // explains every problem, but without a trust anchor it can never pass.
-//             validate_path(
-//                 &certificate,
-//                 parsed.intermediates(),
-//                 std::slice::from_ref(&certificate),
-//                 &path_options,
-//             )
-//             .map_err(|error| error.to_string())
-//             .and_then(|_| {
-//                 Err("no trust anchor is configured and the AK certificate is not a self-signed AK certificate supplied out of band".to_string())
-//             })
-//         } else {
-//             validate_path(&certificate, parsed.intermediates(), &anchors, &path_options)
-//                 .map_err(|error| error.to_string())
-//         };
-//         match path_result {
-//             Ok(path) => {
-//                 path_subjects = path.certificates.iter().map(Certificate::subject_string).collect();
-//                 verified_spkis.push(spki_der);
-//                 signatures.push(SignatureReport {
-//                     index: sid_index,
-//                     signer,
-//                     algorithm,
-//                     status: SignatureStatus::Ok,
-//                     path_subjects,
-//                     errors,
-//                 });
-//             }
-//             Err(error) => {
-//                 failures.push(FailReason::Untrusted {
-//                     signature: sid_index,
-//                     reason: error.clone(),
-//                 });
-//                 signatures.push(SignatureReport {
-//                     index: sid_index,
-//                     signer,
-//                     algorithm,
-//                     status: SignatureStatus::ValidButUntrusted,
-//                     path_subjects,
-//                     errors: vec![error],
-//                 });
-//             }
-//         }
-//     }
-//
-//     if signer_identity_mismatch {
-//         failures.push(FailReason::SignerIdentityMismatch);
-//     }
-//     if !signatures
-//         .iter()
-//         .any(|signature| signature.status == SignatureStatus::Ok)
-//     {
-//         failures.push(FailReason::NoValidSignature);
-//     }
-//
-//     let ak_spki = report_ak_spkis(parsed, &verified_spkis, &mut warnings);
-//     let claims = report_claims(parsed, &mut warnings);
-//     let unrecognized = parsed.unrecognized.iter().map(unrecognized_item).collect();
-//     let verified = failures.is_empty();
-//     VerificationReport {
-//         format: "pkix-attest".into(),
-//         verified,
-//         signatures,
-//         ak_spki,
-//         claims,
-//         unrecognized,
-//         warnings,
-//         failures,
-//     }
-// }
-
 /// Validate all the required AK certificate properties, according to §3.2. Attestation Key Certificate Chain
 fn validate_ak_certificate_v2(ak_cert: &Certificate) -> Result<(), String> {
     let usage = ak_cert
@@ -722,7 +339,7 @@ fn validate_ak_certificate_v2(ak_cert: &Certificate) -> Result<(), String> {
         .extended_key_usage()
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "Extended Key Usage is absent".to_string())?;
-    let attestation_eku = pkixattest::signing::ATTESTATION_KEY_EKU_PLACEHOLDER_OID;
+    let attestation_eku = pkixattest::oids::ATTESTATION_KEY_EKU_OID;
     if !eku.0.iter().any(|oid| oid.to_string() == attestation_eku) {
         return Err("id-kp-attestationKey is absent".into());
     }
@@ -742,7 +359,7 @@ fn validate_ak_certificate(index: usize, certificate: &Certificate, warnings: &m
         .extended_key_usage()
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "Extended Key Usage is absent".to_string())?;
-    let attestation_eku = pkixattest::signing::ATTESTATION_KEY_EKU_PLACEHOLDER_OID;
+    let attestation_eku = pkixattest::oids::ATTESTATION_KEY_EKU_OID;
     if !eku.0.iter().any(|oid| oid.to_string() == attestation_eku) {
         return Err("id-kp-attestationKey is absent".into());
     }
@@ -757,11 +374,12 @@ fn validate_ak_certificate(index: usize, certificate: &Certificate, warnings: &m
     Ok(())
 }
 
-fn report_claims(parsed: &ParsedPkixEvidence, warnings: &mut Vec<String>) -> BTreeMap<String, Vec<serde_json::Value>> {
+fn report_claims(parsed: &SignedPkixEvidence<'_>, warnings: &mut Vec<String>) -> BTreeMap<String, Vec<serde_json::Value>> {
     let mut claims = BTreeMap::new();
-    for element in &parsed.evidence.tbs.reported_elements {
+    for element in &parsed.tbs().reported_elements {
         for claim in &element.claims {
-            let Some(config) = pkixattest::claim_config_by_oid(&claim.claim_type) else {
+            // TODO: ??
+            let Some(config) = parsed.known_claim_types().get_by_oid(&claim.claim_type) else {
                 continue;
             };
             match claim_json_value(&config.valuetype, &claim.value) {
@@ -818,11 +436,11 @@ fn decode_claim<T: rasn::Decode>(der: &[u8]) -> Result<T, String> {
     }
 }
 
-fn report_ak_spkis(parsed: &ParsedPkixEvidence, verified_spkis: &[Vec<u8>], warnings: &mut Vec<String>) -> AkSpkiReport {
+fn report_ak_spkis(parsed: &SignedPkixEvidence<'_>, verified_spkis: &[Vec<u8>], warnings: &mut Vec<String>) -> AkSpkiReport {
     let mut report = AkSpkiReport::default();
     let mut matched_der = HashSet::new();
     let mut unbacked_der = HashSet::new();
-    for element in &parsed.evidence.tbs.reported_elements {
+    for element in &parsed.tbs().reported_elements {
         for claim in &element.claims {
             if claim.claim_type != *pkixattest::oids::ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI {
                 continue;

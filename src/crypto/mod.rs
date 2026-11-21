@@ -10,6 +10,7 @@
 //! declare the extensions they need as plain data ([`ExtensionRequests`]) and consume the DER
 //! produced here.
 
+pub(crate) mod der_util;
 mod mldsa;
 pub mod path;
 mod rustcrypto;

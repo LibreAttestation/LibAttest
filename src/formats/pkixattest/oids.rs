@@ -2,8 +2,14 @@ use crate::formats::eat;
 use rasn::prelude::{ObjectIdentifier, Oid};
 use std::sync::LazyLock;
 
-// MikeO: There has gotta be a more elegant way to do this with match expressions,
-// MikeO: instead of essentially building the list three times.
+use crate::formats::pkixattest::PkixAttestError;
+
+/// Provisional, non-interoperable placeholder for draft-08's unassigned `id-kp-attestationKey`
+/// (`TBDMOD2` in sections 7-8). This private-enterprise arc is not an IANA assignment.
+pub const ATTESTATION_KEY_EKU_OID: &str = "1.3.6.1.4.1.32473.100.9999";
+
+// TODO: There has gotta be a more elegant way to do this with macros,
+//       instead of essentially building the list three times.
 pub const ID_PKIX_EVIDENCE_NAME: &str = "id-evidence";
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_NAME: &str = "id-evidence-claim";
 pub const ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_NAME: &str = "id-evidence-claim-key";
@@ -600,3 +606,20 @@ pub const ID_EVIDENCE_ELEMENT_NAME: &str = ID_PKIX_EVIDENCE_ENTITY_NAME;
 pub const ID_EVIDENCE_ELEMENT_KEY_NAME: &str = ID_PKIX_EVIDENCE_ENTITY_KEY_NAME;
 pub const ID_EVIDENCE_ELEMENT_PLATFORM_NAME: &str = ID_PKIX_EVIDENCE_ENTITY_PLATFORM_NAME;
 pub const ID_EVIDENCE_ELEMENT_TRANSACTION_NAME: &str = ID_PKIX_EVIDENCE_ENTITY_TRANSACTION_NAME;
+
+pub(crate) fn parse_oid(value: &str) -> Result<ObjectIdentifier, PkixAttestError> {
+    let arcs = value
+        .split('.')
+        .map(|arc| arc.parse::<u32>().map_err(|_| PkixAttestError::InvalidClaimValue))
+        .collect::<Result<Vec<_>, _>>()?;
+    if !valid_oid_arcs(&arcs) {
+        return Err(PkixAttestError::InvalidClaimValue);
+    }
+    Oid::new(&arcs)
+        .map(|oid| oid.to_owned())
+        .ok_or(PkixAttestError::InvalidClaimValue)
+}
+
+pub(crate) fn valid_oid_arcs(arcs: &[u32]) -> bool {
+    arcs.len() >= 2 && arcs[0] <= 2 && (arcs[0] == 2 || arcs[1] < 40)
+}

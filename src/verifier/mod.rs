@@ -5,7 +5,7 @@ use std::fmt;
 
 use crate::crypto::{CryptoError, PublicKey};
 use crate::formats::SupportedFormat;
-use crate::formats::pkixattest::parser::{ParseError, ParsedPkixEvidence, parse_evidence};
+use crate::formats::pkixattest::{ParseError, SignedPkixEvidence};
 
 pub use results::{FailReason, ResultEncoding, SignatureStatus, VerificationReport};
 use crate::crypto::x509::{public_key_spki_der, Certificate, TrustedKeysAndCerts, SubjectPublicKey};
@@ -34,7 +34,7 @@ impl fmt::Display for VerifierError {
 impl std::error::Error for VerifierError {}
 
 enum ParsedEvidence {
-    PkixAttest(ParsedPkixEvidence),
+    PkixAttest(SignedPkixEvidence<'static>),
 }
 
 /// Callback for externally resolving a `keyId` to an AK raw public key or certificate.
@@ -76,7 +76,7 @@ impl Verifier {
         if matches!(format, Some(SupportedFormat::PlainJSON)) {
             return Err(VerifierError::UnsupportedFormat);
         }
-        let parsed = parse_evidence(&bytes).map_err(VerifierError::Parse)?;
+        let parsed = SignedPkixEvidence::from_der(&bytes, None, None).map_err(VerifierError::Parse)?;
         Ok(Self {
             evidence: ParsedEvidence::PkixAttest(parsed),
             ak_keys: Vec::new(),

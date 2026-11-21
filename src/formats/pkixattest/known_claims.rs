@@ -1,6 +1,49 @@
-use crate::formats::pkixattest::{ClaimConfig, ClaimValueType, ElementConfig, oids};
+use crate::formats::pkixattest::{ElementConfig, oids};
+use crate::formats::pkixattest::pkix_evidence::ClaimValueType;
 use rasn::prelude::ObjectIdentifier;
 use std::sync::LazyLock;
+
+/// Static config for describing a claim of a given type.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct ClaimConfig {
+    /// The String name by which the claim is known, for example when serializing to and from JSON.
+    /// Where this is a port of an EAT claim, this is the EAT name of the claim.
+    pub name: String,
+
+    /// Alternative names by which the claim is known, for example as known in different specifications.
+    pub alt_names: Vec<String>,
+
+    /// OID of this claim.
+    pub oid: ObjectIdentifier,
+
+    /// OID of the element type under which this claim must be placed.
+    pub element_type: ObjectIdentifier,
+
+    /// The type of the value that this claim can hold.
+    pub valuetype: ClaimValueType,
+
+    /// Whether multiple copies of this claim type are allowed.
+    pub allow_duplicates: bool,
+}
+
+impl ClaimConfig {
+    pub fn new(
+        name: impl Into<String>,
+        oid: ObjectIdentifier,
+        element_type: ObjectIdentifier,
+        valuetype: ClaimValueType,
+        allow_duplicates: bool,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            alt_names: Vec::new(),
+            oid,
+            element_type,
+            valuetype,
+            allow_duplicates,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct ClaimNameMetadata {
@@ -115,6 +158,15 @@ pub fn get_claim_config_by_name(known_claims: &Vec<ClaimConfig>, name: &str) -> 
         .cloned()
 }
 
+pub fn get_claim_config_by_oid(known_claims: &Vec<ClaimConfig>, oid: &ObjectIdentifier) -> Option<ClaimConfig> {
+    // This is almost certainly the wrong way to do this, but I have no idea how to
+    // turn an Option<&&ClaimConfig> into an Option<&ClaimConfig> the "right" way".
+    match known_claims.iter().find(|claim| claim.oid == *oid) {
+        Some(claim) => Some(claim.clone()),
+        None => None,
+    }
+}
+
 pub fn claim_config_names_collide(
     known_claims: &[ClaimConfig],
     candidate: &ClaimConfig,
@@ -131,15 +183,6 @@ pub fn claim_config_names_collide(
     names.push(candidate.name.as_str());
     names.extend(candidate.alt_names.iter().map(String::as_str));
     has_duplicate_names(&names)
-}
-
-pub fn get_claim_config_by_oid(known_claims: &Vec<ClaimConfig>, oid: &ObjectIdentifier) -> Option<ClaimConfig> {
-    // This is almost certainly the wrong way to do this, but I have no idea how to
-    // turn an Option<&&ClaimConfig> into an Option<&ClaimConfig> the "right" way".
-    match known_claims.iter().find(|claim| claim.oid == *oid) {
-        Some(claim) => Some(claim.clone()),
-        None => None,
-    }
 }
 
 fn owned_alt_names(names: &[&str]) -> Vec<String> {
@@ -424,3 +467,58 @@ pub static CLAIM_TRANSACTION_TIMESTAMP: LazyLock<ClaimConfig> = LazyLock::new(||
     valuetype: ClaimValueType::Time,
     allow_duplicates: false,
 });
+
+/// The set of claim types that a [`PkixEvidenceBuilder`](super::PkixEvidenceBuilder) and its Elements recognize:
+/// the built-in ones plus any custom ones.
+///
+/// This is built up front and then borrowed immutably (`&'a KnownClaimTypes`) by every
+/// PkixEvidenceBuilder and Element that uses it, so it cannot change while they exist.
+#[derive(Debug, Clone)]
+pub struct KnownClaimTypes {
+    configs: Vec<ClaimConfig>,
+}
+
+impl KnownClaimTypes {
+    /// Only the claim types statically known to this library.
+    pub fn builtin() -> Self {
+        KnownClaimTypes {
+            configs: KNOWN_CLAIMS.iter().map(|&c| c.clone()).collect(),
+        }
+    }
+
+    /// Add a custom claim type.
+    ///
+    /// Idempotent: replaces a claim config with the same OID, or adds a new one (even a built-in one).
+    ///
+    /// Returns [`PkixAttestErrorCode::DuplicateClaimName`] if its canonical or alternate names
+    /// collide with an existing known claim.
+    pub fn add(&mut self, claim_config: ClaimConfig) -> Result<(), super::PkixAttestError> {
+        let replacing_index = self.configs.iter().position(|c| c.oid == claim_config.oid);
+        if claim_config_names_collide(&self.configs, &claim_config, replacing_index) {
+            return Err(super::PkixAttestError::DuplicateClaimName);
+        }
+        match replacing_index {
+            Some(index) => self.configs[index] = claim_config,
+            None => self.configs.push(claim_config),
+        }
+        Ok(())
+    }
+
+    /// Look up by canonical name or one of the alternate names.
+    pub fn get_by_name(&self, name: &str) -> Option<ClaimConfig> {
+        get_claim_config_by_name(&self.configs, name)
+    }
+
+    pub fn get_by_oid(&self, oid: &ObjectIdentifier) -> Option<ClaimConfig> {
+        get_claim_config_by_oid(&self.configs, oid)
+    }
+}
+
+impl Default for KnownClaimTypes {
+    fn default() -> Self {
+        Self::builtin()
+    }
+}
+
+/// Registry of built-in claim types, for evidence that uses no custom types.
+pub(crate) static BUILTIN_CLAIM_TYPES: LazyLock<KnownClaimTypes> = LazyLock::new(KnownClaimTypes::builtin);

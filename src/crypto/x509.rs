@@ -26,6 +26,7 @@ use x509_cert::name::Name;
 use x509_cert::request::{CertReq, CertReqInfo, ExtensionReq};
 use x509_cert::serial_number::SerialNumber;
 use x509_cert::time::{Time, Validity};
+use super::der_util::{decode_der_exact, is_canonical_der};
 
 // TODO: surely these exist in the X.509 library and don't need to be hard-coded here?
 const OID_BASIC_CONSTRAINTS: &str = "2.5.29.19";
@@ -88,6 +89,14 @@ impl Certificate {
 
     pub fn der(&self) -> &[u8] {
         &self.der
+    }
+
+    pub fn to_rasn_certificate(&self) -> Result<rasn_pkix::Certificate, CryptoError> {
+        let err_msg = "Failed to encode certificate".to_string();
+        if !is_canonical_der::<rasn_pkix::Certificate>(self.der()) {
+            return Err(CryptoError::Encoding(err_msg));
+        }
+        decode_der_exact::<rasn_pkix::Certificate>(self.der()).ok_or(CryptoError::Encoding(err_msg))
     }
 
     /// The subject name in RFC 4514 form, for display only.

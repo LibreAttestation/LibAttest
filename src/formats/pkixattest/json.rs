@@ -15,7 +15,7 @@ use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Element, PkixAttest};
+use super::pkix_evidence::PkixEvidenceBuilder;
 use crate::formats::{ClaimValue, FormatError};
 
 #[derive(Deserialize)]
@@ -24,14 +24,6 @@ struct StructuredJson {
     platform: Option<IndexMap<String, Value>>,
     transaction: Option<IndexMap<String, Value>>,
     key: Option<Vec<IndexMap<String, Value>>>,
-}
-
-/// The elements parsed from structured JSON.
-pub struct StructuredElements {
-    pub elements: Vec<Element>,
-
-    /// True if the JSON itself supplied an `iat` claim, so none should be added automatically.
-    pub has_iat: bool,
 }
 
 fn to_claim_value(name: &str, value: &Value) -> Result<ClaimValue, FormatError> {
@@ -55,29 +47,30 @@ fn to_claims(map: &IndexMap<String, Value>) -> Result<Vec<(String, ClaimValue)>,
         .collect()
 }
 
-/// Parses structured PkixAttest JSON into elements, in the order platform, transaction, keys.
-pub fn parse_structured(json: &str) -> Result<StructuredElements, FormatError> {
+/// Parses structured PkixAttest JSON and adds its elements to `evidence`, in the order
+/// platform, transaction, keys.
+///
+/// Elements can't exist outside the [`PkixEvidenceBuilder`] that defines their types, so rather than
+/// returning loose elements this fills the evidence you give it. Because the evidence is passed
+/// in, it can carry custom element and claim types.
+///
+/// On error, `evidence` may already contain the elements that were added before the failure.
+pub(crate) fn parse_structured(json: &str, evidence: &mut PkixEvidenceBuilder<'_>) -> Result<(), FormatError> {
     let parsed: StructuredJson =
         serde_json::from_str(json).map_err(|error| FormatError::EncodingError(error.to_string()))?;
-    let pkix = PkixAttest::new();
-    let mut elements = Vec::new();
-    let mut has_iat = false;
 
-    let mut push = |name: &str, map: &IndexMap<String, Value>| -> Result<(), FormatError> {
-        if map.contains_key(crate::formats::eat::EAT_IAT_NAME) {
-            has_iat = true;
-        }
-        elements.push(pkix.new_element_with_claims(name, to_claims(map)?)?);
+    let mut add = |name: &str, map: &IndexMap<String, Value>| -> Result<(), FormatError> {
+        evidence.add_element_with_claims(name, to_claims(map)?)?;
         Ok(())
     };
     if let Some(platform) = &parsed.platform {
-        push("platform", platform)?;
+        add("platform", platform)?;
     }
     if let Some(transaction) = &parsed.transaction {
-        push("transaction", transaction)?;
+        add("transaction", transaction)?;
     }
     for key in parsed.key.iter().flatten() {
-        push("key", key)?;
+        add("key", key)?;
     }
-    Ok(StructuredElements { elements, has_iat })
+    Ok(())
 }

@@ -47,3 +47,4 @@ path = "src/cli/tests/cli_output_tests.rs"
 default = []
 # TODO: go tag the formats with features
 # TODO: a feature 'json' that removes the serde_json import and all code that uses it.
+# TODO: a feature 'alloc'

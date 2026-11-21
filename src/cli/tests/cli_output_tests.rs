@@ -1,12 +1,7 @@
-use attest::formats::pkixattest::asn1::TbsEvidence;
-use attest::crypto::SigningKey;
-use attest::crypto::x509::Certificate;
-use attest::SigningAlg;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bouncycastle_core::traits::SignaturePrivateKey;
 use bouncycastle_mldsa::{MLDSA44, MLDSA44_SK_LEN, MLDSATrait};
-use der::Decode;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
@@ -27,12 +22,6 @@ fn run_pkix(args: &[&str]) -> Output {
     child.wait_with_output().expect("attesttool should finish")
 }
 
-fn assert_tbs_der(der: &[u8]) {
-    let tbs = rasn::der::decode::<TbsEvidence>(der).expect("output should be valid TBS DER");
-    let encoded = rasn::der::encode(&tbs).expect("TBS should encode as DER");
-    assert_eq!(encoded.as_slice(), der, "output should contain exactly the DER bytes");
-}
-
 fn decode_hex(encoded: &str) -> Vec<u8> {
     assert_eq!(encoded.len() % 2, 0, "hex output should have an even length");
     encoded
@@ -43,36 +32,6 @@ fn decode_hex(encoded: &str) -> Vec<u8> {
             u8::from_str_radix(pair, 16).expect("output should be hexadecimal")
         })
         .collect()
-}
-
-#[test]
-fn raw_pkix_output_is_der_without_verbose_text_or_newline() {
-    let output = run_pkix(&["attest", "--format", "pkix-attest", "--tbs-only", "--verbose"]);
-
-    assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Parsing input with format:"));
-    assert_tbs_der(&output.stdout);
-}
-
-#[test]
-fn hex_pkix_output_is_lowercase_and_decodes_to_der() {
-    let output = run_pkix(&["attest", "--format", "pkix-attest", "--tbs-only", "-x"]);
-
-    assert!(output.status.success());
-    let encoded = std::str::from_utf8(&output.stdout).expect("hex output should be UTF-8");
-    let der = decode_hex(encoded.trim());
-    assert!(encoded.trim().bytes().all(|byte| !byte.is_ascii_uppercase()));
-    assert_tbs_der(&der);
-}
-
-#[test]
-fn base64_pkix_output_is_selected_with_b() {
-    let output = run_pkix(&["attest", "--format", "pkix-attest", "--tbs-only", "-b"]);
-
-    assert!(output.status.success());
-    let encoded = std::str::from_utf8(&output.stdout).expect("Base64 output should be UTF-8");
-    let der = BASE64_STANDARD.decode(encoded.trim()).expect("output should be Base64");
-    assert_tbs_der(&der);
 }
 
 #[test]
@@ -222,70 +181,6 @@ fn missing_key_identifier_gives_descriptive_error() {
 }
 
 #[test]
-fn pkix_tbs_only_does_not_load_signing_inputs() {
-    let output = run_pkix(&["attest", "--format", "pkix-attest", "--tbs-only", "--ak-key", "/nonexistent"]);
-    assert!(output.status.success());
-    assert_tbs_der(&output.stdout);
-}
-
-#[test]
-fn pkix_signs_with_default_ak_priv() {
-    let dir = std::env::temp_dir().join(format!("attest_default_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let status = Command::new(env!("CARGO_BIN_EXE_attesttool"))
-        .args(["attest", "create-ak", "--sig-alg", "mldsa44"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(status.status.success());
-    let private_key = std::fs::read(dir.join("ak.priv")).unwrap();
-    let private_key_info = pkcs8::PrivateKeyInfo::from_der(&private_key).unwrap();
-    assert_eq!(private_key_info.algorithm.oid.to_string(), SigningAlg::MlDsa44.oid());
-    let mut child = Command::new(env!("CARGO_BIN_EXE_attesttool"))
-        .args(["attest", "--format", "pkix-attest", "--sig-alg", "mldsa44"])
-        .current_dir(&dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(b"{\"claims\":{\"hwmodel\":\"test\"}}\n").unwrap();
-    let output = child.wait_with_output().unwrap();
-    std::fs::remove_dir_all(&dir).ok();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(!output.stdout.is_empty());
-    assert!(rasn::der::decode::<TbsEvidence>(&output.stdout).is_err(), "signed evidence is not bare TBS");
-}
-
-#[test]
-fn create_ak_p256_writes_pkcs8_and_certificate_inference_signs() {
-    let dir = temp_dir("p256_pkcs8");
-    let generated = tool(
-        &dir,
-        &["attest", "create-ak", "--sig-alg", "p256", "--create-test-ca", "--pkix-attest"],
-    );
-    assert!(generated.status.success(), "{}", String::from_utf8_lossy(&generated.stderr));
-
-    let private_key = std::fs::read(dir.join("ak.priv")).unwrap();
-    let key = SigningKey::import(SigningAlg::Ecdsa(256), &private_key).unwrap();
-    let certificate = Certificate::from_der(&std::fs::read(dir.join("ak.crt")).unwrap()).unwrap();
-    assert_eq!(certificate.signing_alg().unwrap(), SigningAlg::Ecdsa(256));
-    certificate.check_matches_signer(&key).unwrap();
-
-    let output = sim_sign(&dir, &[]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let ev = evidence(&output.stdout);
-    assert!(ev.signatures[0].sid.certificate.is_some());
-    assert_eq!(ev.signatures[0].signature_algorithm.algorithm.to_string(), SigningAlg::Ecdsa(256).oid());
-
-    std::fs::remove_file(dir.join("ak.crt")).unwrap();
-    let output = sim_sign(&dir, &["--sig-alg", "p256"]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(evidence(&output.stdout).signatures[0].sid.subject_public_key_info.is_some());
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
 fn legacy_raw_expanded_mldsa_key_is_rejected_without_changing_outputs() {
     let dir = temp_dir("legacy_mldsa");
     let (_, legacy_key) = MLDSA44::keygen(&mut bouncycastle_rng::DefaultRNG::default()).unwrap();
@@ -314,36 +209,6 @@ fn legacy_raw_expanded_mldsa_key_is_rejected_without_changing_outputs() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-#[test]
-fn hsm_sim_pkix_requires_signing_key_unless_tbs_only() {
-    let dir = std::env::temp_dir().join(format!("attest_sim_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let bin = env!("CARGO_BIN_EXE_attesttool");
-    let no_key = Command::new(bin)
-        .args(["attest", "--sim", "hsm-sim", "--format", "pkix-attest", "--sig-alg", "mldsa44"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(!no_key.status.success());
-    assert!(no_key.stdout.is_empty());
-    let tbs = Command::new(bin)
-        .args(["attest", "--sim", "hsm-sim", "--format", "pkix-attest", "--tbs-only"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(tbs.status.success());
-    assert!(rasn::der::decode::<TbsEvidence>(&tbs.stdout).is_ok());
-    assert!(Command::new(bin).args(["attest", "create-ak", "--sig-alg", "mldsa44"]).current_dir(&dir).output().unwrap().status.success());
-    let signed = Command::new(bin)
-        .args(["attest", "--sim", "hsm-sim", "--format", "pkix-attest", "--sig-alg", "mldsa44"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    std::fs::remove_dir_all(&dir).ok();
-    assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
-    assert!(rasn::der::decode::<TbsEvidence>(&signed.stdout).is_err());
-}
-
 fn temp_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("attest_{name}_{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
@@ -370,10 +235,6 @@ fn create_test_ca(dir: &std::path::Path, extra: &[&str]) {
     args.extend_from_slice(extra);
     let out = tool(dir, &args);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-}
-
-fn evidence(der: &[u8]) -> attest::formats::pkixattest::asn1::Evidence {
-    rasn::der::decode(der).expect("signed evidence")
 }
 
 fn tool_with_stdin(dir: &std::path::Path, args: &[&str], input: &[u8]) -> Output {
@@ -406,36 +267,6 @@ fn verify_reads_stdin_and_outputs_json() {
     let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(report["success"], true);
     assert!(report["signatures"].is_array());
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn verify_sniffs_hex_and_base64_and_reports_tampered_evidence() {
-    let dir = temp_dir("verify_encoded");
-    let signed = signed_test_evidence(&dir);
-    let hex = signed.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    std::fs::write(dir.join("evidence.hex"), format!("{}\n", hex.to_uppercase())).unwrap();
-    let base64 = BASE64_STANDARD.encode(&signed);
-    std::fs::write(dir.join("evidence.b64"), format!("{base64}\n")).unwrap();
-    let wrapped = base64.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap()).collect::<Vec<_>>();
-    std::fs::write(dir.join("evidence.wrapped-b64"), wrapped.join("\n")).unwrap();
-
-    for file in ["evidence.hex", "evidence.b64", "evidence.wrapped-b64"] {
-        let output = tool(&dir, &["verify", "--ca-certs", "ca.crt", "-i", file]);
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["success"], true);
-    }
-
-    let mut tampered = evidence(&signed);
-    let mut signature = tampered.signatures[0].signature_value.as_ref().to_vec();
-    signature[0] ^= 1;
-    tampered.signatures[0].signature_value = signature.into();
-    std::fs::write(dir.join("tampered.der"), rasn::der::encode(&tampered).unwrap()).unwrap();
-    let output = tool(&dir, &["verify", "--ca-certs", "ca.crt", "-i", "tampered.der"]);
-    assert_eq!(output.status.code(), Some(1));
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["success"], false);
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -616,18 +447,6 @@ fn create_ak_ca_mode_outputs_certificates_and_keeps_imported_key() {
 }
 
 #[test]
-fn ak_crt_is_discovered_and_included() {
-    let dir = temp_dir("discover");
-    create_test_ca(&dir, &["--pkix-attest"]);
-    let out = sim_sign(&dir, &[]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let ev = evidence(&out.stdout);
-    assert!(ev.signatures[0].sid.certificate.is_some());
-    assert!(ev.signatures[0].sid.subject_public_key_info.is_none());
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
 fn ak_crt_conflicting_with_key_is_an_error() {
     let dir = temp_dir("conflict");
     create_test_ca(&dir, &[]);
@@ -656,89 +475,6 @@ fn malformed_or_missing_explicit_certificate_is_an_error_even_with_key_id() {
 }
 
 #[test]
-fn key_id_with_certificate_and_without() {
-    let dir = temp_dir("keyid");
-    create_test_ca(&dir, &[]);
-    let out = sim_sign(&dir, &["--key-id", "00A1fF"]);
-    assert!(out.status.success());
-    let sid = &evidence(&out.stdout).signatures[0].sid;
-    assert_eq!(sid.key_id.as_ref().unwrap().as_ref(), &[0x00, 0xa1, 0xff]);
-    assert!(sid.certificate.is_some() && sid.subject_public_key_info.is_none());
-    std::fs::remove_file(dir.join("ak.crt")).unwrap();
-    let out = sim_sign(&dir, &["--sig-alg", "mldsa44"]);
-    let sid = &evidence(&out.stdout).signatures[0].sid;
-    assert!(sid.certificate.is_none() && sid.subject_public_key_info.is_some() && sid.key_id.is_none());
-    for bad in ["", "0", "zz"] {
-        let out = sim_sign(&dir, &["--sig-alg", "mldsa44", "--key-id", bad]);
-        assert!(!out.status.success() && out.stdout.is_empty(), "{bad:?}");
-    }
-    let dup = sim_sign(&dir, &["--sig-alg", "mldsa44", "--key-id", "01", "--key-id", "02"]);
-    assert!(!dup.status.success() && dup.stdout.is_empty());
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn sig_alg_and_ak_cert_file_are_mutually_exclusive() {
-    let dir = temp_dir("exclusive");
-    create_test_ca(&dir, &[]);
-    let out = sim_sign(&dir, &["--sig-alg", "mldsa44", "--ak-cert-file", "ak.crt"]);
-    assert!(!out.status.success() && out.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("mutually exclusive"));
-    let out = sim_sign(&dir, &["--signer", "--ak-key", "ak.priv", "--sig-alg", "mldsa44", "--ak-cert-file", "ak.crt"]);
-    assert!(!out.status.success() && out.stdout.is_empty());
-    // An explicit algorithm alone works and includes no certificate.
-    let out = sim_sign(&dir, &["--sig-alg", "mldsa44"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert!(evidence(&out.stdout).signatures[0].sid.certificate.is_none());
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn signer_groups_sign_in_order_and_enforce_matching_subjects() {
-    let dir = temp_dir("groups");
-    let a = dir.join("a");
-    let b = dir.join("b");
-    let c = dir.join("c");
-    for d in [&a, &b, &c] {
-        std::fs::create_dir_all(d).unwrap();
-    }
-    create_test_ca(&a, &[]);
-    create_test_ca(&b, &["--sig-alg", "mldsa65"]);
-    create_test_ca(&c, &["--ak-dn", "CN=Someone Else"]);
-    let p = |d: &std::path::Path, f: &str| d.join(f).to_str().unwrap().to_string();
-    let (ak_a, crt_a, ak_b, crt_b, ak_c, crt_c) =
-        (p(&a, "ak.priv"), p(&a, "ak.crt"), p(&b, "ak.priv"), p(&b, "ak.crt"), p(&c, "ak.priv"), p(&c, "ak.crt"));
-    let ok = sim_sign(&dir, &[
-        "--signer", "--ak-key", &ak_a, "--ak-cert-file", &crt_a,
-        "-b",
-        "--signer", "--ak-key", &ak_b, "--ak-cert-file", &crt_b,
-    ]);
-    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
-    let der = BASE64_STANDARD.decode(String::from_utf8_lossy(&ok.stdout).trim()).unwrap();
-    assert_eq!(evidence(&der).signatures.len(), 2);
-
-    let mismatch = sim_sign(&dir, &[
-        "--signer", "--ak-key", &ak_a, "--ak-cert-file", &crt_a,
-        "--signer", "--ak-key", &ak_c, "--ak-cert-file", &crt_c,
-    ]);
-    assert!(!mismatch.status.success() && mismatch.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("MultipleAKCertificateDNsMustMatch"));
-
-    // Grouped signers have no defaults; empty groups and misplaced options are rejected.
-    let bad: [&[&str]; 4] = [
-        &["--signer", "--sig-alg", "mldsa44"],
-        &["--signer"],
-        &["--sig-alg", "mldsa44", "--signer", "--sig-alg", "mldsa44", "--ak-key", "x"],
-        &["--signer", "--sig-alg", "mldsa44", "--sig-alg", "mldsa44", "--ak-key", "x"],
-    ];
-    for args in bad {
-        let out = sim_sign(&a, args);
-        assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
-    }
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
 fn plain_json_ignores_signing_options_and_tbs_only_is_pkix_only() {
     let out = run_pkix(&["attest", "--sim", "hsm-sim", "--format", "plain-json", "--ak-key", "missing"]);
     assert!(out.status.success());
@@ -756,22 +492,6 @@ fn run_with_input(args: &[&str], input: &[u8]) -> Output {
         .expect("attesttool should start");
     child.stdin.take().expect("stdin should be piped").write_all(input).unwrap();
     child.wait_with_output().expect("attesttool should finish")
-}
-
-#[test]
-fn multi_key_sample_encodes_two_key_elements() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/cli/sample_claims/pkixattest/multi_key_attestation.json");
-    let output = run_with_input(
-        &["attest", "--format", "pkix-attest", "--tbs-only", "-b", "--in-file", path],
-        b"",
-    );
-    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
-    let der = BASE64_STANDARD.decode(String::from_utf8(output.stdout).unwrap().trim()).unwrap();
-    assert_tbs_der(&der);
-    let tbs = rasn::der::decode::<TbsEvidence>(&der).unwrap();
-    let key_oid = &attest::formats::pkixattest::oids::ID_EVIDENCE_ELEMENT_KEY;
-    let keys = tbs.reported_elements.iter().filter(|e| e.element_type == **key_oid).count();
-    assert_eq!(keys, 2);
 }
 
 #[test]

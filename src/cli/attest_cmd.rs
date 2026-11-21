@@ -277,7 +277,7 @@ pub fn parse_input(
 }
 
 fn describe_format_error(error: &FormatError) -> String {
-    use attest::formats::pkixattest::PkixAttestErrorCode as Code;
+    use attest::formats::pkixattest::PkixAttestError as Code;
     match error {
         FormatError::PkixAttestError(Code::MissingKeyIdentifier) => {
             "Mandatory claim \"key_identifier\" is missing".to_string()

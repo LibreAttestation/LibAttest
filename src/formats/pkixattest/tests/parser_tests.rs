@@ -1,4 +1,5 @@
 use super::*;
+use crate::formats::pkixattest::SignedPkixEvidence;
 use crate::formats::pkixattest::oids;
 use rasn::prelude::{Any, Integer, ObjectIdentifier, Oid, Utf8String};
 
@@ -18,8 +19,12 @@ fn evidence(elements: Vec<asn1::ReportedElement>) -> asn1::Evidence {
     asn1::Evidence::new(tbs, vec![signature], None)
 }
 
+fn parse(der: &[u8]) -> Result<SignedPkixEvidence<'static>, ParseError> {
+    SignedPkixEvidence::from_der(der, None, None)
+}
+
 fn parse_error(evidence: asn1::Evidence) -> ParseError {
-    parse_evidence(&rasn::der::encode(&evidence).unwrap()).unwrap_err()
+    parse(&rasn::der::encode(&evidence).unwrap()).unwrap_err()
 }
 
 #[test]
@@ -32,18 +37,18 @@ fn parses_canonical_evidence_and_rejects_trailing_data() {
         )],
     );
     let der = rasn::der::encode(&evidence(vec![platform.clone()])).unwrap();
-    let parsed = parse_evidence(&der).unwrap();
-    assert_eq!(parsed.evidence.tbs.reported_elements.len(), 1);
-    assert_eq!(parsed.tbs_der(), rasn::der::encode(&parsed.evidence.tbs).unwrap());
-    assert!(parsed.unrecognized.is_empty());
+    let parsed = parse(&der).unwrap();
+    assert_eq!(parsed.tbs().reported_elements.len(), 1);
+    assert_eq!(parsed.tbs_der().unwrap(), rasn::der::encode(parsed.tbs()).unwrap());
+    assert!(parsed.unrecognized().is_empty());
 
     let mut non_canonical = vec![der[0], 0x81, der[1]];
     non_canonical.extend_from_slice(&der[2..]);
-    assert!(parse_evidence(&non_canonical).is_err());
+    assert!(parse(&non_canonical).is_err());
 
     let mut with_trailing_data = der;
     with_trailing_data.push(0);
-    assert_eq!(parse_evidence(&with_trailing_data), Err(ParseError::TrailingData));
+    assert_eq!(parse(&with_trailing_data).unwrap_err(), ParseError::TrailingData);
 
     let mut empty_key_id = evidence(vec![platform]);
     empty_key_id.signatures[0].sid.key_id = Some(Vec::new().into());
@@ -68,9 +73,9 @@ fn decodes_intermediate_certificates_as_canonical_crypto_certificates() {
     let mut evidence = evidence(vec![platform]);
     evidence.intermediate_certificates = Some(vec![rasn_certificate]);
 
-    let parsed = parse_evidence(&rasn::der::encode(&evidence).unwrap()).unwrap();
-    assert_eq!(parsed.intermediates().len(), 1);
-    assert_eq!(parsed.intermediates()[0].der(), certificate.der());
+    let parsed = parse(&rasn::der::encode(&evidence).unwrap()).unwrap();
+    assert_eq!(parsed.intermediate_certificates().len(), 1);
+    assert_eq!(parsed.intermediate_certificates()[0].der(), certificate.der());
 }
 
 #[test]
@@ -78,16 +83,16 @@ fn reports_unknown_elements_and_claims_without_rejecting_evidence() {
     let unknown_element = oid(&[1, 3, 6, 1, 4, 1, 99999, 1]);
     let unknown_claim = oid(&[1, 3, 6, 1, 4, 1, 99999, 2]);
     let element = asn1::ReportedElement::new(unknown_element.clone(), vec![claim(unknown_claim.clone(), true)]);
-    let parsed = parse_evidence(&rasn::der::encode(&evidence(vec![element])).unwrap()).unwrap();
-    assert_eq!(parsed.unrecognized, vec![UnrecognizedItem::Element(unknown_element)]);
+    let parsed = parse(&rasn::der::encode(&evidence(vec![element])).unwrap()).unwrap();
+    assert_eq!(parsed.unrecognized(), vec![UnrecognizedItem::Element(unknown_element)]);
 
     let element = asn1::ReportedElement::new(
         oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
         vec![claim(unknown_claim.clone(), true)],
     );
-    let parsed = parse_evidence(&rasn::der::encode(&evidence(vec![element])).unwrap()).unwrap();
+    let parsed = parse(&rasn::der::encode(&evidence(vec![element])).unwrap()).unwrap();
     assert_eq!(
-        parsed.unrecognized,
+        parsed.unrecognized(),
         vec![UnrecognizedItem::Claim {
             element_type: oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
             claim_type: unknown_claim,
@@ -146,7 +151,7 @@ fn validates_fips_level_and_common_criteria_eal() {
             Utf8String::from("EAL4+AVA_VAN.5,ALC_FLR.3"),
         ),
     ];
-    assert!(parse_evidence(&rasn::der::encode(&evidence(vec![platform(valid_eal)])).unwrap()).is_ok());
+    assert!(parse(&rasn::der::encode(&evidence(vec![platform(valid_eal)])).unwrap()).is_ok());
 }
 
 #[test]
@@ -174,5 +179,5 @@ fn rejects_device_bound_claims_that_contradict_key_attributes() {
             claim(oids::ID_EVIDENCE_CLAIM_KEY_NEVER_EXTRACTABLE.clone(), true),
         ],
     );
-    assert!(parse_evidence(&rasn::der::encode(&evidence(vec![valid_key])).unwrap()).is_ok());
+    assert!(parse(&rasn::der::encode(&evidence(vec![valid_key])).unwrap()).is_ok());
 }

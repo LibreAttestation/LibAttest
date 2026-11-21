@@ -1,7 +1,7 @@
 use attest::SigningAlg;
 use attest::crypto::x509::{create_csr, create_test_ca_certificate, issue_certificate};
 use attest::crypto::{DEFAULT_VALIDITY_DAYS, Signer, SigningKey};
-use attest::formats::{FormatProfile, extension_requests};
+use attest::formats::{SupportedFormat, extension_requests};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,7 @@ pub struct CreateAkOptions {
     pub ak_dn: String,
     pub create_test_ca: bool,
     pub ca_dn: String,
-    pub profiles: Vec<FormatProfile>,
+    pub profiles: Vec<SupportedFormat>,
     pub force: bool,
 }
 

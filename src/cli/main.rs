@@ -290,7 +290,7 @@ fn main() {
         }) => {
             let mut profiles = Vec::new();
             if *pkix_attest {
-                profiles.push(formats::FormatProfile::PkixAttest);
+                profiles.push(formats::SupportedFormat::PkixAttest);
             }
             let opts = create_ak_cmd::CreateAkOptions {
                 alg: (*sig_alg).into(),

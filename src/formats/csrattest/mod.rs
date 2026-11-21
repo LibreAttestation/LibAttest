@@ -1,15 +1,4 @@
 
-der::{ObjectIdentifier}
-
-/// A lookup table of the OID values of every supported format.
-/// ... or would it be better to hold these within each format module? 
-pub const Vec<ObjectIdentifier> OID_TABLE = {
-
-}
-// TODO: would this be better as an enum?
-
-
-
 // TODO: create structs / enums to hold all the data
 
 

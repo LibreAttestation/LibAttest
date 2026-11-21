@@ -1,3 +1,5 @@
+//! TODO: crate docs
+
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::crypto::x509::Certificate;
 use crate::formats;
@@ -7,6 +9,9 @@ pub use crate::formats::{Claim, ClaimType, ClaimValue};
 mod tests;
 
 pub struct Attester {
+    /// Explicit elements and claims that came from structured PkixAttest JSON. Claims added with
+    /// [`Attester::add_claim`] are layered on top of this when the evidence is built.
+    pkix_base: Option<formats::pkixattest::PkixEvidenceBuilder<'static>>,
     claims: Vec<Claim>,
     add_timestamp: bool, // signing key
 }
@@ -15,12 +20,14 @@ impl Attester {
     /// Creates a new empty instance.
     pub fn new() -> Self {
         Self {
+            pkix_base: None,
             claims: Vec::new(),
             add_timestamp: true,
         }
     }
 
     // TODO: wrap this is a plainjson cargo feature so that the `use base64` can be compiled out when you don't need plainjson support.
+
     /// Instantiate a new Attester from a plainjson blob of measurements
     pub fn from_json(json: String) -> Attester {
         Attester::try_from_json(json).unwrap()
@@ -37,17 +44,12 @@ impl Attester {
         let serdejson: formats::plainjson::PlainJsonBlob = match serde_json::from_str(&json) {
             Ok(blob) => blob,
             Err(flat_error) => {
-                return match formats::pkixattest::json::parse_structured(&json) {
-                    Ok(structured) => {
-                        if structured.has_iat {
+                return match formats::pkixattest::PkixEvidenceBuilder::from_json(&json) {
+                    Ok(evidence) => {
+                        if evidence.has_claim(&formats::pkixattest::oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP) {
                             attester.no_auto_timestamp();
                         }
-                        for element in structured.elements {
-                            attester.add_claim(Claim {
-                                t: ClaimType::PkixElement(element),
-                                v: ClaimValue::Null,
-                            });
-                        }
+                        attester.pkix_base = Some(evidence);
                         Ok(attester)
                     }
                     Err(structured_error) => {
@@ -117,36 +119,31 @@ impl Attester {
         }
     }
 
-    fn build_pkix(&self) -> Result<formats::pkixattest::PkixAttest, formats::FormatError> {
+    fn build_pkix(&self) -> Result<formats::pkixattest::PkixEvidenceBuilder<'static>, formats::FormatError> {
         // TODO: if there was a config file provided, then feed it in first.
 
-        let mut pkixattest = formats::pkixattest::PkixAttest::new();
+        let mut pkixattest = self
+            .pkix_base
+            .clone()
+            .unwrap_or_else(formats::pkixattest::PkixEvidenceBuilder::new);
         for claim in &self.claims {
             let result = match &claim.t {
                 ClaimType::String(t) => {
                     match pkixattest.add_claim_by_name(t.clone(), Some(claim.v.clone())) {
                         Ok(()) => Ok(()),
-                        Err(formats::pkixattest::PkixAttestErrorCode::ClaimTypeUnknown) => {
+                        Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown) => {
                             // Try it as a dotted OID string instead
                             if t.contains('.') {
-                                formats::pkixattest::parse_oid(t)
+                                formats::pkixattest::oids::parse_oid(t)
                                     .and_then(|oid| pkixattest.add_claim_by_oid(&oid, Some(claim.v.clone())))
                             } else {
-                                Err(formats::pkixattest::PkixAttestErrorCode::ClaimTypeUnknown)
+                                Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown)
                             }
                         }
                         Err(error) => Err(error),
                     }
                 }
                 ClaimType::PkixClaim(oid) => pkixattest.add_claim_by_oid(oid, Some(claim.v.clone())),
-                ClaimType::PkixElement(element) => {
-                    if !matches!(&claim.v, ClaimValue::Null) {
-                        return Err(formats::FormatError::EncodingError(
-                            "values attached to explicit PKIX elements are not allowed".to_string(),
-                        ));
-                    }
-                    pkixattest.add_element(element.clone())
-                }
                 _ => return Err(formats::FormatError::EncodingError("Claim not supported".to_string())),
             };
             if let Err(error) = result {
@@ -156,11 +153,13 @@ impl Attester {
         Ok(pkixattest)
     }
 
+    // TODO: why is this pub? The whole point of Attester is to abstract away the underlying format.
     /// Freezes the claims (adding the automatic timestamp if enabled) into PKIX Evidence that can be
-    /// signed, repeatedly, with [`formats::pkixattest::signing::SignedEvidence::sign`].
-    pub fn start_pkix_signing(&mut self) -> Result<formats::pkixattest::signing::SignedEvidence, formats::FormatError> {
+    /// signed, repeatedly, with [`formats::pkixattest::SignedPkixEvidence::sign`].
+    pub fn start_pkix_signing(&mut self) -> Result<formats::pkixattest::SignedPkixEvidence<'static>, formats::FormatError> {
         self.add_auto_timestamp();
-        self.build_pkix()?.start_signing().map_err(signing_error)
+        let tbs = self.build_pkix()?.to_tbs_evidence()?;
+        formats::pkixattest::SignedPkixEvidence::new(tbs, None, None).map_err(signing_error)
     }
 
     /// Encode PKIX Evidence signed by `key`, as DER. The signature covers the TBS evidence only.
@@ -199,6 +198,11 @@ impl Attester {
 
         return match format {
             formats::SupportedFormat::PlainJSON => {
+                if self.pkix_base.is_some() {
+                    return Err(formats::FormatError::EncodingError(
+                        "Structured PKIX elements cannot be encoded as plain JSON".to_string(),
+                    ));
+                }
                 let mut json = formats::plainjson::PlainJsonBlob::new();
                 for claim in &self.claims {
                     match &claim.t {
@@ -243,6 +247,6 @@ impl Attester {
     } // fn encode()
 } // impl Attester
 
-fn signing_error(error: formats::pkixattest::SigningError) -> formats::FormatError {
+fn signing_error(error: formats::pkixattest::PkixAttestError) -> formats::FormatError {
     formats::FormatError::EncodingError(error.to_string())
 }

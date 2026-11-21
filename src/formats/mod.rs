@@ -7,7 +7,7 @@
 use std::fmt;
 
 use std::io;
-use crate::formats::pkixattest::PkixAttestErrorCode;
+use crate::formats::pkixattest::PkixAttestError;
 
 pub mod eat;
 pub mod pkixattest;
@@ -18,31 +18,25 @@ struct FormatVerificationError {
     reason: String,
 }
 
-/// A format profile a caller selects when creating keys, CSRs or certificates. Distinct values can
-/// be combined, so each future format adds a variant rather than a boolean.
-///
-/// This enum is `#[non_exhaustive]`: downstream matches must include a wildcard arm, so new
-/// profiles can be added without breaking them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum FormatProfile {
-    PkixAttest,
-}
-
-/// The extensions required by the selected profiles. Repeated entries do not duplicate extensions;
-/// with no profiles nothing is requested. Rules for resolving conflicts between different profiles
-/// are deferred until a second profile exists.
-pub fn extension_requests(profiles: &[FormatProfile]) -> crate::crypto::ExtensionRequests {
+/// The X.509 extensions that keys, CSRs or certificates need in order to be usable with the
+/// selected formats. Repeated entries do not duplicate extensions; formats that need nothing from
+/// the certificate (e.g. `PlainJSON`) contribute nothing, and with no formats nothing is requested.
+/// Rules for resolving conflicts between different formats are deferred until a second
+/// certificate-affecting format exists.
+pub fn extension_requests(formats: &[SupportedFormat]) -> crate::crypto::ExtensionRequests {
     let mut requests = crate::crypto::ExtensionRequests::default();
-    for profile in profiles {
-        match profile {
-            FormatProfile::PkixAttest => requests.add(&pkixattest::extension_requests()),
+    for format in formats {
+        match format {
+            SupportedFormat::PlainJSON => {}
+            SupportedFormat::PkixAttest => requests.add(&pkixattest::x509_extensions()),
         }
     }
     requests
 }
 
-#[derive(Clone, Debug)]
+/// An attestation wire format, selected when encoding or decoding evidence, or (as a set, via
+/// [`extension_requests`]) when creating keys, CSRs or certificates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SupportedFormat {
     PlainJSON,
     PkixAttest,
@@ -105,7 +99,6 @@ pub enum ClaimType {
     String(String),
     BinTag(Vec<u8>),
     PkixClaim(rasn::types::ObjectIdentifier),
-    PkixElement(pkixattest::Element), // this is not right. Needs something that holds a list of claims.
 }
 
 /// General abstract data types supported by attestation formats.
@@ -143,11 +136,11 @@ pub struct FormatMetadata<'a> {
 pub enum FormatError {
     FormatNotSupportedError,
     EncodingError(String),
-    PkixAttestError(PkixAttestErrorCode),
+    PkixAttestError(PkixAttestError),
 }
 
-impl From<PkixAttestErrorCode> for FormatError {
-    fn from(error: PkixAttestErrorCode) -> Self {
+impl From<PkixAttestError> for FormatError {
+    fn from(error: PkixAttestError) -> Self {
         Self::PkixAttestError(error)
     }
 }

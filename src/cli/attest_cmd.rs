@@ -1,8 +1,7 @@
-use crate::{AvailableSims, OutputEncoding, SupportedFormat, hsm_sim};
+use crate::{AvailableSims, OutputEncoding, hsm_sim};
 use attest::attester::Attester;
 use attest::formats;
-use attest::formats::FormatError;
-use attest::formats::FormatError::EncodingError;
+use attest::formats::{EvidenceFormat, FormatError};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use std::{
@@ -232,7 +231,7 @@ fn sign_pkix(attester: &mut Attester, opts: &SigningOptions) -> Result<Vec<u8>, 
             .map_err(|e| format!("signer {}: {e}", n + 1))?;
         // `loaded` (and the private key) is dropped here, before the next signer is loaded.
     }
-    signed.encode().map_err(|e| e.to_string())
+    EvidenceFormat::encode(&signed).map_err(|e| e.to_string())
 }
 
 pub fn parse_input(
@@ -277,7 +276,7 @@ pub fn parse_input(
 }
 
 fn describe_format_error(error: &FormatError) -> String {
-    use attest::formats::pkixattest::PkixAttestErrorCode as Code;
+    use attest::formats::pkixattest::PkixAttestError as Code;
     match error {
         FormatError::PkixAttestError(Code::MissingKeyIdentifier) => {
             "Mandatory claim \"key_identifier\" is missing".to_string()

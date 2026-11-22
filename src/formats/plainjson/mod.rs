@@ -1,14 +1,15 @@
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use chrono::naive::NaiveDateTime;
-use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::HashMap;
-use std::time::SystemTime;
 
 use crate::formats;
+use crate::formats::FormatMetadata;
+
+const PLAIN_JSON_METADATA: FormatMetadata = FormatMetadata {
+    name: "PlainJson",
+    description: "A simple unsigned data format, mainly for debugging.",
+};
 
 #[derive(Deserialize, Serialize)]
 pub struct PlainJsonBlob {
@@ -70,7 +71,7 @@ impl PlainJsonBlob {
     // }
 
     /// Encodes the PlainJson object, including performing a cryptographic signature.
-    pub fn encode(&self) -> Result<Vec<u8>, serde_json::error::Error> {
+    fn encode(&self) -> Result<Vec<u8>, serde_json::error::Error> {
         // TODO:
         // TODO: this will require &mut self
         // self.sign(privkey, certchain);
@@ -79,5 +80,54 @@ impl PlainJsonBlob {
             Ok(result) => Ok(result.into_bytes()),
             Err(err) => Err(err),
         }
+    }
+}
+
+impl formats::EvidenceFormat for PlainJsonBlob {
+    /// Parses the same JSON shape that [`PlainJsonBlob::encode`] / `to_json` produce:
+    /// `{"claims": {...}, "signature": ..., "certs": [...]}`.
+    fn from_json(json_blob: &str) -> Result<Self, formats::FormatError> {
+        serde_json::from_str(json_blob).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+    }
+
+    fn to_json(&self) -> Result<String, formats::FormatError> {
+        serde_json::to_string(self).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+    }
+
+    /// UTF-8 JSON, the same bytes as [`PlainJsonBlob::encode`].
+    fn encode(&self) -> Result<Vec<u8>, formats::FormatError> {
+        PlainJsonBlob::encode(self).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, formats::FormatError> {
+        serde_json::from_slice(data).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+    }
+
+    /// Plain JSON places no requirements on the signing certificate.
+    fn x509_ak_extensions() -> crate::crypto::ExtensionRequests {
+        crate::crypto::ExtensionRequests::default()
+    }
+
+    fn format_metadata() -> FormatMetadata<'static> {
+        PLAIN_JSON_METADATA
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::formats::EvidenceFormat;
+
+    #[test]
+    fn evidence_format_encode_decode_round_trips() {
+        let mut blob = PlainJsonBlob::new();
+        blob.add_key_value("hwmodel".into(), serde_json::Value::String("m".into()));
+        blob.add_binary_value("nonce".into(), &[1, 2, 3]);
+
+        let bytes = EvidenceFormat::encode(&blob).unwrap();
+        assert_eq!(bytes, blob.encode().unwrap());
+        let back = <PlainJsonBlob as EvidenceFormat>::decode(&bytes).unwrap();
+        assert_eq!(back.claims, blob.claims);
+        assert!(<PlainJsonBlob as EvidenceFormat>::decode(b"not json").is_err());
     }
 }

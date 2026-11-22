@@ -1,0 +1,318 @@
+//! Evidence built with non-builtin registries of element and claim types.
+//!
+//! This is an integration test, so it only uses what `attest` exports: it is also the check that
+//! the registry API is complete enough to be used from outside the crate.
+
+use attest::crypto::{SigningAlg, SigningKey};
+use attest::verifier::{SignatureStatus, Verifier};
+use attest::Signer;
+use attest::formats::pkixattest::known_claims::ClaimConfig;
+use attest::formats::pkixattest::oids;
+use attest::formats::pkixattest::{
+    ClaimValueType, ElementConfig, KnownClaimTypes, KnownElementTypes, PkixAttestError, PkixEvidenceBuilder,
+    SignedPkixEvidence,
+};
+use attest::formats::{ClaimValue, EvidenceFormat, FormatError, SupportedFormat};
+use rasn::prelude::{ObjectIdentifier, Oid};
+
+fn oid(arcs: &[u32]) -> ObjectIdentifier {
+    Oid::new(arcs).unwrap().to_owned()
+}
+
+/// The tests' own vocabulary lives under a private arc: one element type and the claims on it.
+fn device() -> ObjectIdentifier {
+    oid(&[1, 3, 6, 1, 4, 1, 99999, 1])
+}
+
+fn device_claim(n: u32) -> ObjectIdentifier {
+    oid(&[1, 3, 6, 1, 4, 1, 99999, 1, n])
+}
+
+fn s(value: &str) -> ClaimValue {
+    ClaimValue::String(value.to_string())
+}
+
+fn json_value(json: &str) -> serde_json::Value {
+    serde_json::from_str(json).unwrap()
+}
+
+/// Registries started from empty, holding a `device` element and three claims for it, and nothing
+/// that the library ships with.
+fn from_scratch() -> (KnownElementTypes, KnownClaimTypes) {
+    let mut elements = KnownElementTypes::new();
+    elements.add(ElementConfig::new("device", device(), false)).unwrap();
+    let mut claims = KnownClaimTypes::new();
+    for config in [
+        ClaimConfig::new("serial", device_claim(1), device(), ClaimValueType::Utf8String, false),
+        ClaimConfig::new("battery", device_claim(2), device(), ClaimValueType::Int, false),
+        ClaimConfig::new("provisioned", device_claim(3), device(), ClaimValueType::Bool, false),
+    ] {
+        claims.add(config).unwrap();
+    }
+    (elements, claims)
+}
+
+// ---- building registries -------------------------------------------------------------------
+
+#[test]
+fn a_registry_started_empty_knows_only_what_was_added() {
+    let empty_elements = KnownElementTypes::new();
+    let empty_claims = KnownClaimTypes::new();
+    assert!(empty_elements.get_by_name("platform").is_none());
+    assert!(empty_claims.get_by_name("vendor").is_none());
+
+    let (elements, claims) = from_scratch();
+    assert_eq!(elements.get_by_name("device").unwrap().oid, device());
+    assert_eq!(elements.get_by_oid(&device()).unwrap().name, "device");
+    assert_eq!(claims.get_by_name("battery").unwrap().oid, device_claim(2));
+    assert_eq!(claims.get_by_oid(&device_claim(3)).unwrap().name, "provisioned");
+    // None of the built-in types came along.
+    assert!(elements.get_by_name("platform").is_none());
+    assert!(claims.get_by_name("vendor").is_none());
+    assert!(claims.get_by_name("key_identifier").is_none());
+}
+
+#[test]
+fn a_claim_whose_name_collides_is_rejected_and_the_registry_is_unchanged() {
+    let (_, mut claims) = from_scratch();
+    // The same name, a different OID.
+    assert_eq!(
+        claims.add(ClaimConfig::new("serial", device_claim(9), device(), ClaimValueType::Bool, false)),
+        Err(PkixAttestError::DuplicateClaimName)
+    );
+    // A new claim whose alternate name is an existing claim's name.
+    let mut with_alias = ClaimConfig::new("tag", device_claim(10), device(), ClaimValueType::Bool, false);
+    with_alias.alt_names = vec!["battery".to_string()];
+    assert_eq!(claims.add(with_alias), Err(PkixAttestError::DuplicateClaimName));
+
+    assert!(claims.get_by_oid(&device_claim(9)).is_none());
+    assert!(claims.get_by_oid(&device_claim(10)).is_none());
+    assert_eq!(claims.get_by_name("serial").unwrap().oid, device_claim(1));
+}
+
+#[test]
+fn a_claim_can_be_found_by_an_alternate_name() {
+    let (_, mut claims) = from_scratch();
+    let mut config = ClaimConfig::new("firmware", device_claim(11), device(), ClaimValueType::Utf8String, false);
+    config.alt_names = vec!["fw".to_string()];
+    claims.add(config).unwrap();
+    assert_eq!(claims.get_by_name("fw").unwrap().oid, device_claim(11));
+    assert_eq!(claims.get_by_name("firmware").unwrap().oid, device_claim(11));
+}
+
+#[test]
+fn adding_a_claim_with_an_existing_oid_replaces_its_config() {
+    // Replace a built-in claim's config; "vendor" normally allows only one occurrence per element.
+    let mut claims = KnownClaimTypes::builtin();
+    let mut vendor = claims.get_by_name("vendor").unwrap();
+    assert!(!vendor.allow_duplicates);
+
+    let mut strict = PkixEvidenceBuilder::new();
+    strict.add_claim_by_name("vendor".into(), Some(s("A"))).unwrap();
+    assert_eq!(strict.add_claim_by_name("vendor".into(), Some(s("B"))), Err(PkixAttestError::DuplicateNotAllowed));
+
+    vendor.allow_duplicates = true;
+    claims.add(vendor).unwrap();
+    assert!(claims.get_by_name("vendor").unwrap().allow_duplicates);
+    let mut lenient = PkixEvidenceBuilder::new_with_types(None, Some(&claims));
+    lenient.add_claim_by_name("vendor".into(), Some(s("A"))).unwrap();
+    lenient.add_claim_by_name("vendor".into(), Some(s("B"))).unwrap();
+}
+
+#[test]
+fn an_element_type_whose_name_collides_is_rejected_and_the_registry_is_unchanged() {
+    let mut elements = KnownElementTypes::builtin();
+    let platform = oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone();
+
+    // The name "platform" with an OID of its own.
+    let other = oid(&[1, 3, 6, 1, 4, 1, 99999, 2]);
+    assert_eq!(
+        elements.add(ElementConfig::new("platform", other.clone(), false)),
+        Err(PkixAttestError::DuplicateElementName)
+    );
+    assert!(elements.get_by_oid(&other).is_none());
+    assert_eq!(elements.get_by_name("platform").unwrap().oid, platform);
+
+    // A new name is fine.
+    elements.add(ElementConfig::new("gadget", other.clone(), false)).unwrap();
+    assert_eq!(elements.get_by_name("gadget").unwrap().oid, other);
+}
+
+#[test]
+fn adding_an_element_type_with_an_existing_oid_replaces_its_config() {
+    let mut elements = KnownElementTypes::builtin();
+    let platform = oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone();
+    assert!(!elements.get_by_name("platform").unwrap().duplicates_allowed);
+
+    // Same OID and name: replaced, so it is idempotent.
+    elements.add(ElementConfig::new("platform", platform.clone(), true)).unwrap();
+    assert!(elements.get_by_name("platform").unwrap().duplicates_allowed);
+
+    // Same OID under a new name: the old name no longer resolves.
+    elements.add(ElementConfig::new("hardware", platform.clone(), true)).unwrap();
+    assert_eq!(elements.get_by_name("hardware").unwrap().oid, platform);
+    assert!(elements.get_by_name("platform").is_none());
+}
+
+// ---- building evidence with them -----------------------------------------------------------
+
+#[test]
+fn evidence_is_built_signed_encoded_and_re_parsed_with_a_registry_started_empty() {
+    let (elements, claims) = from_scratch();
+
+    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    builder.add_claim_by_name("serial".into(), Some(s("A1-77"))).unwrap();
+    builder.add_claim_by_name("battery".into(), Some(ClaimValue::Int(87))).unwrap();
+    builder.add_claim_by_name("provisioned".into(), Some(ClaimValue::Bool(true))).unwrap();
+    assert_eq!(builder.elements().len(), 1);
+    assert_eq!(builder.elements()[0].oid(), &device());
+
+    // The trait works for a builder that borrows a non-builtin registry.
+    let json = EvidenceFormat::to_json(&builder).unwrap();
+    let expected = serde_json::json!({"device": {"serial": "A1-77", "battery": 87, "provisioned": true}});
+    assert_eq!(json_value(&json), expected);
+    assert!(EvidenceFormat::encode(&builder).is_ok());
+
+    // Sign it, and read the DER back under the same registries.
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    let signed = builder.sign(&key, None, None, Some(b"kid")).unwrap();
+    let der = EvidenceFormat::encode(&signed).unwrap();
+    let parsed = SignedPkixEvidence::from_der(&der, Some(&elements), Some(&claims)).unwrap();
+    assert!(parsed.unrecognized().is_empty());
+    assert_eq!(parsed.signature_count(), 1);
+    assert_eq!(json_value(&parsed.to_json().unwrap())["TbsEvidence"], expected);
+
+    // Under the built-in registries the same evidence is accepted but nothing in it is recognized.
+    let plain = SignedPkixEvidence::from_der(&der, None, None).unwrap();
+    assert_eq!(plain.unrecognized().len(), 1);
+    assert!(matches!(plain.to_json(), Err(FormatError::EncodingError(_))));
+}
+
+#[test]
+fn builtin_types_are_not_available_in_a_registry_started_empty() {
+    let (elements, claims) = from_scratch();
+    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    assert_eq!(builder.add_claim_by_name("vendor".into(), Some(s("Acme"))), Err(PkixAttestError::ClaimTypeUnknown));
+    assert_eq!(
+        builder.add_element_with_claims("platform", vec![("serial".into(), s("x"))]),
+        Err(PkixAttestError::ElementTypeUnknown)
+    );
+    assert!(
+        PkixEvidenceBuilder::from_json_with_types(r#"{"platform":{"vendor":"Acme"}}"#, Some(&elements), Some(&claims))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_custom_claim_on_a_builtin_element_works_in_structured_json() {
+    let mut claims = KnownClaimTypes::builtin();
+    claims
+        .add(ClaimConfig::new(
+            "my_claim",
+            oid(&[1, 3, 6, 1, 4, 1, 99999, 9]),
+            oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
+            ClaimValueType::Utf8String,
+            false,
+        ))
+        .unwrap();
+    let elements = KnownElementTypes::builtin();
+
+    let builder = PkixEvidenceBuilder::from_json_with_types(
+        r#"{ "platform": { "vendor": "Acme", "my_claim": "hello" } }"#,
+        Some(&elements),
+        Some(&claims),
+    )
+    .unwrap();
+    // Rendered JSON can be read back under the same registries. (Compared as JSON values: the
+    // rendered object lists claims alphabetically, not in the order they were added.)
+    let json = EvidenceFormat::to_json(&builder).unwrap();
+    let again = PkixEvidenceBuilder::from_json_with_types(&json, Some(&elements), Some(&claims)).unwrap();
+    assert_eq!(json_value(&EvidenceFormat::to_json(&again).unwrap()), json_value(&json));
+    assert_eq!(json_value(&json)["platform"]["my_claim"], "hello");
+
+    // Without the registry the claim is not known, so strict JSON refuses it.
+    assert!(PkixEvidenceBuilder::from_json_with_types(r#"{ "platform": { "my_claim": "hello" } }"#, None, None).is_err());
+}
+
+#[test]
+fn a_custom_element_type_is_built_through_the_api() {
+    let (elements, claims) = from_scratch();
+    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    builder.add_element_with_claims("device", vec![("serial".into(), s("A1"))]).unwrap();
+    assert_eq!(builder.elements().len(), 1);
+    // The element type does not allow duplicates.
+    assert_eq!(
+        builder.add_element_with_claims("device", vec![("serial".into(), s("A2"))]),
+        Err(PkixAttestError::DuplicateNotAllowed)
+    );
+}
+
+#[test]
+fn structured_json_names_only_the_built_in_element_types() {
+    let (elements, claims) = from_scratch();
+    // By design: a JSON parser cannot tell an element from a claim whose value is itself nested, so
+    // the element level of the form is fixed. Rendering a custom element works (see above); reading
+    // one goes through the API.
+    let result =
+        PkixEvidenceBuilder::from_json_with_types(r#"{ "device": { "serial": "A1" } }"#, Some(&elements), Some(&claims));
+    match result {
+        Err(FormatError::EncodingError(message)) => assert!(message.contains("unknown field `device`"), "{message}"),
+        other => panic!("expected an unknown-field error, got {:?}", other.map(|_| ())),
+    }
+}
+
+#[test]
+fn a_custom_claim_can_hold_an_oid() {
+    let (elements, mut claims) = from_scratch();
+    claims.add(ClaimConfig::new("class", device_claim(12), device(), ClaimValueType::Oid, false)).unwrap();
+    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    builder.add_claim_by_name("class".into(), Some(s("1.2.3.4"))).unwrap();
+    let rendered = json_value(&EvidenceFormat::to_json(&builder).unwrap());
+    assert_eq!(rendered["device"]["class"], "1.2.3.4");
+    assert_eq!(builder.add_claim_by_name("class".into(), Some(s("not an oid"))), Err(PkixAttestError::InvalidClaimValue));
+}
+
+#[test]
+fn a_claim_for_an_unregistered_element_type_fails_only_when_used() {
+    // The claim registry cannot see the element registry, so the mismatch shows at first use.
+    let mut claims = KnownClaimTypes::builtin();
+    let orphan_element = oid(&[1, 3, 6, 1, 4, 1, 99999, 3]);
+    claims
+        .add(ClaimConfig::new("orphan", oid(&[1, 3, 6, 1, 4, 1, 99999, 3, 1]), orphan_element, ClaimValueType::Bool, false))
+        .unwrap();
+    let mut builder = PkixEvidenceBuilder::new_with_types(None, Some(&claims));
+    assert_eq!(
+        builder.add_claim_by_name("orphan".into(), Some(ClaimValue::Bool(true))),
+        Err(PkixAttestError::ElementTypeUnknown)
+    );
+}
+
+#[test]
+fn evidence_with_custom_claims_verifies_through_the_verifier() {
+    let (elements, claims) = from_scratch();
+    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    builder.add_claim_by_name("serial".into(), Some(s("A1-77"))).unwrap();
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    // No certificate and no key ID, so the signer is identified by its public key.
+    let signed = builder.sign(&key, None, None, None).unwrap();
+    let der = EvidenceFormat::encode(&signed).unwrap();
+
+    let verify = |der: Vec<u8>| {
+        let mut verifier = Verifier::new(der, Some(SupportedFormat::PkixAttest)).unwrap();
+        verifier.add_ak_key(key.subject_public_key_info_der().unwrap()).unwrap();
+        verifier.verify()
+    };
+
+    // The verifier knows only the built-in types, so to it the claim is unrecognized. That does not
+    // stop the evidence from verifying.
+    let (passed, report) = verify(der.clone());
+    assert!(passed && report.success);
+    assert_eq!(report.signatures[0].status, SignatureStatus::Ok);
+
+    // Unrecognized is not unsigned: the claim is covered by the signature, so changing it fails.
+    let at = der.windows(5).position(|window| window == b"A1-77").expect("the claim value is in the DER");
+    let mut tampered = der;
+    tampered[at] ^= 1;
+    let (passed, report) = verify(tampered);
+    assert!(!passed && !report.success);
+}

@@ -4,10 +4,10 @@
 #   1. `attesttool attest create-ak --create-test-ca`   -> test CA + AK certificate (ca.crt, ak.crt)
 #   2. `attesttool attest -f pkix-attest -i <sample>`    -> PKIX Evidence over each file in
 #                                                           src/cli/sample_claims (incl. pkixattest/)
-#   3. `attesttool verify --ca-certs ca.crt`             -> exit 0 and a successful report
+#   3. `attesttool verify --ca-certs ca.crt`             -> exit 0
 #
-# The report's fields checked here are `success`, and per signature `status` ("ok") and
-# `trust_anchor`. Negative cases check the exit code (1 = verification failed, 2 = input error).
+# What is asserted is `verify`'s exit code (0 verified, 1 verification failed, 2 input error), never
+# the report text: what goes in is what `attest` produced, and the answer is the exit code.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -20,16 +20,6 @@ evidence_for() {
     [ -s "$out" ] || fail "attesting $(basename "$claims") produced no Evidence"
 }
 
-# `assert_verified REPORT NAME` asserts a successful report whose every signature is ok and
-# anchored at the test CA.
-assert_verified() {
-    assert_report "$1" '"success": true' "$2 reports success"
-    assert_report "$1" '"status": "ok"' "$2 signature status"
-    assert_report "$1" '"trust_anchor": "CN=TEST CA -- DO NOT TRUST"' "$2 chains to the test CA"
-    ! json_has "$1" '"status": "(malformed|invalid|untrusted|unverifiable)"' \
-        || fail "$2 has a failing signature: $(cat "$1")"
-}
-
 # `pipeline SIG_ALG` runs create CA + AK, attest and verify over every sample claims file.
 pipeline() {
     local claims name
@@ -40,9 +30,8 @@ pipeline() {
     while read -r claims; do
         name=$(basename "$claims" .json)
         evidence_for "$TMP/ca" "$claims" "$TMP/$name.der"
-        expect_ok "$name must verify (exit 0)" \
-            "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/$name.der" >"$TMP/$name.json"
-        assert_verified "$TMP/$name.json" "$name"
+        expect_exit 0 "$name must verify (exit 0)" \
+            "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/$name.der"
     done < <(sample_claims_files)
 }
 
@@ -92,14 +81,11 @@ test_evidence_encodings_round_trip() {
     evidence_for "$TMP/ca" "$claims" "$TMP/e.b64" -b
     local enc
     for enc in der hex b64; do
-        expect_ok "$enc Evidence must verify" \
-            "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/e.$enc" >"$TMP/$enc.json"
-        assert_verified "$TMP/$enc.json" "$enc"
+        expect_exit 0 "$enc Evidence must verify" \
+            "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/e.$enc"
     done
-    # stdin
-    "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" <"$TMP/e.der" >"$TMP/stdin.json" 2>"$LAST_STDERR" \
-        || fail "stdin Evidence must verify: $(cat "$LAST_STDERR")"
-    assert_verified "$TMP/stdin.json" stdin
+    expect_exit 0 "stdin Evidence must verify" \
+        "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" <"$TMP/e.der"
 }
 
 test_every_sample_with_two_signers() {
@@ -112,11 +98,13 @@ test_every_sample_with_two_signers() {
             --signer --ak-key "$TMP/a/ak.priv" --ak-cert-file "$TMP/a/ak.crt" --cert-chain-file "$TMP/a/ca.crt" \
             --signer --ak-key "$TMP/b/ak.priv" --ak-cert-file "$TMP/b/ak.crt" --cert-chain-file "$TMP/b/ca.crt" \
             >"$TMP/$name.der" 2>"$LAST_STDERR" || fail "two-signer attest of $name failed: $(cat "$LAST_STDERR")"
-        expect_ok "$name two-signer Evidence must verify" \
-            "$ATTESTTOOL" verify --ca-certs "$TMP/a/ca.crt" --ca-certs "$TMP/b/ca.crt" \
-            -i "$TMP/$name.der" >"$TMP/$name.json"
-        assert_report "$TMP/$name.json" '"success": true' "$name two-signer success"
-        [ "$(grep -c '"status": "ok"' "$TMP/$name.json")" -eq 2 ] || fail "$name should have 2 ok signatures"
+        expect_exit 0 "$name two-signer Evidence must verify" \
+            "$ATTESTTOOL" verify --ca-certs "$TMP/a/ca.crt" --ca-certs "$TMP/b/ca.crt" -i "$TMP/$name.der"
+        # Every signature must pass, so each signer is needed: trusting only one of the CAs fails.
+        expect_exit 1 "$name must not verify when only signer b's CA is trusted" \
+            "$ATTESTTOOL" verify --ca-certs "$TMP/a/ca.crt" -i "$TMP/$name.der"
+        expect_exit 1 "$name must not verify when only signer a's CA is trusted" \
+            "$ATTESTTOOL" verify --ca-certs "$TMP/b/ca.crt" -i "$TMP/$name.der"
     done < <(sample_claims_files)
 }
 

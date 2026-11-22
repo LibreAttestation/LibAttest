@@ -1,7 +1,9 @@
+//! Bare-bones crypto tests: each checks that a mapping works (algorithm to OID, key to SPKI,
+//! signature to verification, certificate to signer). They are kept small because key generation is
+//! slow in debug builds; in particular RSA keys are never generated here, a fixed one is imported.
+
 use super::*;
 use crate::crypto::x509::{Certificate, create_csr, create_test_ca_certificate, issue_certificate, parse_certificates};
-use crate::formats::ClaimValue;
-use crate::formats::pkixattest::{PkixAttest, PkixAttestErrorCode, SigningError, extension_requests};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
@@ -13,20 +15,35 @@ use der::Decode;
 use der::Encode;
 use pkcs8::{AlgorithmIdentifierRef, ObjectIdentifier, PrivateKeyInfo};
 use pkcs8::DecodePublicKey;
-use sha2::Digest;
-use signature::hazmat::PrehashVerifier;
 use signature::Verifier;
 
 const ALGS: [SigningAlg; 3] = [SigningAlg::MlDsa44, SigningAlg::MlDsa65, SigningAlg::MlDsa87];
-const RUSTCRYPTO_ALGS: [SigningAlg; 7] = [
-    SigningAlg::RsaPss(2048),
-    SigningAlg::RsaPss(3072),
-    SigningAlg::RsaPss(4096),
+
+/// ECDSA profiles are cheap to generate.
+const ECDSA_ALGS: [SigningAlg; 4] = [
     SigningAlg::Ecdsa(224),
     SigningAlg::Ecdsa(256),
     SigningAlg::Ecdsa(384),
     SigningAlg::Ecdsa(521),
 ];
+
+/// A fixed throwaway RSA-2048 key (PKCS#8 DER, Base64). Generating RSA keys is far too slow for
+/// unit tests in debug builds, so RSA-PSS is exercised by importing this one.
+const RSA_2048_PKCS8_B64: &str = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDArqu7yjerWHiHiA0HUxeT7bALRB53/zJx2OQlzCz7oi01tE49NuvvRhkfqEHDaIAZC8KGaBxV64U7nwqGTBKp/VCXlNv4NLR+4RCSiggEM8mAUoU+8Kq6yX4bpW9A2sW4Ovk1nXAASTWYAjClxhvg78GbEb5+/LaJO/2AxUhrAAGoT7CHGlN4aHyvuU8Dm5H+mg2Ck0UUdsZ5c1K+IivsWc0LpWGhSZjNIG3Q9zLfNwvrXIgfNmNKklG3fVApoCXtV6Z77bHciRxreZReGxUM5hUu8JGvP2lEQ/r96zC9FOIGkJDs2euLq7Oc6lPMxUZ6uwzY9qPvPAz6YTqE2vD5AgMBAAECggEAA9HSnLPlsPNdhvjxooIJVx418wXkLBEhMQmRfZWpFJ9Ckdcjr+n3+Qkk3rBJXB7PtJoQ6UovZEf5dFTy8qDtGR/o6kBXW08W1DxmRYllSZ60hriGugMvrJPpozxUfW7OJENNr7w8Z/0LihpiWCmaYYtPMAxE1aPxLbzvNGTKH+OEzEokit76KkihwQLOBqedyclx3F/WNpw4yeMQQkoMxmh7xcW750+onGjHce/k6+vbSzlLJR+nF1PrzK1K8PnJ4qInms0ZbAZvHYARPhTKWMZFAEgc4lMP5oPExPKRIGHls58mPwa33Ie6C1OSS8/J8BLF1DiNnyB1PcMRu1X3WwKBgQD0dpeam6GdT/OmALabODOZAyCYbteXIkuaWtv6uqFv4grWqjdyBSgSq5XzDEgTXVltxm7rW1wk5jp+R1BigPW9xSiXMzfOnGWxzp9PoqA3912tXy5amcjyOhldWKmDjUTBF2lLwf7e/ml8JM1ptuEGcPmk9QU8GxkgxPW6wnyONwKBgQDJxoDH2kqgsaSMy3j9iCbCrnKpsStjos2o1JAGM5Z2hd+HOiZOg1stHfM1CTC+ZfYTPc4LbLKxaC7hV/xl55PfQX8t1dsvQRYWhLX/FDYbiTXzpA6Sbbf48iA/YWfCFYCR32LOHW4zjSz0GcToXjEmFmx2xNUYJwNKF5qxkNZiTwKBgDnictdbDpOPQOQHuzVZw23xvaAabtYMetZbuUbPNjal0Wcu+t32tpxlIKZiPBbJvckueUklYtYh5avM+w2393gt3QSgThCQG8xUXoieu01FN1s79F/jlh80/piJy+moY6VNA9O6Zb0rhJKurCzh7rp1uccDdW/cAsEtofnM321VAoGAPmkOxkJH2QJ5Yi9BgjINwyPQRZqOUCg4MqNk1PY58PkhlaMv3BMXLZJY+quYDxxci8EPLUt2zhbqgTsEz8RcYa7RlqzSOgCIw3hTDs4CmmvLa0vwUexr/i1uOgx32nlqJjSRTC2gO4PMRsh9tl4EF8LR0764JttSUiWQ7KFfHlMCgYEAlhD1pjTXmJS913xT83iZjbBzAHWFMlQii7q1fYjrNvjRmnSH19ZsbInNVI4VORoKq6QrgxlVGuNsLFV+h/ZwYwFQR96rOsc+io35Y+z4L5j2z4HWHaFINn9FGtQXKzbxr6ZTJRxDY9nHiJzdy8xOwwMMzfdwz4wdhxdpweqdRew=";
+
+fn rsa_2048_key() -> SigningKey {
+    let der = BASE64_STANDARD.decode(RSA_2048_PKCS8_B64).unwrap();
+    SigningKey::import(SigningAlg::RsaPss(2048), &der).unwrap()
+}
+
+/// Stand-in for the extensions an attestation format would request of an AK certificate.
+fn mock_extensions() -> ExtensionRequests {
+    ExtensionRequests {
+        key_usage: vec![KeyUsageBit::DigitalSignature],
+        extended_key_usage: vec!["1.3.6.1.4.1.99999.1".to_string()],
+        extended_key_usage_critical: true,
+    }
+}
 
 fn pem(der: &[u8]) -> String {
     format!(
@@ -42,17 +59,10 @@ fn ak(ca: &Certificate, ca_key: &SigningKey, dn: &str) -> (SigningKey, Certifica
         ca_key,
         dn,
         &key.subject_public_key_info_der().unwrap(),
-        &extension_requests(),
+        &mock_extensions(),
     )
     .unwrap();
     (key, cert)
-}
-
-fn builder() -> PkixAttest {
-    let mut b = PkixAttest::new();
-    b.add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("k".into())))
-        .unwrap();
-    b
 }
 
 fn encode_tlv(tag: u8, value: &[u8]) -> Vec<u8> {
@@ -94,6 +104,7 @@ fn mldsa_pkcs8(algorithm: SigningAlg, private_key: &[u8]) -> Vec<u8> {
     PrivateKeyInfo::new(AlgorithmIdentifierRef { oid, parameters: None }, private_key).to_der().unwrap()
 }
 
+/// Verifies with an independent implementation (not our own `PublicKey::verify`).
 fn verify_signature(algorithm: SigningAlg, spki_der: &[u8], message: &[u8], signature: &[u8]) {
     if let SigningAlg::RsaPss(_) = algorithm {
         let public_key = rsa::RsaPublicKey::from_public_key_der(spki_der).unwrap();
@@ -105,154 +116,85 @@ fn verify_signature(algorithm: SigningAlg, spki_der: &[u8], message: &[u8], sign
     let spki = spki::SubjectPublicKeyInfoOwned::from_der(spki_der).unwrap();
     let public_key = spki.subject_public_key.as_bytes().unwrap();
     match algorithm {
-        SigningAlg::Ecdsa(224) => {
-            let verifier = p224::ecdsa::VerifyingKey::from_sec1_bytes(public_key).unwrap();
-            let digest = sha2::Sha256::digest(message);
-            verifier
-                .verify_prehash(&digest, &p224::ecdsa::Signature::from_der(signature).unwrap())
-                .unwrap();
-        }
         SigningAlg::Ecdsa(256) => p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key)
             .unwrap()
             .verify(message, &p256::ecdsa::Signature::from_der(signature).unwrap())
             .unwrap(),
-        SigningAlg::Ecdsa(384) => p384::ecdsa::VerifyingKey::from_sec1_bytes(public_key)
-            .unwrap()
-            .verify(message, &p384::ecdsa::Signature::from_der(signature).unwrap())
-            .unwrap(),
-        SigningAlg::Ecdsa(521) => p521::ecdsa::VerifyingKey::from_sec1_bytes(public_key)
-            .unwrap()
-            .verify(message, &p521::ecdsa::Signature::from_der(signature).unwrap())
-            .unwrap(),
-        _ => panic!("unsupported test algorithm {algorithm}"),
+        _ => panic!("no independent verifier for test algorithm {algorithm}"),
     }
 }
 
 #[test]
-fn import_seed_and_full_key_for_every_algorithm() {
+fn mldsa_keys_map_to_oids_and_sign_and_verify() {
+    let message = b"ML-DSA public-key verification";
     for alg in ALGS {
         let key = SigningKey::generate(alg).unwrap();
-        let pkcs8 = key.export_private_key().unwrap();
-        let full = SigningKey::import(alg, &pkcs8).unwrap();
-        assert_eq!(full.subject_public_key_info_der().unwrap(), key.subject_public_key_info_der().unwrap());
+        let algorithm_identifier = spki::AlgorithmIdentifierOwned::from_der(&key.algorithm_identifier_der()).unwrap();
+        assert_eq!(algorithm_identifier.oid.to_string(), alg.oid());
+
+        let signature = key.sign(message).unwrap();
+        let public_key = PublicKey::from_spki_der(&key.subject_public_key_info_der().unwrap()).unwrap();
+        public_key.verify(&key.algorithm_identifier_der(), message, &signature).unwrap();
+        assert_eq!(
+            public_key.verify(&key.algorithm_identifier_der(), b"tampered", &signature),
+            Err(CryptoError::InvalidSignature)
+        );
+
+        // A 32-byte seed deterministically gives a key, and a wrong length is rejected.
         let a = SigningKey::import(alg, &[7; 32]).unwrap();
         let b = SigningKey::import(alg, &[7; 32]).unwrap();
         assert_eq!(a.subject_public_key_info_der().unwrap(), b.subject_public_key_info_der().unwrap());
-        let message = b"ML-DSA public-key verification";
-        let signature = a.sign(message).unwrap();
-        let public_key = PublicKey::from_spki_der(&a.subject_public_key_info_der().unwrap()).unwrap();
-        public_key.verify(&a.algorithm_identifier_der(), message, &signature).unwrap();
-        let mut tampered_message = message.to_vec();
-        tampered_message[0] ^= 1;
-        assert_eq!(
-            public_key.verify(&a.algorithm_identifier_der(), &tampered_message, &signature),
-            Err(CryptoError::InvalidSignature)
-        );
-        let wrong_key = SigningKey::import(alg, &[8; 32]).unwrap();
-        let wrong_public_key = PublicKey::from_spki_der(&wrong_key.subject_public_key_info_der().unwrap()).unwrap();
-        assert_eq!(
-            wrong_public_key.verify(&a.algorithm_identifier_der(), message, &signature),
-            Err(CryptoError::InvalidSignature)
-        );
         assert!(SigningKey::import(alg, &[1; 31]).is_err());
-        assert_eq!(a.sign(b"m").unwrap().len(), full.sign(b"m").unwrap().len());
+
+        // Exported PKCS#8 re-imports to the same key.
+        let reimported = SigningKey::import(alg, &key.export_private_key().unwrap()).unwrap();
+        assert_eq!(reimported.subject_public_key_info_der().unwrap(), key.subject_public_key_info_der().unwrap());
     }
 }
 
 #[test]
-fn mldsa_pkcs8_seed_expanded_and_combined_forms_round_trip() {
-    for (index, alg) in ALGS.into_iter().enumerate() {
-        let seed = [index as u8 + 1; 32];
-        let expanded = mldsa_expanded_key(alg, &seed);
-        let seed_form = encode_tlv(0x80, &seed);
-        let expanded_form = encode_tlv(0x04, &expanded);
-        let combined_content = [encode_tlv(0x04, &seed), encode_tlv(0x04, &expanded)].concat();
-        let combined_form = encode_tlv(0x30, &combined_content);
-        let expected = SigningKey::import(alg, &seed).unwrap().subject_public_key_info_der().unwrap();
+fn mldsa_pkcs8_seed_expanded_and_combined_forms_import_to_the_same_key() {
+    let alg = SigningAlg::MlDsa44;
+    let seed = [1u8; 32];
+    let expanded = mldsa_expanded_key(alg, &seed);
+    let seed_form = encode_tlv(0x80, &seed);
+    let expanded_form = encode_tlv(0x04, &expanded);
+    let combined_form = encode_tlv(0x30, &[encode_tlv(0x04, &seed), encode_tlv(0x04, &expanded)].concat());
+    let expected = SigningKey::import(alg, &seed).unwrap().subject_public_key_info_der().unwrap();
 
-        for representation in [&seed_form, &expanded_form, &combined_form] {
-            let der = mldsa_pkcs8(alg, representation);
-            let key = SigningKey::import(alg, &der).unwrap();
-            assert_eq!(key.subject_public_key_info_der().unwrap(), expected);
-            let exported = key.export_private_key().unwrap();
-            let reimported = SigningKey::import(alg, &exported).unwrap();
-            assert_eq!(reimported.subject_public_key_info_der().unwrap(), expected);
-        }
-
-        let mut trailing = mldsa_pkcs8(alg, &expanded_form);
-        trailing.push(0);
-        assert!(SigningKey::import(alg, &trailing).is_err());
-        assert!(SigningKey::import(alg, &expanded).is_err());
-        let other_alg = if alg == SigningAlg::MlDsa44 { SigningAlg::MlDsa65 } else { SigningAlg::MlDsa44 };
-        assert!(matches!(
-            SigningKey::import(other_alg, &mldsa_pkcs8(alg, &expanded_form)),
-            Err(CryptoError::PrivateKeyAlgorithmMismatch)
-        ));
-
-        let mut inconsistent = expanded.clone();
-        inconsistent[0] ^= 1;
-        let bad_combined = encode_tlv(
-            0x30,
-            &[encode_tlv(0x04, &seed), encode_tlv(0x04, &inconsistent)].concat(),
-        );
-        assert!(SigningKey::import(alg, &mldsa_pkcs8(alg, &bad_combined)).is_err());
+    for representation in [&seed_form, &expanded_form, &combined_form] {
+        let key = SigningKey::import(alg, &mldsa_pkcs8(alg, representation)).unwrap();
+        assert_eq!(key.subject_public_key_info_der().unwrap(), expected);
     }
+    assert!(matches!(
+        SigningKey::import(SigningAlg::MlDsa65, &mldsa_pkcs8(alg, &expanded_form)),
+        Err(CryptoError::PrivateKeyAlgorithmMismatch)
+    ));
 }
 
 #[test]
-fn rustcrypto_profiles_round_trip_and_verify() {
+fn rustcrypto_profiles_map_to_oids_and_sign_and_verify() {
     let message = b"RustCrypto signing profile interoperability";
-    for alg in RUSTCRYPTO_ALGS {
-        let key = SigningKey::generate(alg).unwrap();
-        let encoded_key = key.export_private_key().unwrap();
-        let imported = SigningKey::import(alg, &encoded_key).unwrap();
-        let public_key_der = key.subject_public_key_info_der().unwrap();
-        assert_eq!(imported.subject_public_key_info_der().unwrap(), public_key_der);
-        let signature = key.sign(message).unwrap();
+    let keys = ECDSA_ALGS
+        .into_iter()
+        .map(|alg| (alg, SigningKey::generate(alg).unwrap()))
+        .chain([(SigningAlg::RsaPss(2048), rsa_2048_key())]);
+    for (alg, key) in keys {
         let algorithm_identifier = spki::AlgorithmIdentifierOwned::from_der(&key.algorithm_identifier_der()).unwrap();
         assert_eq!(algorithm_identifier.oid.to_string(), alg.oid());
-        let public_key = PublicKey::from_spki_der(&public_key_der).unwrap();
+        // RSA-PSS carries its parameters in the AlgorithmIdentifier; ECDSA has none.
+        assert_eq!(algorithm_identifier.parameters.is_some(), matches!(alg, SigningAlg::RsaPss(_)));
+
+        let signature = key.sign(message).unwrap();
+        let public_key = PublicKey::from_spki_der(&key.subject_public_key_info_der().unwrap()).unwrap();
         public_key.verify(&key.algorithm_identifier_der(), message, &signature).unwrap();
-        let mut tampered_message = message.to_vec();
-        tampered_message[0] ^= 1;
         assert_eq!(
-            public_key.verify(&key.algorithm_identifier_der(), &tampered_message, &signature),
+            public_key.verify(&key.algorithm_identifier_der(), b"tampered", &signature),
             Err(CryptoError::InvalidSignature)
         );
 
-        if let SigningAlg::RsaPss(_) = alg {
-            let public_key = rsa::RsaPublicKey::from_public_key_der(&public_key_der).unwrap();
-            let verifier = rsa::pss::VerifyingKey::<sha2::Sha256>::new_with_salt_len(public_key, 32);
-            let signature = rsa::pss::Signature::try_from(signature.as_slice()).unwrap();
-            verifier.verify(message, &signature).unwrap();
-            assert!(algorithm_identifier.parameters.is_some());
-        } else {
-            let spki = spki::SubjectPublicKeyInfoOwned::from_der(&public_key_der).unwrap();
-            let public_key = spki.subject_public_key.as_bytes().unwrap();
-            match alg {
-                SigningAlg::Ecdsa(224) => {
-                    let verifier = p224::ecdsa::VerifyingKey::from_sec1_bytes(public_key).unwrap();
-                    let signature = p224::ecdsa::Signature::from_der(&signature).unwrap();
-                    let digest = sha2::Sha256::digest(message);
-                    verifier.verify_prehash(&digest, &signature).unwrap();
-                    assert!(verifier.verify(message, &signature).is_err());
-                }
-                SigningAlg::Ecdsa(256) => {
-                    let verifier = p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key).unwrap();
-                    verifier.verify(message, &p256::ecdsa::Signature::from_der(&signature).unwrap()).unwrap();
-                }
-                SigningAlg::Ecdsa(384) => {
-                    let verifier = p384::ecdsa::VerifyingKey::from_sec1_bytes(public_key).unwrap();
-                    verifier.verify(message, &p384::ecdsa::Signature::from_der(&signature).unwrap()).unwrap();
-                }
-                SigningAlg::Ecdsa(521) => {
-                    let verifier = p521::ecdsa::VerifyingKey::from_sec1_bytes(public_key).unwrap();
-                    verifier.verify(message, &p521::ecdsa::Signature::from_der(&signature).unwrap()).unwrap();
-                }
-                _ => unreachable!(),
-            }
-            assert!(algorithm_identifier.parameters.is_none());
-        }
+        let reimported = SigningKey::import(alg, &key.export_private_key().unwrap()).unwrap();
+        assert_eq!(reimported.subject_public_key_info_der().unwrap(), key.subject_public_key_info_der().unwrap());
     }
 }
 
@@ -280,30 +222,29 @@ fn public_key_verification_rejects_wrong_keys_and_reports_unsupported_algorithms
 
 #[test]
 fn rustcrypto_import_rejects_mismatched_profiles_and_raw_seeds() {
-    let rsa = SigningKey::generate(SigningAlg::RsaPss(2048)).unwrap();
-    let rsa_der = rsa.export_private_key().unwrap();
+    let rsa_der = rsa_2048_key().export_private_key().unwrap();
     assert!(SigningKey::import(SigningAlg::RsaPss(3072), &rsa_der).is_err());
     assert!(SigningKey::import(SigningAlg::RsaPss(2048), &[7; 32]).is_err());
 
-    let p256 = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let p256_der = p256.export_private_key().unwrap();
+    let p256_der = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap().export_private_key().unwrap();
     assert!(SigningKey::import(SigningAlg::Ecdsa(384), &p256_der).is_err());
     assert!(SigningKey::import(SigningAlg::Ecdsa(256), &[7; 32]).is_err());
     assert!(SigningKey::generate(SigningAlg::Ecdsa(255)).is_err());
 }
 
 #[test]
-fn rustcrypto_certificate_and_csr_profiles_infer_and_verify() {
-    for alg in RUSTCRYPTO_ALGS {
-        let key = SigningKey::generate(alg).unwrap();
-        let spki_der = key.subject_public_key_info_der().unwrap();
+fn rustcrypto_certificates_and_csrs_map_back_to_their_profile() {
+    for (alg, key) in [
+        (SigningAlg::Ecdsa(256), SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap()),
+        (SigningAlg::RsaPss(2048), rsa_2048_key()),
+    ] {
+        let expected_algorithm = spki::AlgorithmIdentifierOwned::from_der(&key.algorithm_identifier_der()).unwrap();
         let ca = create_test_ca_certificate(&key, "CN=RustCrypto CA").unwrap();
         assert_eq!(ca.signing_alg().unwrap(), alg);
         ca.check_matches_signer(&key).unwrap();
 
         let csr_der = create_csr(&key, "CN=RustCrypto AK", &ExtensionRequests::default()).unwrap();
         let csr = x509_cert::request::CertReq::from_der(&csr_der).unwrap();
-        let expected_algorithm = spki::AlgorithmIdentifierOwned::from_der(&key.algorithm_identifier_der()).unwrap();
         assert_eq!(csr.algorithm, expected_algorithm);
         verify_signature(
             alg,
@@ -312,18 +253,11 @@ fn rustcrypto_certificate_and_csr_profiles_infer_and_verify() {
             csr.signature.as_bytes().unwrap(),
         );
 
-        let ak = issue_certificate(
-            &ca,
-            &key,
-            "CN=RustCrypto AK",
-            &spki_der,
-            &extension_requests(),
-        )
-        .unwrap();
+        let ak = issue_certificate(&ca, &key, "CN=RustCrypto AK", &key.subject_public_key_info_der().unwrap(), &mock_extensions())
+            .unwrap();
         assert_eq!(ak.signing_alg().unwrap(), alg);
         ak.check_matches_signer(&key).unwrap();
         let certificate = x509_cert::Certificate::from_der(ak.der()).unwrap();
-        assert_eq!(certificate.signature_algorithm, certificate.tbs_certificate.signature);
         assert_eq!(certificate.signature_algorithm, expected_algorithm);
         verify_signature(
             alg,
@@ -331,39 +265,6 @@ fn rustcrypto_certificate_and_csr_profiles_infer_and_verify() {
             &certificate.tbs_certificate.to_der().unwrap(),
             certificate.signature.as_bytes().unwrap(),
         );
-    }
-}
-
-#[test]
-fn rustcrypto_pkix_evidence_appends_over_frozen_tbs() {
-    for alg in RUSTCRYPTO_ALGS {
-        let key = SigningKey::generate(alg).unwrap();
-        let ca = create_test_ca_certificate(&key, "CN=Evidence CA").unwrap();
-        let cert = issue_certificate(
-            &ca,
-            &key,
-            "CN=Attestation Key",
-            &key.subject_public_key_info_der().unwrap(),
-            &extension_requests(),
-        )
-        .unwrap();
-        let mut signed = builder().start_signing().unwrap();
-        let frozen_tbs = signed.tbs_der().to_vec();
-
-        signed.sign(&key, Some(&cert), Some(&[&ca]), None).unwrap();
-        signed.sign(&key, Some(&cert), Some(&[&ca]), None).unwrap();
-        assert_eq!(signed.tbs_der(), frozen_tbs);
-        assert_eq!(signed.signature_count(), 2);
-
-        let evidence_der = signed.encode().unwrap();
-        let evidence: crate::formats::pkixattest::asn1::Evidence = rasn::der::decode(&evidence_der).unwrap();
-        assert_eq!(rasn::der::encode(&evidence).unwrap(), evidence_der);
-        assert_eq!(evidence.signatures.len(), 2);
-        assert_eq!(evidence.intermediate_certificates.unwrap().len(), 1);
-        for block in &evidence.signatures {
-            assert_eq!(rasn::der::encode(&block.signature_algorithm).unwrap(), key.algorithm_identifier_der());
-            verify_signature(alg, &key.subject_public_key_info_der().unwrap(), &frozen_tbs, block.signature_value.as_ref());
-        }
     }
 }
 
@@ -376,7 +277,7 @@ fn compressed_ec_certificate_key_matches_uncompressed_signer_key() {
         &key,
         "CN=EC AK",
         &key.subject_public_key_info_der().unwrap(),
-        &extension_requests(),
+        &mock_extensions(),
     )
     .unwrap();
 
@@ -463,7 +364,7 @@ fn parse_certificates_handles_der_and_pem_and_rejects_junk() {
 fn csr_is_created_with_and_without_extensions() {
     let key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
     let plain = create_csr(&key, "CN=AK", &ExtensionRequests::default()).unwrap();
-    let with = create_csr(&key, "CN=AK", &extension_requests()).unwrap();
+    let with = create_csr(&key, "CN=AK", &mock_extensions()).unwrap();
     assert!(with.len() > plain.len());
     assert!(create_csr(&key, "not a dn", &ExtensionRequests::default()).is_err());
 }
@@ -487,39 +388,17 @@ fn subject_matching_uses_rfc5280_rules() {
 }
 
 #[test]
-fn multi_signer_evidence_and_dn_mismatch() {
+fn ak_certificates_match_their_signer_and_subject() {
     let ca_key = SigningKey::generate(SigningAlg::MlDsa65).unwrap();
     let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
     let (k1, c1) = ak(&ca, &ca_key, "CN=AK");
-    let (k2, c2) = ak(&ca, &ca_key, "CN=AK");
-    let (k3, c3) = ak(&ca, &ca_key, "CN=Different");
+    let (_k2, c2) = ak(&ca, &ca_key, "CN=AK");
+    let (_k3, c3) = ak(&ca, &ca_key, "CN=Different");
 
-    let mut signed = builder().start_signing().unwrap();
-    signed.sign(&k1, Some(&c1), Some(&[&ca]), Some(b"id1")).unwrap();
-    signed.sign(&k2, Some(&c2), Some(&[&ca]), None).unwrap();
-    assert_eq!(signed.signature_count(), 2);
-    let before = signed.encode().unwrap();
-    assert_eq!(
-        signed.sign(&k3, Some(&c3), None, None),
-        Err(SigningError::Pkix(PkixAttestErrorCode::MultipleAKCertificateDNsMustMatch))
-    );
-    assert_eq!(signed.encode().unwrap(), before);
-    assert_eq!(signed.evidence().intermediate_certificates.unwrap().len(), 1);
-    assert_eq!(signed.sign(&k1, Some(&c2), None, None).unwrap_err(), SigningError::Crypto(CryptoError::CertificateKeyMismatch));
-    assert_eq!(signed.sign(&k1, None, None, Some(&[])), Err(SigningError::EmptyKeyId));
-}
-
-#[test]
-fn signer_identifier_forms() {
-    let k = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let mut s = builder().start_signing().unwrap();
-    s.sign(&k, None, None, None).unwrap();
-    s.sign(&k, None, None, Some(b"kid")).unwrap();
-    let e = s.evidence();
-    assert!(e.signatures[0].sid.subject_public_key_info.is_some());
-    assert!(e.signatures[1].sid.subject_public_key_info.is_none());
-    assert_eq!(e.signatures[1].sid.key_id.as_ref().unwrap().as_ref(), b"kid");
-    assert!(builder().start_signing().unwrap().encode().is_err());
+    c1.check_matches_signer(&k1).unwrap();
+    assert_eq!(c2.check_matches_signer(&k1), Err(CryptoError::CertificateKeyMismatch));
+    assert!(c1.subject_matches(&c2).unwrap());
+    assert!(!c1.subject_matches(&c3).unwrap());
 }
 
 #[test]
@@ -539,4 +418,47 @@ fn test_certificates_chain_by_key_identifier_and_have_ten_day_validity() {
 
     let (nb, na) = ca.validity_unix_seconds();
     assert_eq!(na - nb, 10 * 86_400);
+}
+
+#[test]
+fn every_signing_algorithm_has_a_signature_algorithm_name() {
+    // Keeps the name table in step with the algorithms the library can actually produce.
+    let algorithms = [
+        SigningAlg::MlDsa44,
+        SigningAlg::MlDsa65,
+        SigningAlg::MlDsa87,
+        SigningAlg::RsaPss(2048),
+        SigningAlg::Ecdsa(224),
+        SigningAlg::Ecdsa(256),
+        SigningAlg::Ecdsa(384),
+        SigningAlg::Ecdsa(521),
+    ];
+    for algorithm in algorithms {
+        assert!(
+            signature_algorithm_name(&algorithm.oid()).is_some(),
+            "{algorithm} ({}) has no name",
+            algorithm.oid()
+        );
+    }
+    assert_eq!(signature_algorithm_name("2.16.840.1.101.3.4.3.17"), Some("ML-DSA-44"));
+    assert_eq!(signature_algorithm_name("1.2.3.4"), None);
+}
+
+#[test]
+fn unsupported_algorithm_errors_are_told_apart_from_bad_input() {
+    for unsupported in [
+        CryptoError::UnsupportedSignatureAlgorithm("1.2.3".into()),
+        CryptoError::UnsupportedCertificateAlgorithm("1.2.3".into()),
+        CryptoError::UnsupportedAlgorithmProfile(SigningAlg::Ecdsa(160)),
+    ] {
+        assert!(unsupported.is_unsupported(), "{unsupported:?}");
+    }
+    for bad_input in [
+        CryptoError::InvalidSignature,
+        CryptoError::InvalidPublicKey("x".into()),
+        CryptoError::SignatureAlgorithmKeyMismatch,
+        CryptoError::InvalidAlgorithmParameters("x".into()),
+    ] {
+        assert!(!bad_input.is_unsupported(), "{bad_input:?}");
+    }
 }

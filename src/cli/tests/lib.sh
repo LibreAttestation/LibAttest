@@ -118,20 +118,13 @@ offset_of() {
     LC_ALL=C grep -obUaF -- "$2" "$1" | head -n 1 | cut -d: -f1
 }
 
-# ---- reports --------------------------------------------------------------------------------
-
-# `json_has FILE PATTERN` succeeds when the pretty-printed JSON report FILE has a line matching
-# the extended regular expression PATTERN.
-json_has() {
-    grep -Eq -- "$2" "$1"
-}
-
-# `signer_spki_b64 REPORT` prints the Base64 SPKI of the first `spki:` signer in REPORT.
-signer_spki_b64() {
-    sed -n 's/.*"signer": "spki:\([^"]*\)".*/\1/p' "$1" | head -n 1
-}
-
 # ---- assertions -----------------------------------------------------------------------------
+#
+# These assert on exit codes, on the existence and size of files, and on equality between things
+# the tests produced. There is deliberately no helper that reads the tool's own output text (the
+# report, error messages, the layout of what is displayed): a test that does stops being a test of
+# the round trip and starts failing whenever the wording changes. To show *why* something failed,
+# use a control instead: the same command that succeeds for good input and fails for bad.
 
 fail() {
     echo "assertion failed: $*" >&2
@@ -146,14 +139,9 @@ assert_empty() {
     [ ! -s "$1" ] || fail "$2 ($1 is not empty: $(head -c 200 "$1"))"
 }
 
-# `assert_report FILE PATTERN MESSAGE` asserts that the JSON report FILE matches PATTERN.
-assert_report() {
-    json_has "$1" "$2" || fail "$3 (report has no line matching '$2': $(cat "$1"))"
-}
-
-# `expect_exit CODE MESSAGE CMD...` runs CMD, which must exit with CODE. Its stderr is saved for
-# assert_stderr_has; its stdout is discarded. Inherits stdin, so `expect_exit 1 "..." cmd <file`
-# works.
+# `expect_exit CODE MESSAGE CMD...` runs CMD, which must exit with CODE. Its stdout is discarded,
+# and its stderr is shown only if the exit code is wrong. Inherits stdin, so
+# `expect_exit 1 "..." cmd <file` works.
 expect_exit() {
     local code=$1 msg=$2 rc=0
     shift 2
@@ -161,13 +149,9 @@ expect_exit() {
     [ "$rc" -eq "$code" ] || fail "$msg (expected exit $code, got $rc: $*; stderr: $(cat "$LAST_STDERR"))"
 }
 
-# Runs a command that must succeed, saving its stderr for assert_stderr_has.
+# `expect_ok MESSAGE CMD...` runs CMD, which must succeed.
 expect_ok() {
     local msg=$1
     shift
     "$@" 2>"$LAST_STDERR" || fail "$msg (command failed: $*; stderr: $(cat "$LAST_STDERR"))"
-}
-
-assert_stderr_has() {
-    grep -q -- "$1" "$LAST_STDERR" || fail "stderr should mention '$1', got: $(cat "$LAST_STDERR")"
 }

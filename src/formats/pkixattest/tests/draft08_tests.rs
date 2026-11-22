@@ -1,5 +1,13 @@
+//! Tests of the draft-ietf-rats-pkix-key-attestation-08 data model: how claim values are encoded,
+//! what the builder accepts and rejects, the OIDs and claim catalog, the registry's name rules, and
+//! the ASN.1 structures (known-answer DER, explicit tags, structural validation).
+
+use super::known_claims::{ClaimConfig, KNOWN_CLAIMS, has_duplicate_names};
+use super::pkix_evidence::Element;
 use super::*;
-use crate::formats::{ClaimValue, eat};
+use crate::formats::ClaimValue;
+use rasn::prelude::{Any, Integer, ObjectIdentifier, Oid};
+use rasn_pkix::SubjectPublicKeyInfo;
 
 const SPKI_DER: &[u8] = &[0x30, 0x0a, 0x30, 0x04, 0x06, 0x02, 0x2a, 0x03, 0x03, 0x02, 0x00, 0xaa];
 const CERT_DER: &[u8] = &[
@@ -23,6 +31,26 @@ fn evidence() -> asn1::Evidence {
     asn1::Evidence::new(tbs, vec![signature], None)
 }
 
+/// An element of a type the registry does not know. Elements can only be made from the registry,
+/// so this takes a built-in one and retargets it.
+fn unknown_element<'a>(builder: &PkixEvidenceBuilder<'a>, arcs: &[u32]) -> Element<'a> {
+    let mut element = builder.new_element_from_string("platform".into()).unwrap();
+    element.set_oid(oid(arcs));
+    element
+}
+
+/// What the registry holds for every built-in claim, by OID, so that a test can tell whether
+/// anything changed. (Claims are looked up by OID: a replacement keeps the OID but not the name.)
+fn registry_snapshot(claims: &KnownClaimTypes) -> Vec<(String, Vec<String>, ObjectIdentifier)> {
+    KNOWN_CLAIMS
+        .iter()
+        .map(|builtin| {
+            let current = claims.get_by_oid(&builtin.oid).unwrap();
+            (current.name, current.alt_names, current.oid)
+        })
+        .collect()
+}
+
 #[test]
 fn known_claim_values_have_unwrapped_der_types() {
     let mut time_der = vec![0x18, 0x0f];
@@ -44,9 +72,9 @@ fn known_claim_values_have_unwrapped_der_types() {
         ("key_expiry", ClaimValue::Time(0), time_der),
     ];
     for (name, value, expected) in cases {
-        let mut builder = PkixAttest::new();
+        let mut builder = PkixEvidenceBuilder::new();
         builder.add_claim_by_name(name.into(), Some(value)).unwrap();
-        let claim = &builder.elements[0].claims[0];
+        let claim = &builder.elements()[0].claims()[0];
         assert_eq!(claim.value.as_bytes(), expected, "{name}");
         let encoded = rasn::der::encode(claim).unwrap();
         let decoded: asn1::ReportedClaim = rasn::der::decode(&encoded).unwrap();
@@ -56,7 +84,7 @@ fn known_claim_values_have_unwrapped_der_types() {
 
 #[test]
 fn spki_and_key_purposes_use_structured_der() {
-    let mut builder = PkixAttest::new();
+    let mut builder = PkixEvidenceBuilder::new();
     builder
         .add_claim_by_name("key_spki".into(), Some(ClaimValue::Bytes(SPKI_DER.to_vec())))
         .unwrap();
@@ -69,7 +97,7 @@ fn spki_and_key_purposes_use_structured_der() {
             ])),
         )
         .unwrap();
-    let claims = &builder.elements[0].claims;
+    let claims = builder.elements()[0].claims();
     assert_eq!(claims[0].value.as_bytes(), SPKI_DER);
     assert_eq!(
         claims[1].value.as_bytes(),
@@ -78,95 +106,102 @@ fn spki_and_key_purposes_use_structured_der() {
     let decoded: asn1::KeyPurposes = rasn::der::decode(claims[1].value.as_bytes()).unwrap();
     assert_eq!(decoded.0, vec![oid(&[1, 2, 3]), oid(&[1, 2, 4])]);
 
-    let mut transaction = PkixAttest::new();
+    let mut transaction = PkixEvidenceBuilder::new();
     transaction
         .add_claim_by_name("ak-spki".into(), Some(ClaimValue::Bytes(SPKI_DER.to_vec())))
         .unwrap();
-    assert_eq!(transaction.elements[0].claims[0].value.as_bytes(), SPKI_DER);
+    assert_eq!(transaction.elements()[0].claims()[0].value.as_bytes(), SPKI_DER);
 }
 
 #[test]
 fn builder_rejects_missing_wrong_and_invalid_values() {
-    let mut builder = PkixAttest::new();
+    let mut builder = PkixEvidenceBuilder::new();
     assert_eq!(
         builder.add_claim_by_name("key_identifier".into(), None),
-        Err(PkixAttestErrorCode::MissingClaimValue)
+        Err(PkixAttestError::MissingClaimValue)
     );
     assert_eq!(
         builder.add_claim_by_name("key_identifier".into(), Some(ClaimValue::Null)),
-        Err(PkixAttestErrorCode::InvalidClaimValue)
+        Err(PkixAttestError::InvalidClaimValue)
     );
     assert_eq!(
         builder.add_claim_by_name("hwmodel".into(), Some(ClaimValue::Bool(true))),
-        Err(PkixAttestErrorCode::InvalidClaimValue)
+        Err(PkixAttestError::InvalidClaimValue)
     );
     assert_eq!(
         builder.add_claim_by_name("key_spki".into(), Some(ClaimValue::Bytes(vec![0x04, 0x00]))),
-        Err(PkixAttestErrorCode::InvalidClaimValue)
+        Err(PkixAttestError::InvalidClaimValue)
     );
     assert_eq!(
         builder.add_claim_by_name(
             "key_purpose".into(),
             Some(ClaimValue::Array(vec![ClaimValue::String("not-an-oid".into())]))
         ),
-        Err(PkixAttestErrorCode::InvalidClaimValue)
+        Err(PkixAttestError::InvalidClaimValue)
     );
     assert_eq!(
         builder.add_claim_by_name(
             "key_purpose".into(),
             Some(ClaimValue::Array(vec![ClaimValue::String("1.40.1".into())]))
         ),
-        Err(PkixAttestErrorCode::InvalidClaimValue)
+        Err(PkixAttestError::InvalidClaimValue)
     );
     assert_eq!(
         builder.add_claim_by_name(
             "key_purpose".into(),
             Some(ClaimValue::Array(vec![ClaimValue::String("1".into())]))
         ),
-        Err(PkixAttestErrorCode::InvalidClaimValue)
+        Err(PkixAttestError::InvalidClaimValue)
     );
     assert_eq!(
         builder.add_claim_by_name("key_expiry".into(), Some(ClaimValue::Time(u64::MAX))),
-        Err(PkixAttestErrorCode::InvalidClaimValue)
+        Err(PkixAttestError::InvalidClaimValue)
     );
-    assert!(builder.elements.is_empty());
+    assert!(builder.elements().is_empty());
 }
 
 #[test]
 fn rejects_trailing_and_truncated_der_values() {
-    let mut builder = PkixAttest::new();
-    let unknown_element = oid(&[1, 2, 4]);
+    let builder = PkixEvidenceBuilder::new();
     let unknown_claim = oid(&[1, 2, 3]);
+
+    // A claim of a type nobody knows is accepted as any single, complete DER value; nothing else.
+    let mut unknown = unknown_element(&builder, &[1, 2, 4]);
     assert!(
         builder
-            .add_custom_claim_der(unknown_element.clone(), unknown_claim.clone(), vec![0x04, 0x02, 0x01])
-            .is_err()
-    );
-    assert!(
-        builder
-            .add_custom_claim_der(unknown_element, unknown_claim, vec![0x01, 0x01, 0xff, 0x05, 0x00])
-            .is_err()
-    );
-    assert!(
-        builder
-            .add_custom_claim_der(
-                oids::ID_EVIDENCE_ELEMENT_KEY.clone(),
-                oids::ID_EVIDENCE_CLAIM_KEY_EXTRACTABLE.clone(),
-                vec![0x01, 0x01, 0xff, 0x05, 0x00],
+            .add_claim_to_element(
+                &mut unknown,
+                asn1::ReportedClaim::new(unknown_claim.clone(), Any::new(vec![0x04, 0x02, 0x01]))
             )
-            .is_err()
+            .is_err(),
+        "truncated"
     );
     assert!(
         builder
-            .add_custom_claim_der(
-                oids::ID_EVIDENCE_ELEMENT_KEY.clone(),
-                oids::ID_EVIDENCE_CLAIM_KEY_EXTRACTABLE.clone(),
-                vec![0x01, 0x01, 0x01],
+            .add_claim_to_element(
+                &mut unknown,
+                asn1::ReportedClaim::new(unknown_claim, Any::new(vec![0x01, 0x01, 0xff, 0x05, 0x00]))
             )
-            .is_err()
+            .is_err(),
+        "trailing data"
     );
+
+    // A known claim must also be the DER type that the draft gives it, in canonical form.
+    let mut key = builder.new_element_from_string("key".into()).unwrap();
+    for bad in [vec![0x01, 0x01, 0xff, 0x05, 0x00], vec![0x01, 0x01, 0x01]] {
+        assert!(
+            builder
+                .add_claim_to_element(
+                    &mut key,
+                    asn1::ReportedClaim::new(oids::ID_EVIDENCE_CLAIM_KEY_EXTRACTABLE.clone(), Any::new(bad))
+                )
+                .is_err()
+        );
+    }
+
     let mut spki_with_trailing = SPKI_DER.to_vec();
     spki_with_trailing.extend_from_slice(&[0x05, 0x00]);
+    let mut builder = PkixEvidenceBuilder::new();
     assert!(
         builder
             .add_claim_by_name("key_spki".into(), Some(ClaimValue::Bytes(spki_with_trailing)))
@@ -175,12 +210,14 @@ fn rejects_trailing_and_truncated_der_values() {
 }
 
 #[test]
-fn custom_claim_der_round_trips_without_modification() {
+fn unknown_claim_der_round_trips_without_modification() {
     let value = vec![0x30, 0x06, 0x02, 0x01, 0x07, 0x04, 0x01, 0x55];
-    let mut builder = PkixAttest::new();
+    let mut builder = PkixEvidenceBuilder::new();
+    let mut element = unknown_element(&builder, &[1, 2, 4]);
     builder
-        .add_custom_claim_der(oid(&[1, 2, 4]), oid(&[1, 2, 3]), value.clone())
+        .add_claim_to_element(&mut element, asn1::ReportedClaim::new(oid(&[1, 2, 3]), Any::new(value.clone())))
         .unwrap();
+    builder.add_element(element).unwrap();
     let tbs = builder.to_tbs_evidence().unwrap();
     let encoded = rasn::der::encode(&tbs).unwrap();
     let decoded: asn1::TbsEvidence = rasn::der::decode(&encoded).unwrap();
@@ -190,23 +227,23 @@ fn custom_claim_der_round_trips_without_modification() {
 
 #[test]
 fn duplicate_policies_apply_to_claims_and_elements() {
-    let mut builder = PkixAttest::new();
+    let mut builder = PkixEvidenceBuilder::new();
     builder
         .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(false)))
         .unwrap();
     assert_eq!(
         builder.add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true))),
-        Err(PkixAttestErrorCode::DuplicateNotAllowed)
+        Err(PkixAttestError::DuplicateNotAllowed)
     );
     builder.set_replace_if_dup(true);
     builder
         .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true)))
         .unwrap();
-    assert_eq!(builder.elements[0].claims.len(), 1);
-    assert!(rasn::der::decode::<bool>(builder.elements[0].claims[0].value.as_bytes()).unwrap());
+    assert_eq!(builder.elements()[0].claims().len(), 1);
+    assert!(rasn::der::decode::<bool>(builder.elements()[0].claims()[0].value.as_bytes()).unwrap());
 
-    let mut builder = PkixAttest::new();
-    let mut transaction = Element::new_from_oid(oids::ID_EVIDENCE_ELEMENT_TRANSACTION.clone());
+    let mut builder = PkixEvidenceBuilder::new();
+    let mut transaction = builder.new_element_from_string("transaction".into()).unwrap();
     builder
         .add_claim_to_element(
             &mut transaction,
@@ -219,17 +256,15 @@ fn duplicate_policies_apply_to_claims_and_elements() {
     builder.add_element(transaction.clone()).unwrap();
     assert_eq!(
         builder.add_element(transaction),
-        Err(PkixAttestErrorCode::DuplicateNotAllowed)
+        Err(PkixAttestError::DuplicateNotAllowed)
     );
-    assert_eq!(
-        builder.add_element(Element::new_from_oid(oid(&[1, 2, 3]))),
-        Err(PkixAttestErrorCode::EmptyElement)
-    );
+    let empty = builder.new_element_from_string("platform".into()).unwrap();
+    assert_eq!(builder.add_element(empty), Err(PkixAttestError::EmptyElement));
 }
 
 #[test]
 fn repeated_identifiers_and_distinct_attestation_keys_are_allowed() {
-    let mut builder = PkixAttest::new();
+    let mut builder = PkixEvidenceBuilder::new();
     builder
         .add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("first".into())))
         .unwrap();
@@ -244,18 +279,18 @@ fn repeated_identifiers_and_distinct_attestation_keys_are_allowed() {
     builder
         .add_claim_by_name("ak-spki".into(), Some(ClaimValue::Bytes(second_spki)))
         .unwrap();
-    assert_eq!(builder.elements[0].claims.len(), 2);
-    assert_eq!(builder.elements[1].claims.len(), 2);
+    assert_eq!(builder.elements()[0].claims().len(), 2);
+    assert_eq!(builder.elements()[1].claims().len(), 2);
     assert!(builder.to_tbs_evidence().is_ok());
     assert_eq!(
         builder.add_claim_by_name("ak-spki".into(), Some(ClaimValue::Bytes(SPKI_DER.to_vec()))),
-        Err(PkixAttestErrorCode::DuplicateNotAllowed)
+        Err(PkixAttestError::DuplicateNotAllowed)
     );
 }
 
 #[test]
 fn completed_key_elements_require_distinct_identifiers() {
-    let mut builder = PkixAttest::new();
+    let mut builder = PkixEvidenceBuilder::new();
     builder
         .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true)))
         .unwrap();
@@ -265,9 +300,9 @@ fn completed_key_elements_require_distinct_identifiers() {
     invalid.tbs.reported_elements[0].element_type = oids::ID_EVIDENCE_ELEMENT_KEY.clone();
     assert!(invalid.validate().is_err());
 
-    let mut builder = PkixAttest::new();
+    let mut builder = PkixEvidenceBuilder::new();
     for _ in 0..2 {
-        let mut key = Element::new_from_oid(oids::ID_EVIDENCE_ELEMENT_KEY.clone());
+        let mut key = builder.new_element_from_string("key".into()).unwrap();
         builder
             .add_claim_to_element(
                 &mut key,
@@ -280,6 +315,21 @@ fn completed_key_elements_require_distinct_identifiers() {
         builder.add_element(key).unwrap();
     }
     assert!(builder.to_tbs_evidence().is_err());
+}
+
+#[test]
+fn elements_are_created_by_name() {
+    let builder = PkixEvidenceBuilder::new();
+    for (name, expected) in [
+        ("platform", &*oids::ID_EVIDENCE_ELEMENT_PLATFORM),
+        ("transaction", &*oids::ID_EVIDENCE_ELEMENT_TRANSACTION),
+        ("key", &*oids::ID_EVIDENCE_ELEMENT_KEY),
+    ] {
+        let element = builder.new_element_from_string(name.into()).unwrap();
+        assert_eq!(element.oid(), expected, "{name}");
+        assert!(element.claims().is_empty());
+    }
+    assert!(builder.new_element_from_string("not-an-element".into()).is_err());
 }
 
 #[test]
@@ -301,26 +351,15 @@ fn oid_arcs_and_names_follow_draft_08() {
     assert_eq!(*oids::ID_EVIDENCE_KEY_CAPABILITY_DECAPSULATE, child(&[2, 9]));
     assert_eq!(*oids::ID_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE, child(&[2, 10]));
 
-    let names = [
-        (oids::ID_PKIX_EVIDENCE_NAME, &*oids::ID_PKIX_EVIDENCE),
-        (oids::ID_EVIDENCE_CLAIM_NAME, &*oids::ID_EVIDENCE_CLAIM),
-        (oids::ID_EVIDENCE_ELEMENT_NAME, &*oids::ID_EVIDENCE_ELEMENT_TYPE),
-        (
-            oids::ID_EVIDENCE_CLAIM_TRANSACTION_NAME,
-            &*oids::ID_EVIDENCE_CLAIM_TRANSACTION,
-        ),
-        (
-            oids::ID_EVIDENCE_CLAIM_PLATFORM_CCBOOT_NAME,
-            &*oids::ID_EVIDENCE_CLAIM_PLATFORM_CCBOOT,
-        ),
-        (
-            oids::ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE_NAME,
-            &*oids::ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE,
-        ),
-    ];
-    for (name, id) in names {
-        assert_eq!(oids::map_name_to_oid(&name.to_string()), Some(id), "{name}");
-        assert_eq!(oids::map_oid_to_name(id).as_deref(), Some(name));
+    // The element names that the registry knows them by.
+    let elements = KnownElementTypes::builtin();
+    for (name, id) in [
+        ("transaction", &*oids::ID_EVIDENCE_ELEMENT_TRANSACTION),
+        ("platform", &*oids::ID_EVIDENCE_ELEMENT_PLATFORM),
+        ("key", &*oids::ID_EVIDENCE_ELEMENT_KEY),
+    ] {
+        assert_eq!(elements.get_by_name(name).unwrap().oid, *id, "{name}");
+        assert_eq!(elements.get_by_oid(id).unwrap().name, name);
     }
 }
 
@@ -361,11 +400,11 @@ fn complete_known_claim_catalog_matches_draft_08() {
         ("key_purpose", &[1, 2, 7], KeyPurposes, false),
         ("key_device_bound", &[1, 2, 8], Bool, false),
     ];
-    let builder = PkixAttest::new();
-    assert_eq!(builder.known_claims.len(), claims.len());
+    let registry = KnownClaimTypes::builtin();
+    assert_eq!(KNOWN_CLAIMS.len(), claims.len());
     for (name, suffix, value_type, repeatable) in claims {
-        let config = builder.known_claims.iter().find(|config| config.name == *name).unwrap();
-        let expected = oid(&[oids::ID_EVIDENCE.as_ref(), *suffix].concat());
+        let config = registry.get_by_name(name).unwrap();
+        let expected = oid(&[(*oids::ID_EVIDENCE).as_ref(), *suffix].concat());
         assert_eq!(config.oid, expected, "{name}");
         assert_eq!(&config.valuetype, value_type, "{name}");
         assert_eq!(config.allow_duplicates, *repeatable, "{name}");
@@ -374,12 +413,10 @@ fn complete_known_claim_catalog_matches_draft_08() {
 
 #[test]
 fn known_claim_aliases_resolve_and_encode_transaction_timestamp() {
-    let mut builder = PkixAttest::new();
-    builder
-        .add_claim_by_name(eat::EAT_IAT_NAME.into(), Some(ClaimValue::Time(0)))
-        .unwrap();
+    let mut builder = PkixEvidenceBuilder::new();
+    builder.add_claim_by_name("iat".into(), Some(ClaimValue::Time(0))).unwrap();
 
-    let claim = &builder.elements[0].claims[0];
+    let claim = &builder.elements()[0].claims()[0];
     assert_eq!(claim.claim_type, oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP.clone());
     let mut expected_time = vec![0x18, 0x0f];
     expected_time.extend_from_slice(b"19700101000000Z");
@@ -388,113 +425,54 @@ fn known_claim_aliases_resolve_and_encode_transaction_timestamp() {
 
 #[test]
 fn known_claims_have_only_the_configured_alternate_name() {
-    let builder = PkixAttest::new();
-    for config in builder.known_claims.iter() {
+    for config in KNOWN_CLAIMS.iter() {
         if config.oid == *oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP {
-            assert_eq!(config.alt_names, [eat::EAT_IAT_NAME]);
+            assert_eq!(config.alt_names, ["iat"]);
         } else {
             assert!(config.alt_names.is_empty(), "{}", config.name);
         }
     }
 }
 
+/// The EAT names for the claims that draft-08 also defines are the draft's own names, so they need
+/// no alternate names: each resolves to the claim of that name, with no alias.
 #[test]
 fn eat_claim_names_match_draft_names_without_redundant_aliases() {
-    let builder = PkixAttest::new();
+    let registry = KnownClaimTypes::builtin();
     let cases = [
-        (
-            eat::EAT_NONCE_NAME,
-            "nonce",
-            oids::ID_EVIDENCE_CLAIM_TRANSACTION_NONCE.clone(),
-        ),
-        (
-            eat::EAT_OEMID_NAME,
-            "oemid",
-            oids::ID_EVIDENCE_CLAIM_PLATFORM_OEMID.clone(),
-        ),
-        (
-            eat::EAT_HWMODEL_NAME,
-            "hwmodel",
-            oids::ID_EVIDENCE_CLAIM_PLATFORM_HWMODEL.clone(),
-        ),
-        (
-            eat::EAT_HWVERSION_NAME,
-            "hwversion",
-            oids::ID_EVIDENCE_CLAIM_PLATFORM_HWVERSION.clone(),
-        ),
-        (
-            eat::EAT_SWNAME_NAME,
-            "swname",
-            oids::ID_EVIDENCE_CLAIM_PLATFORM_SWNAME.clone(),
-        ),
-        (
-            eat::EAT_SWVERSION_NAME,
-            "swversion",
-            oids::ID_EVIDENCE_CLAIM_PLATFORM_SWVERSION.clone(),
-        ),
-        (
-            eat::EAT_DBGSTAT_NAME,
-            "dbgstat",
-            oids::ID_EVIDENCE_CLAIM_PLATFORM_DEBUGSTAT.clone(),
-        ),
-        (
-            eat::EAT_UPTIME_NAME,
-            "uptime",
-            oids::ID_EVIDENCE_CLAIM_PLATFORM_UPTIME.clone(),
-        ),
-        (
-            eat::EAT_BOOTCOUNT_NAME,
-            "bootcount",
-            oids::ID_EVIDENCE_CLAIM_PLATFORM_BOOTCOUNT.clone(),
-        ),
+        ("nonce", oids::ID_EVIDENCE_CLAIM_TRANSACTION_NONCE.clone()),
+        ("oemid", oids::ID_EVIDENCE_CLAIM_PLATFORM_OEMID.clone()),
+        ("hwmodel", oids::ID_EVIDENCE_CLAIM_PLATFORM_HWMODEL.clone()),
+        ("hwversion", oids::ID_EVIDENCE_CLAIM_PLATFORM_HWVERSION.clone()),
+        ("swname", oids::ID_EVIDENCE_CLAIM_PLATFORM_SWNAME.clone()),
+        ("swversion", oids::ID_EVIDENCE_CLAIM_PLATFORM_SWVERSION.clone()),
+        ("dbgstat", oids::ID_EVIDENCE_CLAIM_PLATFORM_DBGSTAT.clone()),
+        ("uptime", oids::ID_EVIDENCE_CLAIM_PLATFORM_UPTIME.clone()),
+        ("bootcount", oids::ID_EVIDENCE_CLAIM_PLATFORM_BOOTCOUNT.clone()),
     ];
-
-    for (eat_name, draft_name, expected_oid) in cases {
-        assert_eq!(eat_name, draft_name);
-        let config = super::known_claims::get_claim_config_by_name(&builder.known_claims, eat_name).unwrap();
-        assert_eq!(config.name, draft_name);
-        assert_eq!(config.oid, expected_oid);
-        assert!(config.alt_names.is_empty(), "{draft_name}");
+    for (name, expected_oid) in cases {
+        let config = registry.get_by_name(name).unwrap();
+        assert_eq!(config.name, name);
+        assert_eq!(config.oid, expected_oid, "{name}");
+        assert!(config.alt_names.is_empty(), "{name}");
     }
 }
 
 #[test]
 fn custom_claim_aliases_are_rejected_when_they_shadow_known_names() {
-    let mut builder = PkixAttest::new();
-    let original_len = builder.known_claims.len();
-    let before = builder
-        .known_claims
-        .iter()
-        .map(|config| (config.name.clone(), config.alt_names.clone(), config.oid.clone()))
-        .collect::<Vec<_>>();
-    let mut custom = builder
-        .known_claims
-        .iter()
-        .find(|config| config.name == "key_identifier")
-        .unwrap()
-        .clone();
+    let mut claims = KnownClaimTypes::builtin();
+    let before = registry_snapshot(&claims);
+    let mut custom = claims.get_by_name("key_identifier").unwrap();
     custom.alt_names = vec!["key-alias".into(), "vendor".into()];
-    assert_eq!(
-        builder.add_known_claim_config(custom),
-        Err(PkixAttestErrorCode::DuplicateClaimName)
-    );
-    assert_eq!(builder.known_claims.len(), original_len);
-    let after = builder
-        .known_claims
-        .iter()
-        .map(|config| (config.name.clone(), config.alt_names.clone(), config.oid.clone()))
-        .collect::<Vec<_>>();
-    assert_eq!(after, before);
+    assert_eq!(claims.add(custom), Err(PkixAttestError::DuplicateClaimName));
+    assert_eq!(registry_snapshot(&claims), before);
+    assert!(claims.get_by_name("key-alias").is_none());
 
-    let mut custom = builder
-        .known_claims
-        .iter()
-        .find(|config| config.name == "key_identifier")
-        .unwrap()
-        .clone();
+    let mut custom = claims.get_by_name("key_identifier").unwrap();
     custom.alt_names = vec!["key-alias".into()];
-    builder.add_known_claim_config(custom).unwrap();
+    claims.add(custom).unwrap();
 
+    let mut builder = PkixEvidenceBuilder::new_with_types(None, Some(&claims));
     builder
         .add_claim_by_name("key-alias".into(), Some(ClaimValue::String("key".into())))
         .unwrap();
@@ -503,9 +481,9 @@ fn custom_claim_aliases_are_rejected_when_they_shadow_known_names() {
         .unwrap();
 
     let claims = builder
-        .elements
+        .elements()
         .iter()
-        .flat_map(|element| element.claims.iter())
+        .flat_map(|element| element.claims().iter())
         .collect::<Vec<_>>();
     assert!(
         claims
@@ -520,26 +498,15 @@ fn custom_claim_aliases_are_rejected_when_they_shadow_known_names() {
 }
 
 #[test]
-#[allow(deprecated)]
 fn claim_config_registration_uses_shared_name_collision_checker() {
-    use super::known_claims::{KNOWN_CLAIM_METADATA, has_duplicate_names};
-
     assert!(!has_duplicate_names(&["one", "Two"]));
     assert!(has_duplicate_names(&["same", "same"]));
     assert!(!has_duplicate_names(&["vendor", "Vendor"]));
 
-    let builder = PkixAttest::new();
-    assert_eq!(builder.known_claims.len(), KNOWN_CLAIM_METADATA.len());
-    for (config, metadata) in builder.known_claims.iter().zip(KNOWN_CLAIM_METADATA) {
-        assert_eq!(config.name, metadata.name);
-        assert_eq!(
-            config.alt_names,
-            metadata
-                .alt_names
-                .iter()
-                .map(|name| (*name).to_string())
-                .collect::<Vec<_>>()
-        );
+    // The built-in registry holds exactly the built-in claim configs.
+    let builtin = KnownClaimTypes::builtin();
+    for config in KNOWN_CLAIMS.iter() {
+        assert_eq!(builtin.get_by_oid(&config.oid).as_ref(), Some(&**config));
     }
 
     let custom_config = |name: &str, suffix: u32, alt_names: &[&str]| {
@@ -563,89 +530,62 @@ fn claim_config_registration_uses_shared_name_collision_checker() {
         ("new-claim", &["repeat", "repeat"][..]),
     ];
     for (index, (name, aliases)) in collisions.into_iter().enumerate() {
-        let mut builder = PkixAttest::new();
-        let original_len = builder.known_claims.len();
+        let mut claims = KnownClaimTypes::builtin();
+        let config = custom_config(name, index as u32 + 1, aliases);
+        let new_oid = config.oid.clone();
         assert_eq!(
-            builder.add_known_claim_config(custom_config(name, index as u32 + 1, aliases)),
-            Err(PkixAttestErrorCode::DuplicateClaimName),
+            claims.add(config),
+            Err(PkixAttestError::DuplicateClaimName),
             "{name} {aliases:?}"
         );
-        assert_eq!(builder.known_claims.len(), original_len);
+        assert!(claims.get_by_oid(&new_oid).is_none(), "{name} {aliases:?} was added anyway");
     }
 
-    let mut case_sensitive = PkixAttest::new();
-    case_sensitive
-        .add_known_claim_config(custom_config("Vendor", 100, &[]))
-        .unwrap();
+    // Names are case-sensitive.
+    let mut case_sensitive = KnownClaimTypes::builtin();
+    case_sensitive.add(custom_config("Vendor", 100, &[])).unwrap();
 
-    let mut existing_alias = PkixAttest::new();
-    existing_alias
-        .add_known_claim_config(custom_config("first", 101, &["shared"]))
-        .unwrap();
+    let mut existing_alias = KnownClaimTypes::builtin();
+    existing_alias.add(custom_config("first", 101, &["shared"])).unwrap();
     assert_eq!(
-        existing_alias.add_known_claim_config(custom_config("second", 102, &["shared"])),
-        Err(PkixAttestErrorCode::DuplicateClaimName)
-    );
-    assert_eq!(
-        existing_alias.add_known_attribute_config(custom_config("legacy", 103, &["vendor"])),
-        Err(PkixAttestErrorCode::DuplicateClaimName)
+        existing_alias.add(custom_config("second", 102, &["shared"])),
+        Err(PkixAttestError::DuplicateClaimName)
     );
 }
 
 #[test]
 fn claim_config_replacement_is_collision_checked_before_mutation() {
-    let mut builder = PkixAttest::new();
-    let mut replacement = builder
-        .known_claims
-        .iter()
-        .find(|config| config.name == "key_identifier")
-        .unwrap()
-        .clone();
+    let mut claims = KnownClaimTypes::builtin();
+    let mut replacement = claims.get_by_name("key_identifier").unwrap();
     replacement.name = "renamed-key-identifier".into();
     replacement.alt_names = vec!["renamed-key".into()];
-    builder.add_known_claim_config(replacement).unwrap();
-    assert!(super::known_claims::get_claim_config_by_name(&builder.known_claims, "renamed-key").is_some());
+    claims.add(replacement).unwrap();
+    assert!(claims.get_by_name("renamed-key").is_some());
+    assert!(claims.get_by_name("key_identifier").is_none());
 
-    let before = builder
-        .known_claims
-        .iter()
-        .map(|config| (config.name.clone(), config.alt_names.clone(), config.oid.clone()))
-        .collect::<Vec<_>>();
-    let mut conflicting_replacement = builder
-        .known_claims
-        .iter()
-        .find(|config| config.name == "renamed-key-identifier")
-        .unwrap()
-        .clone();
+    let before = registry_snapshot(&claims);
+    let mut conflicting_replacement = claims.get_by_name("renamed-key-identifier").unwrap();
     conflicting_replacement.alt_names = vec!["vendor".into()];
-    assert_eq!(
-        builder.add_known_claim_config(conflicting_replacement),
-        Err(PkixAttestErrorCode::DuplicateClaimName)
-    );
-    let after = builder
-        .known_claims
-        .iter()
-        .map(|config| (config.name.clone(), config.alt_names.clone(), config.oid.clone()))
-        .collect::<Vec<_>>();
-    assert_eq!(after, before);
+    assert_eq!(claims.add(conflicting_replacement), Err(PkixAttestError::DuplicateClaimName));
+    assert_eq!(registry_snapshot(&claims), before);
 }
 
 #[test]
 fn timestamp_alias_preserves_validation_and_duplicate_rules() {
-    let mut invalid = PkixAttest::new();
+    let mut invalid = PkixEvidenceBuilder::new();
     assert_eq!(
-        invalid.add_claim_by_name(eat::EAT_IAT_NAME.into(), Some(ClaimValue::Int(0))),
-        Err(PkixAttestErrorCode::InvalidClaimValue)
+        invalid.add_claim_by_name("iat".into(), Some(ClaimValue::Int(0))),
+        Err(PkixAttestError::InvalidClaimValue)
     );
 
-    let mut duplicate = PkixAttest::new();
+    let mut duplicate = PkixEvidenceBuilder::new();
     duplicate.set_replace_if_dup(false);
     duplicate
         .add_claim_by_name("timestamp".into(), Some(ClaimValue::Time(0)))
         .unwrap();
     assert_eq!(
-        duplicate.add_claim_by_name(eat::EAT_IAT_NAME.into(), Some(ClaimValue::Time(1))),
-        Err(PkixAttestErrorCode::DuplicateNotAllowed)
+        duplicate.add_claim_by_name("iat".into(), Some(ClaimValue::Time(1))),
+        Err(PkixAttestError::DuplicateNotAllowed)
     );
 }
 
@@ -663,7 +603,7 @@ fn claim_config_constructor_starts_without_alternate_names() {
 
 #[test]
 fn known_oids_are_fixed_and_validation_uses_them() {
-    let mut builder = PkixAttest::new();
+    let mut builder = PkixEvidenceBuilder::new();
     builder
         .add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("key".into())))
         .unwrap();
@@ -685,88 +625,19 @@ fn known_oids_are_fixed_and_validation_uses_them() {
         Err(asn1::EvidenceValidationError::MissingKeyIdentifier)
     );
 
-    let mut incomplete = PkixAttest::new();
+    let mut incomplete = PkixEvidenceBuilder::new();
     incomplete
         .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true)))
         .unwrap();
     assert_eq!(
         incomplete.to_tbs_evidence(),
-        Err(PkixAttestErrorCode::MissingKeyIdentifier)
+        Err(PkixAttestError::MissingKeyIdentifier)
     );
-}
-
-#[test]
-fn renamed_api_and_legacy_aliases_refer_to_the_same_types_and_oids() {
-    let mut builder = PkixAttest::new();
-    builder
-        .add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("key".into())))
-        .unwrap();
-
-    let claim: asn1::ReportedClaim = builder.elements[0].claims[0].clone();
-    let legacy_claim: asn1::ReportedAttribute = claim.clone();
-    let _: asn1::AttributeValue = legacy_claim.value.clone();
-    let _: Element = builder.new_element_from_string("key".into()).unwrap();
-    let _: Entity = builder.new_element_from_string("key".into()).unwrap();
-
-    assert_eq!(
-        oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.as_ref(),
-        oids::ID_PKIX_EVIDENCE_ATTRIBUTE_KEY_IDENTIFIER.as_ref()
-    );
-    assert_eq!(
-        oids::ID_EVIDENCE_ELEMENT_KEY.as_ref(),
-        oids::ID_PKIX_EVIDENCE_ENTITY_KEY.as_ref()
-    );
-
-    #[allow(deprecated)]
-    {
-        let mut legacy_builder = PkixAttest::new();
-        let entity_config: EntityConfig = legacy_builder
-            .known_elements
-            .iter()
-            .find(|config| config.name == "key")
-            .unwrap()
-            .clone();
-        legacy_builder.add_known_entity_config(entity_config);
-        let claim_config: AttributeConfig = legacy_builder
-            .known_claims
-            .iter()
-            .find(|config| config.name == "key_identifier")
-            .unwrap()
-            .clone();
-        legacy_builder.add_known_attribute_config(claim_config).unwrap();
-        let mut entity = legacy_builder.new_entity_from_string("key".into()).unwrap();
-        legacy_builder
-            .add_attribute_to_entity(&mut entity, legacy_claim.clone())
-            .unwrap();
-        legacy_builder.add_entity(entity).unwrap();
-
-        let mut legacy_by_name = PkixAttest::new();
-        legacy_by_name
-            .add_attribute_by_name("key_identifier".into(), Some(ClaimValue::String("key".into())))
-            .unwrap();
-        assert_eq!(
-            legacy_by_name.elements[0].claims[0].value.as_bytes(),
-            claim.value.as_bytes()
-        );
-
-        let mut legacy_by_oid = PkixAttest::new();
-        legacy_by_oid
-            .add_attribute_by_oid(
-                &oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.clone(),
-                Some(ClaimValue::String("key".into())),
-                false,
-            )
-            .unwrap();
-        assert_eq!(
-            legacy_by_oid.elements[0].claims[0].value.as_bytes(),
-            claim.value.as_bytes()
-        );
-    }
 }
 
 #[test]
 fn direct_evidence_validation_checks_known_claims_and_singletons() {
-    let mut builder = PkixAttest::new();
+    let mut builder = PkixEvidenceBuilder::new();
     builder
         .add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("key".into())))
         .unwrap();

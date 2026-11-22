@@ -1,9 +1,3 @@
-// TODO: remove this as the code matures
-// An attribute to hide warnings for unused code.
-#![allow(dead_code)]
-#![allow(unused_imports)]
-#![allow(unused_variables)]
-
 use attest::formats;
 use clap::{Parser, Subcommand, ValueEnum};
 
@@ -155,11 +149,24 @@ enum Subcommands {
     },
 
     /// Perform Verifier actions
+    #[command(group(clap::ArgGroup::new("inspect").args(["display", "display_no_verify"]).multiple(false)))]
     Verify {
         #[arg(short, long)]
-        /// Evidence format. PkixAttest is assumed when omitted.
-        /// TODO: a future version will incorporate a format sniffer.
+        /// Parse the provided data strictly as the given format.
+        /// Exits with an error (exit 2) if parsing fails.
+        /// Without this option the format is sniffed from the data.
         format: Option<SupportedFormat>,
+
+        #[arg(long)]
+        /// Perform the full verification and, in addition, print a JSON document with the
+        /// format, the entire Evidence, and the verification report, instead of just the report.
+        /// Exits 0 only if verification passes.
+        display: bool,
+
+        #[arg(long, conflicts_with_all = ["ak_key", "ak_cert", "ca_certs", "at_time"])]
+        /// Print a JSON document with the format and the entire Evidence, without performing any
+        /// verification. Works for any recognized format, including unsigned TbsEvidence.
+        display_no_verify: bool,
 
         #[arg(short, long)]
         /// Evidence file. Reads from stdin by default. The encoding is detected: input that decodes
@@ -290,7 +297,7 @@ fn main() {
         }) => {
             let mut profiles = Vec::new();
             if *pkix_attest {
-                profiles.push(formats::FormatProfile::PkixAttest);
+                profiles.push(formats::SupportedFormat::PkixAttest);
             }
             let opts = create_ak_cmd::CreateAkOptions {
                 alg: (*sig_alg).into(),
@@ -348,8 +355,18 @@ fn main() {
             ak_key,
             at_time,
             verbose,
+            display,
+            display_no_verify,
         }) => {
+            let mode = if *display {
+                verify_cmd::Mode::Display
+            } else if *display_no_verify {
+                verify_cmd::Mode::DisplayNoVerify
+            } else {
+                verify_cmd::Mode::Verify
+            };
             let output_code = verify_cmd::run(
+                mode,
                 in_file.as_deref(),
                 map_format(format),
                 &verify_cmd::TrustedKeyFiles {

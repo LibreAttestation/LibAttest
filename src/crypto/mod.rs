@@ -10,6 +10,7 @@
 //! declare the extensions they need as plain data ([`ExtensionRequests`]) and consume the DER
 //! produced here.
 
+pub(crate) mod der_util;
 mod mldsa;
 pub mod path;
 mod rustcrypto;
@@ -64,6 +65,30 @@ impl SigningAlg {
             Self::RsaPss(2048 | 3072 | 4096) | Self::Ecdsa(224 | 256 | 384 | 521)
         ) || matches!(self, Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87)
     }
+}
+
+/// Display names of the signature algorithms this library can sign and verify with, keyed by the
+/// dotted OID that appears in a signature's `AlgorithmIdentifier`.
+///
+/// The OID names the signature scheme, not the key, so the names describe the scheme: P-224 and
+/// P-256 keys both sign under ecdsa-with-SHA256, and RSASSA-PSS carries its hash in its parameters.
+const SIGNATURE_ALGORITHM_NAMES: &[(&str, &str)] = &[
+    ("2.16.840.1.101.3.4.3.17", "ML-DSA-44"),
+    ("2.16.840.1.101.3.4.3.18", "ML-DSA-65"),
+    ("2.16.840.1.101.3.4.3.19", "ML-DSA-87"),
+    ("1.2.840.113549.1.1.10", "RSASSA-PSS"),
+    ("1.2.840.10045.4.3.2", "ECDSA with SHA-256"),
+    ("1.2.840.10045.4.3.3", "ECDSA with SHA-384"),
+    ("1.2.840.10045.4.3.4", "ECDSA with SHA-512"),
+];
+
+/// The display name of the signature algorithm with the given dotted-notation OID, if this
+/// library knows it.
+pub fn signature_algorithm_name(oid: &str) -> Option<&'static str> {
+    SIGNATURE_ALGORITHM_NAMES
+        .iter()
+        .find(|(known, _)| *known == oid)
+        .map(|(_, name)| *name)
 }
 
 /// Where the signature algorithm of an imported key comes from. The two sources are mutually
@@ -166,6 +191,20 @@ impl fmt::Display for CryptoError {
             Self::InvalidAlgorithmParameters(e) => write!(f, "invalid signature algorithm parameters: {e}"),
             Self::SignatureAlgorithmKeyMismatch => f.write_str("signature algorithm does not match the public key"),
         }
+    }
+}
+
+impl CryptoError {
+    /// Whether the error means that this library does not support an algorithm (a signing profile,
+    /// or a certificate or signature algorithm), as opposed to the input being bad. It tells an
+    /// unverifiable signature apart from an invalid one.
+    pub fn is_unsupported(&self) -> bool {
+        matches!(
+            self,
+            Self::UnsupportedAlgorithmProfile(_)
+                | Self::UnsupportedCertificateAlgorithm(_)
+                | Self::UnsupportedSignatureAlgorithm(_)
+        )
     }
 }
 
@@ -288,10 +327,6 @@ pub struct ExtensionRequests {
 }
 
 impl ExtensionRequests {
-    pub fn is_empty(&self) -> bool {
-        self.key_usage.is_empty() && self.extended_key_usage.is_empty()
-    }
-
     /// Adds the requests of `other`, never duplicating a key usage bit or EKU.
     pub fn add(&mut self, other: &ExtensionRequests) {
         for bit in &other.key_usage {
@@ -307,9 +342,6 @@ impl ExtensionRequests {
         self.extended_key_usage_critical |= other.extended_key_usage_critical;
     }
 }
-
-/// Default validity of locally created test certificates.
-pub const DEFAULT_VALIDITY_DAYS: u32 = 30;
 
 #[cfg(test)]
 mod tests;

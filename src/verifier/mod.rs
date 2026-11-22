@@ -1,22 +1,22 @@
-mod pkixattest;
 pub mod results;
 
 use std::fmt;
 
 use crate::crypto::{CryptoError, PublicKey};
-use crate::formats::SupportedFormat;
-use crate::formats::pkixattest::parser::{ParseError, ParsedPkixEvidence, parse_evidence};
+use crate::formats::{EvidenceFormat, FormatError, SupportedFormat};
+use crate::formats::pkixattest::{ParseError, SignedPkixEvidence};
+pub use crate::formats::pkixattest::KeyIdResolver;
 
-pub use results::{FailReason, ResultEncoding, SignatureStatus, VerificationReport};
+pub use results::{ResultEncoding, SignatureStatus, VerificationReport};
 use crate::crypto::x509::{public_key_spki_der, Certificate, TrustedKeysAndCerts, SubjectPublicKey};
 
 #[derive(Debug)]
 pub enum VerifierError {
     UnsupportedFormat,
     Parse(ParseError),
+    /// Any other failure to decode the Evidence.
+    Decode(FormatError),
     InvalidAkKey(CryptoError),
-    InvalidAkCertificate(CryptoError),
-    ResultEncoding(String),
 }
 
 impl fmt::Display for VerifierError {
@@ -24,9 +24,8 @@ impl fmt::Display for VerifierError {
         match self {
             Self::UnsupportedFormat => formatter.write_str("only PkixAttest Evidence verification is supported"),
             Self::Parse(error) => write!(formatter, "{error}"),
+            Self::Decode(error) => write!(formatter, "{error}"),
             Self::InvalidAkKey(error) => write!(formatter, "invalid AK public key: {error}"),
-            Self::InvalidAkCertificate(error) => write!(formatter, "invalid AK certificate: {error}"),
-            Self::ResultEncoding(error) => write!(formatter, "failed to encode verification result: {error}"),
         }
     }
 }
@@ -34,31 +33,8 @@ impl fmt::Display for VerifierError {
 impl std::error::Error for VerifierError {}
 
 enum ParsedEvidence {
-    PkixAttest(ParsedPkixEvidence),
+    PkixAttest(SignedPkixEvidence<'static>),
 }
-
-/// Callback for externally resolving a `keyId` to an AK raw public key or certificate.
-///
-/// Called with the raw bytes of the `keyId` (format left up to callee to interpret).
-///
-/// Return `(Some(key), _)` and/or `(_, Some(certificate))` for a key ID you recognise, or
-/// `(None, None)` for one you do not.
-///
-/// * A returned certificate is used only to obtain the public key and to name the signer in the
-///   report.
-///
-/// # 🚨 Security Considerations 🚨
-///
-/// * **Whatever the callback returns is trusted unconditionally as a trust anchor.**
-/// The key (or the public key of
-///   the certificate) is treated as an explicitly trusted AK: no path building or validation is
-///   performed, and KU/EKU of a returned certificate are not checked. The callback is therefore
-///   the place to enforce your own policy, for example looking the key ID up in a database of
-///   enrolled devices. Never return a key merely because the Evidence asked for it.
-/// * The `keyId` is attacker-controlled input; treat it as untrusted data when looking it up.
-/// * If both a key and a certificate are returned, their public keys must be identical, otherwise
-///   undefined behavior may occur.
-pub type KeyIdResolver = dyn Fn(&[u8]) -> (Option<PublicKey>, Option<Certificate>);
 
 pub struct Verifier {
     evidence: ParsedEvidence,
@@ -76,7 +52,10 @@ impl Verifier {
         if matches!(format, Some(SupportedFormat::PlainJSON)) {
             return Err(VerifierError::UnsupportedFormat);
         }
-        let parsed = parse_evidence(&bytes).map_err(VerifierError::Parse)?;
+        let parsed = <SignedPkixEvidence<'static> as EvidenceFormat>::decode(&bytes).map_err(|error| match error {
+            FormatError::PkixParseError(parse_error) => VerifierError::Parse(parse_error),
+            other => VerifierError::Decode(other),
+        })?;
         Ok(Self {
             evidence: ParsedEvidence::PkixAttest(parsed),
             ak_keys: Vec::new(),
@@ -104,7 +83,7 @@ impl Verifier {
     /// certificate is its own trust anchor; any other AK certificate is untrusted unless it chains
     /// to a certificate added with [`Self::add_trust_anchors`].
     /// Not necessary for verifying Evidence that carries AK certificates in the Evidence.
-    pub fn add_ak_certificates(&mut self, certificates: Vec<Certificate>) -> Result<(), VerifierError> {
+    pub fn add_ak_certificates(&mut self, certificates: Vec<Certificate>) {
         for certificate in certificates {
             // Don't re-add duplicates.
             if self
@@ -114,15 +93,14 @@ impl Verifier {
             {
                 continue;
             }
-            self.ak_certificates.push(certificate.clone());
+            self.ak_certificates.push(certificate);
         }
-        Ok(())
     }
 
     /// Adds CA certificates used for path building. Every certificate is accepted as a trust anchor
     /// for AK certificates carried in the Evidence or supplied with [`Self::add_ak_certificates`].
     /// Cannot be combined with [`Self::add_ak_key`].
-    pub fn add_trust_anchors(&mut self, certificates: Vec<Certificate>) -> Result<(), VerifierError> {
+    pub fn add_trust_anchors(&mut self, certificates: Vec<Certificate>) {
         for certificate in certificates {
             if !self
                 .trust_anchors
@@ -132,7 +110,6 @@ impl Verifier {
                 self.trust_anchors.push(certificate);
             }
         }
-        Ok(())
     }
 
     /// Installs a [`KeyIdResolver`] used for SignatureBlocks that identify their signer only by
@@ -152,8 +129,7 @@ impl Verifier {
     pub fn verify(&self) -> (bool, VerificationReport) {
         match &self.evidence {
             ParsedEvidence::PkixAttest(pkix_evidence) => {
-                let (verified, signature_reports) = pkixattest::verify_v2(
-                    &pkix_evidence,
+                let (verified, signature_reports) = pkix_evidence.verify(
                     &TrustedKeysAndCerts {
                         ak_keys: &self.ak_keys,
                         ak_certificates: &self.ak_certificates,

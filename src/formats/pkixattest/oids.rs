@@ -1,4 +1,3 @@
-use crate::formats::eat;
 use rasn::prelude::{ObjectIdentifier, Oid};
 use std::sync::LazyLock;
 
@@ -127,24 +126,6 @@ pub fn map_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
         ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY_WRAP),
         ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECAPSULATE_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY_DECAPSULATE),
         ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE_NAME => Some(&*ID_PKIX_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE),
-        _ => None,
-    }
-}
-
-/// Take a the name of a standard EAT claim and return the corresponding
-/// PkixAttestation OID, if one exists.
-pub fn map_eat_name_to_oid(name: &String) -> Option<&ObjectIdentifier> {
-    match name.as_str() {
-        eat::EAT_BOOTCOUNT_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_BOOTCOUNT),
-        eat::EAT_DBGSTAT_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_DEBUGSTAT),
-        eat::EAT_HWMODEL_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWMODEL),
-        eat::EAT_HWVERSION_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_HWVERSION),
-        eat::EAT_OEMID_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_OEMID),
-        eat::EAT_SWNAME_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWNAME),
-        eat::EAT_SWVERSION_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_SWVERSION),
-        eat::EAT_UPTIME_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_PLATFORM_UPTIME),
-        eat::EAT_NONCE_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_NONCE),
-        eat::EAT_IAT_NAME => Some(&*ID_PKIX_EVIDENCE_ATTRIBUTE_TRANSACTION_TIMESTAMP),
         _ => None,
     }
 }

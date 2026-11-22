@@ -8,12 +8,12 @@ use std::error::Error;
 use std::fmt;
 use std::fmt::{Display, Formatter};
 use std::io;
-use crate::formats::pkixattest::{ParseError, PkixAttestError};
+use crate::formats::pkixattest::{ParseError, PkixAttestError, PkixEvidenceBuilder, SignedPkixEvidence};
+use crate::formats::plainjson::PlainJsonBlob;
 
-pub mod eat;
 pub mod pkixattest;
 pub mod plainjson;
-// pub mod format_sniffer;
+pub mod format_sniffer;
 
 /// A format for representing Evidence.
 pub trait EvidenceFormat: Sized {
@@ -73,6 +73,17 @@ impl Error for FormatError {}
 pub enum SupportedFormat {
     PlainJSON,
     PkixAttest,
+}
+
+/// A container for holding data in any supported format.
+/// 
+/// Marked `#[non_exhaustive]` because this list will grow over time as more supported formats
+/// are added.
+#[non_exhaustive]
+pub enum AttestationData<'a> {
+    PlainJSON(PlainJsonBlob),
+    PkixEvidence(PkixEvidenceBuilder<'a>),
+    SignedPkixEvidence(SignedPkixEvidence<'a>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -142,7 +142,7 @@ define_claim_name_metadata! {
     CLAIM_TRANSACTION_NONCE => CLAIM_TRANSACTION_NONCE_NAMES { "nonce", [] },
     CLAIM_TRANSACTION_TIMESTAMP => CLAIM_TRANSACTION_TIMESTAMP_NAMES {
         "timestamp",
-        [crate::formats::eat::EAT_IAT_NAME]
+        ["iat"]
     },
 }
 

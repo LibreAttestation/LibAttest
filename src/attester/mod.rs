@@ -9,6 +9,9 @@ pub use crate::formats::{Claim, ClaimType, ClaimValue};
 #[cfg(test)]
 mod tests;
 
+/// The EAT name of the issued-at claim, which is added automatically unless disabled.
+const IAT_CLAIM_NAME: &str = "iat";
+
 pub struct Attester {
     /// Explicit elements and claims that came from structured PkixAttest JSON. Claims added with
     /// [`Attester::add_claim`] are layered on top of this when the evidence is built.
@@ -90,7 +93,7 @@ impl Attester {
         // If the user is explicitly adding a timestamp, then disable the auto timestamp.
         match &claim.t {
             ClaimType::String(s) => {
-                if s == formats::eat::EAT_IAT_NAME {
+                if s == IAT_CLAIM_NAME {
                     self.add_timestamp = false;
                 }
             }
@@ -110,11 +113,11 @@ impl Attester {
             && !self
                 .claims
                 .iter()
-                .any(|claim| matches!(&claim.t, ClaimType::String(name) if name == formats::eat::EAT_IAT_NAME))
+                .any(|claim| matches!(&claim.t, ClaimType::String(name) if name == IAT_CLAIM_NAME))
         {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
             self.claims.push(Claim {
-                t: ClaimType::String(String::from(formats::eat::EAT_IAT_NAME)),
+                t: ClaimType::String(String::from(IAT_CLAIM_NAME)),
                 v: ClaimValue::Time(now),
             });
         }
@@ -187,11 +190,11 @@ impl Attester {
             && !self
                 .claims
                 .iter()
-                .any(|claim| matches!(&claim.t, ClaimType::String(name) if name == formats::eat::EAT_IAT_NAME))
+                .any(|claim| matches!(&claim.t, ClaimType::String(name) if name == IAT_CLAIM_NAME))
         {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
             let timestamp_claim = Claim {
-                t: ClaimType::String(String::from(formats::eat::EAT_IAT_NAME)),
+                t: ClaimType::String(String::from(IAT_CLAIM_NAME)),
                 v: ClaimValue::Time(now),
             };
             self.claims.push(timestamp_claim);

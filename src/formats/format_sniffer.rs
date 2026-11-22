@@ -2,7 +2,7 @@
 #![allow(unused_imports)]
 #![allow(unused_variables)]
 
-use crate::formats::{AttestationData, EvidenceFormat};
+use crate::formats::{AttestationData, EvidenceFormat, FormatError, SupportedFormat};
 use crate::formats::pkixattest::{PkixEvidenceBuilder, SignedPkixEvidence};
 use crate::formats::plainjson::PlainJsonBlob;
 
@@ -24,6 +24,25 @@ pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<AttestationData<'static>> {
         return Some(AttestationData::PlainJSON(blob));
     }
     None
+}
+
+/// Decodes `bytes` strictly as `format`; unlike [`decode_with_sniffer`], data in any other format
+/// is an error.
+///
+/// `SupportedFormat::PkixAttest` covers both signed `Evidence` and unsigned `TbsEvidence`.
+pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationData<'static>, FormatError> {
+    match format {
+        SupportedFormat::PlainJSON => {
+            <PlainJsonBlob as EvidenceFormat>::decode(bytes).map(AttestationData::PlainJSON)
+        }
+        SupportedFormat::PkixAttest => match <SignedPkixEvidence<'static> as EvidenceFormat>::decode(bytes) {
+            Ok(evidence) => Ok(AttestationData::SignedPkixEvidence(evidence)),
+            // Report the signed-evidence error: it is the primary form, and the more informative.
+            Err(signed_error) => <PkixEvidenceBuilder<'static> as EvidenceFormat>::decode(bytes)
+                .map(AttestationData::PkixEvidence)
+                .map_err(|_| signed_error),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -51,6 +70,35 @@ mod tests {
 
         let blob = br#"{"claims":{"hwmodel":"m"},"signature":null}"#.to_vec();
         assert!(matches!(decode_with_sniffer(blob), Some(AttestationData::PlainJSON(_))));
+    }
+
+    #[test]
+    fn decode_as_accepts_only_the_requested_format() {
+        let builder = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(JSON).unwrap();
+        let tbs_der = EvidenceFormat::encode(&builder).unwrap();
+        let mut signed = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(JSON).unwrap();
+        signed
+            .sign(&SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap(), None, None, Some(b"kid"))
+            .unwrap();
+        let evidence_der = EvidenceFormat::encode(&signed).unwrap();
+        let blob = br#"{"claims":{"hwmodel":"m"},"signature":null}"#;
+
+        // PkixAttest covers both the signed Evidence and the bare TbsEvidence.
+        assert!(matches!(
+            decode_as(&evidence_der, SupportedFormat::PkixAttest),
+            Ok(AttestationData::SignedPkixEvidence(_))
+        ));
+        assert!(matches!(
+            decode_as(&tbs_der, SupportedFormat::PkixAttest),
+            Ok(AttestationData::PkixEvidence(_))
+        ));
+        assert!(matches!(decode_as(blob, SupportedFormat::PlainJSON), Ok(AttestationData::PlainJSON(_))));
+
+        // Anything else is an error, even though the sniffer would have recognized it.
+        assert!(decode_as(blob, SupportedFormat::PkixAttest).is_err());
+        assert!(decode_as(&evidence_der, SupportedFormat::PlainJSON).is_err());
+        assert!(decode_as(&tbs_der, SupportedFormat::PlainJSON).is_err());
+        assert!(decode_as(b"", SupportedFormat::PkixAttest).is_err());
     }
 
     #[test]

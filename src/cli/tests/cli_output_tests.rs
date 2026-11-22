@@ -512,3 +512,128 @@ fn invalid_json_reports_parse_error_without_panic() {
     assert!(stderr.contains("Error parsing input JSON"), "stderr: {stderr}");
     assert!(!stderr.contains("unknown field"), "stderr: {stderr}");
 }
+
+fn plain_json_evidence(dir: &std::path::Path) -> Vec<u8> {
+    let output = tool(dir, &["attest", "--sim", "hsm-sim", "--format", "plain-json"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    output.stdout
+}
+
+fn json(output: &Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
+        panic!("stdout is not JSON ({e}): {}", String::from_utf8_lossy(&output.stdout))
+    })
+}
+
+#[test]
+fn verify_display_verifies_and_shows_the_evidence() {
+    let dir = temp_dir("verify_display");
+    let signed = signed_test_evidence(&dir);
+
+    let output = tool_with_stdin(&dir, &["verify", "--display", "--ca-certs", "ca.crt"], &signed);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let document = json(&output);
+    assert_eq!(document["format"]["name"], "PkixAttest");
+    assert!(document["evidence"]["TbsEvidence"].is_object());
+    assert_eq!(document["evidence"]["signatures"].as_array().unwrap().len(), 1);
+    assert_eq!(document["verification"]["success"], true);
+
+    // Without the CA the signer is untrusted: the document is still printed, but the exit code is 1.
+    let output = tool_with_stdin(&dir, &["verify", "--display"], &signed);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(json(&output)["verification"]["success"], false);
+
+    // Formats that cannot be verified are refused.
+    let output = tool_with_stdin(&dir, &["verify", "--display"], &plain_json_evidence(&dir));
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--display-no-verify"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn verify_display_no_verify_shows_any_format_without_verifying() {
+    let dir = temp_dir("verify_display_no_verify");
+
+    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], &plain_json_evidence(&dir));
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let document = json(&output);
+    assert_eq!(document["format"]["name"], "PlainJson");
+    assert_eq!(document["evidence"]["claims"]["hwmodel"], "AttestTool HSM Simulator");
+    assert!(document.get("verification").is_none());
+
+    // Unsigned TBS evidence.
+    let tbs = sim_sign(&dir, &["--tbs-only"]);
+    assert!(tbs.status.success(), "{}", String::from_utf8_lossy(&tbs.stderr));
+    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], &tbs.stdout);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(json(&output)["evidence"]["platform"].is_object());
+
+    // Signed evidence is displayed even though it would not verify (no trust configured).
+    let signed = signed_test_evidence(&dir);
+    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], &signed);
+    assert!(output.status.success());
+    assert_eq!(json(&output)["evidence"]["signatures"].as_array().unwrap().len(), 1);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn verify_inspection_flags_are_mutually_exclusive() {
+    let dir = temp_dir("verify_inspect_conflicts");
+    for args in [
+        &["verify", "--display", "--display-no-verify"][..],
+        &["verify", "--display-no-verify", "--ca-certs", "ca.crt"],
+        &["verify", "--display-no-verify", "--at-time", "0"],
+    ] {
+        let output = tool_with_stdin(&dir, args, b"");
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("cannot be used with"), "{args:?}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn api_encoded_tbs_evidence_round_trips_through_the_cli() {
+    use attest::formats::EvidenceFormat;
+    use attest::formats::pkixattest::PkixEvidenceBuilder;
+
+    // Fixed timestamp, so the attester does not add one and the bytes are deterministic.
+    const INPUT: &str = r#"{
+        "platform": { "hwmodel": "eA==", "swname": "api test" },
+        "transaction": { "nonce": "AAEC", "timestamp": 1763726400 },
+        "key": [ { "key_identifier": "k1" }, { "key_identifier": "k2", "key_extractable": false } ]
+    }"#;
+
+    // Create an unsigned TbsEvidence through the library APIs.
+    let builder = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(INPUT).unwrap();
+    let tbs_der = EvidenceFormat::encode(&builder).unwrap();
+    let expected_evidence: serde_json::Value = serde_json::from_str(&builder.to_json().unwrap()).unwrap();
+
+    let dir = temp_dir("api_tbs_round_trip");
+
+    // The CLI recognizes it as PkixAttest, and it is displayed with exactly the content the API rendered, with no verification section...
+    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], &tbs_der);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let document = json(&output);
+    assert_eq!(document["format"]["name"], "PkixAttest");
+    assert_eq!(document["evidence"], expected_evidence);
+    assert!(document.get("verification").is_none());
+
+    // ...and also when the input is hex or Base64 encoded, as `verify` detects those.
+    let hex: String = tbs_der.iter().map(|byte| format!("{byte:02x}")).collect();
+    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], hex.as_bytes());
+    assert_eq!(json(&output)["evidence"], expected_evidence);
+    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], BASE64_STANDARD.encode(&tbs_der).as_bytes());
+    assert_eq!(json(&output)["evidence"], expected_evidence);
+
+    // `--display` performs verification, which an unsigned TbsEvidence cannot undergo.
+    let output = tool_with_stdin(&dir, &["verify", "--display"], &tbs_der);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--display-no-verify"));
+
+    // The same bytes come out of the CLI's `attest --tbs-only` for the same input.
+    let cli_tbs = tool_with_stdin(&dir, &["attest", "--format", "pkix-attest", "--tbs-only"], INPUT.as_bytes());
+    assert!(cli_tbs.status.success(), "{}", String::from_utf8_lossy(&cli_tbs.stderr));
+    assert_eq!(cli_tbs.stdout, tbs_der);
+    std::fs::remove_dir_all(&dir).ok();
+}

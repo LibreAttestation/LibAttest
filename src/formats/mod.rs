@@ -86,6 +86,26 @@ pub enum AttestationData<'a> {
     SignedPkixEvidence(SignedPkixEvidence<'a>),
 }
 
+impl AttestationData<'static> {
+    /// Metadata describing the format of this data.
+    pub fn format_metadata(&self) -> FormatMetadata<'static> {
+        match self {
+            Self::PlainJSON(_) => <PlainJsonBlob as EvidenceFormat>::format_metadata(),
+            Self::PkixEvidence(_) => <PkixEvidenceBuilder<'static> as EvidenceFormat>::format_metadata(),
+            Self::SignedPkixEvidence(_) => <SignedPkixEvidence<'static> as EvidenceFormat>::format_metadata(),
+        }
+    }
+
+    /// The JSON representation of the contained data; see [`EvidenceFormat::to_json`].
+    pub fn to_json(&self) -> Result<String, FormatError> {
+        match self {
+            Self::PlainJSON(data) => data.to_json(),
+            Self::PkixEvidence(data) => data.to_json(),
+            Self::SignedPkixEvidence(data) => data.to_json(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
     pub t: ClaimType,
@@ -125,5 +145,12 @@ pub struct FormatMetadata<'a> {
 
     /// Human-readable description.
     pub description: &'a str,
+}
+
+impl FormatMetadata<'_> {
+    /// A JSON object with the `name` and `description` of the format.
+    pub fn to_json(&self) -> String {
+        serde_json::json!({ "name": self.name, "description": self.description }).to_string()
+    }
 }
 

@@ -6,8 +6,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
 
 use attest::crypto;
-use attest::formats::SupportedFormat;
-use attest::verifier::{ResultEncoding, Verifier};
+use attest::formats::format_sniffer::{decode_as, decode_with_sniffer};
+use attest::formats::{AttestationData, SupportedFormat};
+use attest::verifier::{ResultEncoding, VerificationReport, Verifier};
 
 use super::OutputEncoding;
 
@@ -18,14 +19,26 @@ pub(super) struct TrustedKeyFiles<'a> {
     pub ca_certs: &'a [String],
 }
 
+/// What `verify` does with the Evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mode {
+    /// Verify and print the verification report.
+    Verify,
+    /// Verify, and print the format, the Evidence and the report.
+    Display,
+    /// Print the format and the Evidence; no verification.
+    DisplayNoVerify,
+}
+
 pub(super) fn run(
+    mode: Mode,
     input_file: Option<&str>,
     format: Option<SupportedFormat>,
     trust_files: &TrustedKeyFiles<'_>,
     verification_time: Option<u64>,
     verbose: bool,
 ) -> i32 {
-    match run_inner(input_file, format, trust_files, verification_time, verbose) {
+    match run_inner(mode, input_file, format, trust_files, verification_time, verbose) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("Error: {error}");
@@ -35,6 +48,7 @@ pub(super) fn run(
 }
 
 fn run_inner(
+    mode: Mode,
     input_file: Option<&str>,
     format: Option<SupportedFormat>,
     trust_files: &TrustedKeyFiles<'_>,
@@ -55,7 +69,30 @@ fn run_inner(
     if verbose {
         eprintln!("Input encoding detected as {input_encoding:?}");
     }
-    let mut verifier = Verifier::new(input, format).map_err(|error| error.to_string())?;
+
+    // With --format the data must be in exactly that format; otherwise the format is sniffed.
+    let data = match format {
+        Some(format) => decode_as(&input, format)
+            .map_err(|error| format!("the input is not valid {format:?} evidence: {error}"))?,
+        None => decode_with_sniffer(input.clone())
+            .ok_or_else(|| "the input is not in any recognized evidence format".to_string())?,
+    };
+    if verbose {
+        eprintln!("Format: {}", data.format_metadata().name);
+    }
+    if mode == Mode::DisplayNoVerify {
+        println!("{}", display_json(&data, None)?);
+        return Ok(0);
+    }
+    // Only signed PkixAttest Evidence has signatures to verify.
+    if !matches!(data, AttestationData::SignedPkixEvidence(_)) {
+        let what = match data {
+            AttestationData::PkixEvidence(_) => "unsigned PkixAttest TbsEvidence".to_string(),
+            _ => format!("{} data", data.format_metadata().name),
+        };
+        return Err(format!("{what} cannot be verified; use --display-no-verify to display it"));
+    }
+    let mut verifier = Verifier::new(input, Some(SupportedFormat::PkixAttest)).map_err(|error| error.to_string())?;
 
     // Read bare ak key files
     for path in trust_files.ak_keys {
@@ -95,6 +132,10 @@ fn run_inner(
             if passed { "passed" } else { "failed" }
         );
     }
+    if mode == Mode::Display {
+        println!("{}", display_json(&data, Some(&report))?);
+        return Ok(if passed { 0 } else { 1 });
+    }
     let output = report
         .encode(ResultEncoding::Json)
         .map_err(|error| format!("cannot serialize verification report: {error}"))?;
@@ -106,6 +147,28 @@ fn run_inner(
         .write_all(b"\n")
         .map_err(|error| format!("cannot write verification report: {error}"))?;
     Ok(if passed { 0 } else { 1 })
+}
+
+/// Pretty JSON of `{"format": ..., "evidence": ..., "verification": ...}`; the last is present only
+/// when a report is given.
+fn display_json(data: &AttestationData<'static>, report: Option<&VerificationReport>) -> Result<String, String> {
+    let mut document = serde_json::Map::new();
+    document.insert(
+        "format".into(),
+        serde_json::from_str(&data.format_metadata().to_json()).map_err(|e| e.to_string())?,
+    );
+    let evidence = data.to_json().map_err(|e| format!("cannot render the Evidence as JSON: {e}"))?;
+    document.insert(
+        "evidence".into(),
+        serde_json::from_str(&evidence).map_err(|e| e.to_string())?,
+    );
+    if let Some(report) = report {
+        document.insert(
+            "verification".into(),
+            serde_json::to_value(report).map_err(|e| format!("cannot serialize verification report: {e}"))?,
+        );
+    }
+    serde_json::to_string_pretty(&serde_json::Value::Object(document)).map_err(|e| e.to_string())
 }
 
 /// Read all the provided certificate files.

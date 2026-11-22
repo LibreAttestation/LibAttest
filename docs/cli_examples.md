@@ -43,3 +43,76 @@ with `--ak-cert` or `--ca-certs`:
 ```bash
 attesttool verify --ak-key ak.pub.pem -i keyid.der
 ```
+## Producing unsigned (to-be-signed) PkixAttest Evidence
+
+`--tbs-only` skips the signing step and outputs the `TbsEvidence` structure that would have
+been signed. It needs no key or certificate, so it is useful for debugging, or for handing to
+an external signing service. Any key or certificate options are ignored:
+
+```bash
+# From the simulator
+attesttool attest --sim hsm-sim --format pkix-attest --tbs-only > tbs.der
+
+# From a claims file; -b writes Base64 instead of raw DER
+attesttool attest --format pkix-attest --tbs-only -b \
+  --in-file src/cli/sample_claims/pkixattest/single_key_attestation.json
+```
+
+Unsigned Evidence has no signatures, so it cannot be verified, but it can be displayed (see
+[Inspecting Evidence without verifying](#inspecting-evidence-without-verifying)).
+
+## Verifying with the format sniffer, or with an explicit format
+
+Without `--format`, `verify` sniffs the format of the input: signed PkixAttest Evidence,
+unsigned PkixAttest `TbsEvidence`, or plain JSON. With `--format`, the input must be in exactly
+that format, and anything else is an error (exit `2`).
+
+```bash
+# Setup: a test CA and AK certificate, and some signed Evidence
+attesttool attest create-ak --create-test-ca --pkix-attest
+attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt > evidence.der
+
+# Sniffed: the format is detected from the data
+attesttool verify --ca-certs ca.crt -i evidence.der                          # exit 0
+
+# Explicit: the data must be PkixAttest
+attesttool verify --format pkix-attest --ca-certs ca.crt -i evidence.der     # exit 0
+```
+
+## Inspecting Evidence without verifying
+
+`--display-no-verify` prints the detected format and the entire Evidence as JSON, and does
+not verify anything. It works for any recognized format, including unsigned `TbsEvidence`. The
+trust options (`--ca-certs`, `--ak-cert`, `--ak-key`, `--at-time`) are not accepted with it.
+
+```bash
+attesttool verify --display-no-verify -i tbs.der                  # sniffed
+attesttool verify --display-no-verify --format pkix-attest -i tbs.der   # explicit
+```
+
+```json
+{
+  "evidence": {
+    "platform": { "hwmodel": "QXR0ZXN0VG9vbCBIU00gU2ltdWxhdG9y", "swname": "libattest 0.1.0" },
+    "transaction": { "timestamp": 1795315329 }
+  },
+  "format": { "name": "PkixAttest", "description": "..." }
+}
+```
+
+Binary claims such as `hwmodel` are shown as Base64. For signed Evidence the claims appear
+under `"TbsEvidence"`, followed by the signature blocks:
+
+```bash
+attesttool verify --display-no-verify -i evidence.der    # "TbsEvidence", "signatures", ...
+```
+
+`--display` is the full `verify`, with the same trust options and the same exit codes (`0`
+verified, `1` verification failed), but it prints one JSON document with the format, the
+entire Evidence, and the verification report instead of just the report. Only signed
+PkixAttest Evidence is accepted. `--display` and `--display-no-verify` cannot be combined.
+
+```bash
+attesttool verify --display --ca-certs ca.crt -i evidence.der
+#   { "evidence": {...}, "format": {...}, "verification": { "success": true, "signatures": [...] } }
+```

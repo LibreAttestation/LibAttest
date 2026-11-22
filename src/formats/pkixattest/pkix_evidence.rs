@@ -10,7 +10,7 @@ use crate::formats::pkixattest::known_elements::{KnownElementTypes, BUILTIN_ELEM
 use crate::formats::pkixattest::{PkixAttestError, asn1, validate_claim_der, oids};
 
 use oids::{parse_oid, valid_oid_arcs};
-use crate::crypto::{ExtensionRequests, KeyUsageBit};
+use crate::crypto::{ExtensionRequests, KeyUsageBit, PublicKey};
 use crate::crypto::der_util::{decode_der_exact, encode_any, is_canonical_der};
 use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::formats::pkixattest::asn1::ReportedClaim;
@@ -473,11 +473,7 @@ impl<'a> SignedPkixEvidence<'a> {
         }
         if let Some(certificate) = ak_cert {
             certificate.check_matches_signer(key)?;
-            for previous in &self.leaf_certs {
-                if !previous.subject_matches(certificate)? {
-                    return Err(PkixAttestError::MultipleAKCertificateDNsMustMatch);
-                }
-            }
+            super::check_signer_subject(&self.leaf_certs, certificate)?;
         }
 
         let mut intermediates = self.intermediates_certs.clone();
@@ -525,6 +521,17 @@ impl<'a> SignedPkixEvidence<'a> {
         if let Some(certificate) = ak_cert {
             self.leaf_certs.push(certificate.clone());
         }
+        Ok(())
+    }
+
+    /// Cryptographically verifies the signature in `block` over this evidence's TBS, using `key`.
+    ///
+    /// This checks only the signature; trust in `key` is [`SignedPkixEvidence::verify`]'s concern.
+    /// `block` need not even be one of this evidence's own blocks.
+    pub(super) fn verify_signature_block(&self, block: &asn1::SignatureBlock, key: &PublicKey) -> Result<(), PkixAttestError> {
+        let algorithm_der =
+            rasn::der::encode(&block.signature_algorithm).map_err(|_| PkixAttestError::EvidenceEncoding)?;
+        key.verify(&algorithm_der, &self.tbs_der()?, block.signature_value.as_ref())?;
         Ok(())
     }
 
@@ -1110,5 +1117,43 @@ mod tests {
         assert_eq!(back.signature_count(), 1);
         assert_eq!(back.tbs(), signed.tbs());
         assert!(<SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der[..der.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn verify_signature_checks_the_signature_over_the_tbs() {
+        use crate::crypto::Signer;
+        let (key, _) = signing_fixtures("CN=AK");
+        let public_key = PublicKey::from_spki_der(&key.subject_public_key_info_der().unwrap()).unwrap();
+        let mut signed = unsigned();
+        signed.sign(&key, None, None, Some(b"kid")).unwrap();
+        let block = signed.signatures()[0].clone();
+
+        // Right key, untouched evidence.
+        assert_eq!(signed.verify_signature_block(&block, &public_key), Ok(()));
+
+        // A different key.
+        let (other_key, _) = signing_fixtures("CN=Other");
+        let other_public = PublicKey::from_spki_der(&other_key.subject_public_key_info_der().unwrap()).unwrap();
+        assert!(matches!(
+            signed.verify_signature_block(&block, &other_public),
+            Err(PkixAttestError::Crypto(_))
+        ));
+
+        // The same block over a different TBS.
+        let other_tbs = PkixEvidenceBuilder::from_json(r#"{"platform":{"vendor":"other"}}"#).unwrap();
+        let other_evidence = SignedPkixEvidence::new(other_tbs.to_tbs_evidence().unwrap(), None, None).unwrap();
+        assert!(matches!(
+            other_evidence.verify_signature_block(&block, &public_key),
+            Err(PkixAttestError::Crypto(_))
+        ));
+
+        // A flipped bit in the signature value.
+        let mut value = block.signature_value.to_vec();
+        value[0] ^= 1;
+        let tampered = asn1::SignatureBlock::new(block.sid.clone(), block.signature_algorithm.clone(), value.into());
+        assert!(matches!(
+            signed.verify_signature_block(&tampered, &public_key),
+            Err(PkixAttestError::Crypto(_))
+        ));
     }
 }

@@ -67,6 +67,30 @@ impl SigningAlg {
     }
 }
 
+/// Display names of the signature algorithms this library can sign and verify with, keyed by the
+/// dotted OID that appears in a signature's `AlgorithmIdentifier`.
+///
+/// The OID names the signature scheme, not the key, so the names describe the scheme: P-224 and
+/// P-256 keys both sign under ecdsa-with-SHA256, and RSASSA-PSS carries its hash in its parameters.
+const SIGNATURE_ALGORITHM_NAMES: &[(&str, &str)] = &[
+    ("2.16.840.1.101.3.4.3.17", "ML-DSA-44"),
+    ("2.16.840.1.101.3.4.3.18", "ML-DSA-65"),
+    ("2.16.840.1.101.3.4.3.19", "ML-DSA-87"),
+    ("1.2.840.113549.1.1.10", "RSASSA-PSS"),
+    ("1.2.840.10045.4.3.2", "ECDSA with SHA-256"),
+    ("1.2.840.10045.4.3.3", "ECDSA with SHA-384"),
+    ("1.2.840.10045.4.3.4", "ECDSA with SHA-512"),
+];
+
+/// The display name of the signature algorithm with the given dotted-notation OID, if this
+/// library knows it.
+pub fn signature_algorithm_name(oid: &str) -> Option<&'static str> {
+    SIGNATURE_ALGORITHM_NAMES
+        .iter()
+        .find(|(known, _)| *known == oid)
+        .map(|(_, name)| *name)
+}
+
 /// Where the signature algorithm of an imported key comes from. The two sources are mutually
 /// exclusive by construction: either the caller names the algorithm, or it is taken from the
 /// AK certificate.

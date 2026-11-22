@@ -3,6 +3,8 @@
 //! This module is public for callers that need direct access to the ASN.1 model.
 
 use std::collections::HashSet;
+use std::fmt;
+use bouncycastle_utils::ct;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, SequenceOf, Utf8String};
 use rasn::{AsnType, Decode, Decoder, Encode, Encoder};
 use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
@@ -125,6 +127,16 @@ impl SignatureBlock {
             signature_value,
         }
     }
+
+    /// The signature algorithm as "Name (OID)", for example `ML-DSA-44 (2.16.840.1.101.3.4.3.17)`,
+    /// or `Unknown (OID)` for an algorithm this library does not know.
+    pub fn algorithm_name(&self) -> String {
+        let oid = self.signature_algorithm.algorithm.to_string();
+        match crate::crypto::signature_algorithm_name(&oid) {
+            Some(name) => format!("{name} ({oid})"),
+            None => format!("Unknown ({oid})"),
+        }
+    }
 }
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct SignerIdentifier {
@@ -151,7 +163,62 @@ impl SignerIdentifier {
     pub fn has_identifier(&self) -> bool {
         self.key_id.is_some() || self.subject_public_key_info.is_some() || self.certificate.is_some()
     }
+
+    /// The AK public key, as DER `SubjectPublicKeyInfo`, that this identifier carries directly: the
+    /// embedded SPKI, the certificate's SPKI, or, when both are present, their common value.
+    ///
+    /// `Ok(None)` means it carries neither (it may still have a `keyId`, which can only be resolved
+    /// externally). It is an error for either to be malformed, or for the two to differ.
+    pub fn embedded_spki_der(&self) -> Result<Option<Vec<u8>>, SignerIdentifierError> {
+        let raw_spki_der = self
+            .subject_public_key_info
+            .as_ref()
+            .map(|spki| rasn::der::encode(spki).map_err(|_| SignerIdentifierError::MalformedSpki))
+            .transpose()?;
+        let cert_spki_der = self
+            .certificate
+            .as_ref()
+            .map(|cert| {
+                rasn::der::encode(&cert.tbs_certificate.subject_public_key_info)
+                    .map_err(|_| SignerIdentifierError::MalformedCertificate)
+            })
+            .transpose()?;
+        match (raw_spki_der, cert_spki_der) {
+            (Some(raw), Some(from_cert)) => {
+                if ct::ct_eq_bytes(&raw, &from_cert) {
+                    Ok(Some(raw))
+                } else {
+                    Err(SignerIdentifierError::SpkiCertificateMismatch)
+                }
+            }
+            (Some(spki), None) | (None, Some(spki)) => Ok(Some(spki)),
+            (None, None) => Ok(None),
+        }
+    }
 }
+
+/// Why [`SignerIdentifier::embedded_spki_der`] could not produce a public key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignerIdentifierError {
+    /// The embedded `subjectPublicKeyInfo` could not be encoded.
+    MalformedSpki,
+    /// The embedded certificate could not be encoded.
+    MalformedCertificate,
+    /// The embedded SPKI and the certificate's SPKI are different keys.
+    SpkiCertificateMismatch,
+}
+
+impl fmt::Display for SignerIdentifierError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::MalformedSpki => "Embedded AK SPKI is malformed",
+            Self::MalformedCertificate => "Embedded AK Certificate is malformed",
+            Self::SpkiCertificateMismatch => "Embedded AK SPKI and AK Certificate SPKI do not match",
+        })
+    }
+}
+
+impl std::error::Error for SignerIdentifierError {}
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct TbsEvidence {
     pub version: Integer,
@@ -366,5 +433,90 @@ pub(crate) fn validate_claim_der(value_type: &ClaimValueType, value: &Any) -> bo
         ClaimValueType::SubjectPublicKeyInfo => is_canonical_der::<SubjectPublicKeyInfo>(der),
         ClaimValueType::Array => is_canonical_der::<Vec<Any>>(der),
         ClaimValueType::Null => der == [0x05, 0x00],
+    }
+}
+#[cfg(test)]
+mod signer_identifier_tests {
+    use super::*;
+    use crate::crypto::x509::create_test_ca_certificate;
+    use crate::crypto::{Signer, SigningAlg, SigningKey};
+
+    /// An ECDSA key, its SPKI (DER), and a certificate for it.
+    fn key_and_cert() -> (Vec<u8>, Certificate) {
+        let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+        let cert = create_test_ca_certificate(&key, "CN=Test").unwrap();
+        (
+            key.subject_public_key_info_der().unwrap(),
+            rasn::der::decode(cert.der()).unwrap(),
+        )
+    }
+
+    fn spki(der: &[u8]) -> SubjectPublicKeyInfo {
+        rasn::der::decode(der).unwrap()
+    }
+
+    #[test]
+    fn embedded_spki_der_returns_whichever_the_identifier_carries() {
+        let (spki_der, cert) = key_and_cert();
+
+        let only_spki = SignerIdentifier::new(None, Some(spki(&spki_der)), None);
+        assert_eq!(only_spki.embedded_spki_der(), Ok(Some(spki_der.clone())));
+
+        let only_cert = SignerIdentifier::new(None, None, Some(cert.clone()));
+        assert_eq!(only_cert.embedded_spki_der(), Ok(Some(spki_der.clone())));
+
+        let both = SignerIdentifier::new(None, Some(spki(&spki_der)), Some(cert));
+        assert_eq!(both.embedded_spki_der(), Ok(Some(spki_der)));
+    }
+
+    #[test]
+    fn embedded_spki_der_is_none_without_an_spki_or_certificate() {
+        assert_eq!(SignerIdentifier::new(None, None, None).embedded_spki_der(), Ok(None));
+        // A key ID alone is resolved externally, so it is not an embedded key.
+        let key_id_only = SignerIdentifier::new(Some(vec![1, 2].into()), None, None);
+        assert_eq!(key_id_only.embedded_spki_der(), Ok(None));
+    }
+
+    #[test]
+    fn embedded_spki_and_certificate_must_be_the_same_key() {
+        let (_, cert) = key_and_cert();
+        let (other_spki_der, _) = key_and_cert();
+        let mismatched = SignerIdentifier::new(None, Some(spki(&other_spki_der)), Some(cert));
+        assert_eq!(
+            mismatched.embedded_spki_der(),
+            Err(SignerIdentifierError::SpkiCertificateMismatch)
+        );
+        assert_eq!(
+            SignerIdentifierError::SpkiCertificateMismatch.to_string(),
+            "Embedded AK SPKI and AK Certificate SPKI do not match"
+        );
+    }
+}
+
+#[cfg(test)]
+mod signature_block_tests {
+    use super::*;
+
+    fn block(algorithm_der: &[u8]) -> SignatureBlock {
+        let sid = SignerIdentifier::new(Some(vec![1].into()), None, None);
+        SignatureBlock::new(sid, rasn::der::decode(algorithm_der).unwrap(), vec![0x55].into())
+    }
+
+    #[test]
+    fn algorithm_name_is_the_name_and_the_dotted_oid() {
+        // SEQUENCE { OID 2.16.840.1.101.3.4.3.17 }
+        let ml_dsa_44 = block(&[0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11]);
+        assert_eq!(ml_dsa_44.algorithm_name(), "ML-DSA-44 (2.16.840.1.101.3.4.3.17)");
+
+        // SEQUENCE { OID 1.2.840.10045.4.3.2 }
+        let ecdsa = block(&[0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]);
+        assert_eq!(ecdsa.algorithm_name(), "ECDSA with SHA-256 (1.2.840.10045.4.3.2)");
+    }
+
+    #[test]
+    fn algorithm_name_of_an_unknown_algorithm_still_gives_the_oid() {
+        // SEQUENCE { OID 1.2.3 }
+        let unknown = block(&[0x30, 0x04, 0x06, 0x02, 0x2a, 0x03]);
+        assert_eq!(unknown.algorithm_name(), "Unknown (1.2.3)");
     }
 }

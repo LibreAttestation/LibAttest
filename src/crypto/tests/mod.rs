@@ -419,3 +419,27 @@ fn test_certificates_chain_by_key_identifier_and_have_ten_day_validity() {
     let (nb, na) = ca.validity_unix_seconds();
     assert_eq!(na - nb, 10 * 86_400);
 }
+
+#[test]
+fn every_signing_algorithm_has_a_signature_algorithm_name() {
+    // Keeps the name table in step with the algorithms the library can actually produce.
+    let algorithms = [
+        SigningAlg::MlDsa44,
+        SigningAlg::MlDsa65,
+        SigningAlg::MlDsa87,
+        SigningAlg::RsaPss(2048),
+        SigningAlg::Ecdsa(224),
+        SigningAlg::Ecdsa(256),
+        SigningAlg::Ecdsa(384),
+        SigningAlg::Ecdsa(521),
+    ];
+    for algorithm in algorithms {
+        assert!(
+            signature_algorithm_name(&algorithm.oid()).is_some(),
+            "{algorithm} ({}) has no name",
+            algorithm.oid()
+        );
+    }
+    assert_eq!(signature_algorithm_name("2.16.840.1.101.3.4.3.17"), Some("ML-DSA-44"));
+    assert_eq!(signature_algorithm_name("1.2.3.4"), None);
+}

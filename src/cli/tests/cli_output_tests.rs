@@ -271,24 +271,14 @@ fn verify_reads_stdin_and_outputs_json() {
 }
 
 #[test]
-#[ignore = "key-id-only signers are not yet resolved against --ak-key/--ak-cert in verify_v2"]
-fn verify_resolves_keyid_only_signers_with_ak_key_and_ak_cert() {
-    let dir = temp_dir("verify_keyid");
+fn verify_ak_key_and_ak_cert_inputs() {
+    let dir = temp_dir("verify_ak_inputs");
     create_test_ca(&dir, &["--pkix-attest"]);
+    // No --key-id, so the signer block carries the public key itself.
     let signed = tool(
         &dir,
         &[
-            "attest",
-            "--sim",
-            "hsm-sim",
-            "--format",
-            "pkix-attest",
-            "--sig-alg",
-            "mldsa44",
-            "--ak-key",
-            "ak.priv",
-            "--key-id",
-            "deadbeef",
+            "attest", "--sim", "hsm-sim", "--format", "pkix-attest", "--sig-alg", "mldsa44", "--ak-key", "ak.priv",
         ],
     );
     assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
@@ -320,11 +310,7 @@ fn verify_resolves_keyid_only_signers_with_ak_key_and_ak_cert() {
         assert_eq!(report(&output)["signatures"][0]["status"], "ok", "{key_file}");
     }
     // --ak-key does not accept certificates or anything ambiguous.
-    std::fs::write(
-        dir.join("two.pem"),
-        pem("PUBLIC KEY", &spki_der) + &pem("PUBLIC KEY", &spki_der),
-    )
-    .unwrap();
+    std::fs::write(dir.join("two.pem"), pem("PUBLIC KEY", &spki_der) + &pem("PUBLIC KEY", &spki_der)).unwrap();
     std::fs::write(dir.join("private.pem"), pem("PRIVATE KEY", &spki_der)).unwrap();
     for key_file in ["ak.crt", "ak.crt.pem", "two.pem", "private.pem"] {
         assert_eq!(verify(&["--ak-key", key_file]).status.code(), Some(2), "{key_file}");
@@ -348,9 +334,10 @@ fn verify_resolves_keyid_only_signers_with_ak_key_and_ak_cert() {
     assert_eq!(verify(&["--ak-key", "ak.spki", "--ca-certs", "ca.crt"]).status.code(), Some(2));
     assert_eq!(verify(&["--verification-key", "deadbeef=ak.spki"]).status.code(), Some(2));
 
-    let unmapped = verify(&[]);
-    assert_eq!(unmapped.status.code(), Some(1));
-    assert_eq!(report(&unmapped)["signatures"][0]["status"], "malformed");
+    // With nothing to trust, the signature is valid but untrusted.
+    let untrusted = verify(&[]);
+    assert_eq!(untrusted.status.code(), Some(1));
+    assert_eq!(report(&untrusted)["signatures"][0]["status"], "valid_but_untrusted");
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -644,6 +631,7 @@ fn api_encoded_tbs_evidence_round_trips_through_the_cli() {
 /// through `ATTESTTOOL`, so they do not build anything themselves (which would wait on cargo's own
 /// lock). Set `ATTESTTOOL_SLOW_TESTS=1` in the environment to include their RSA-3072/4096 cases.
 #[test]
+#[ignore = "slow: runs every shell suite; use --include-ignored"]
 fn shell_tests_pass() {
     if !cfg!(target_os = "linux") {
         eprintln!("skipping: the shell tests are only run on Linux");

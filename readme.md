@@ -49,3 +49,13 @@ While RATS Roles are generic across different remote attestation technologies, t
 This library aims to support a wide range of publicly standardized formats as well as a selection of proprietary formats.
 
 As with Roles, all Formats are included in the full library and CLI builds, but custom builds can choose only a subset of message formats to include.
+## Running the tests
+
+```
+cargo test                          # fast tests only
+cargo test -- --include-ignored     # everything, including the slow shell suites
+```
+
+The shell suites in `src/cli/tests/` (driven by `shell_tests_pass`) take about half a minute, so a plain
+`cargo test` skips them. They need Linux, bash and a built `attesttool`. Set `ATTESTTOOL_SLOW_TESTS=1`
+as well to include their RSA-3072 and RSA-4096 cases.

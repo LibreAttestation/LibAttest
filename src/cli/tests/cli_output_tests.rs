@@ -637,3 +637,66 @@ fn api_encoded_tbs_evidence_round_trips_through_the_cli() {
     assert_eq!(cli_tbs.stdout, tbs_der);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Runs every shell test in this directory (`test_*.sh`) against the binary under test.
+///
+/// The scripts need bash and a Unix userland, so this only runs on Linux. They are given the binary
+/// through `ATTESTTOOL`, so they do not build anything themselves (which would wait on cargo's own
+/// lock). Set `ATTESTTOOL_SLOW_TESTS=1` in the environment to include their RSA-3072/4096 cases.
+#[test]
+fn shell_tests_pass() {
+    if !cfg!(target_os = "linux") {
+        eprintln!("skipping: the shell tests are only run on Linux");
+        return;
+    }
+
+    // Suites that are known to fail, as (file name, why). They are skipped so that this test can stay
+    // green and catch regressions in the rest, but each one is a problem to fix, not a feature. None
+    // at the moment; the machinery stays so that a broken suite can be listed without hiding it.
+    const KNOWN_BROKEN: &[(&str, &str)] = &[];
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli/tests");
+    let mut scripts: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?.to_string();
+            // test_all.sh would run them all again, and builds; lib.sh is only sourced.
+            (name.starts_with("test_") && name.ends_with(".sh") && name != "test_all.sh").then_some((name, path))
+        })
+        .collect();
+    scripts.sort();
+    assert!(!scripts.is_empty(), "no shell tests found in {}", dir.display());
+    for (broken, _) in KNOWN_BROKEN {
+        assert!(
+            scripts.iter().any(|(name, _)| name == broken),
+            "{broken} is listed as known-broken but no longer exists; remove it from the list"
+        );
+    }
+
+    let mut failures = Vec::new();
+    let mut ran = 0;
+    for (name, path) in &scripts {
+        if let Some((_, why)) = KNOWN_BROKEN.iter().find(|(broken, _)| broken == name) {
+            eprintln!("skipping {name}: {why}");
+            continue;
+        }
+        let output = Command::new("bash")
+            .arg(path)
+            .env("ATTESTTOOL", env!("CARGO_BIN_EXE_attesttool"))
+            .output()
+            .expect("bash should start");
+        ran += 1;
+        if !output.status.success() {
+            failures.push(format!(
+                "{name} ({}):\n{}{}",
+                output.status,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+    }
+    assert!(ran > 0, "every shell test was skipped");
+    assert!(failures.is_empty(), "shell tests failed:\n{}", failures.join("\n"));
+}

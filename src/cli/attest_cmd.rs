@@ -1,8 +1,7 @@
-use crate::{AvailableSims, OutputEncoding, SupportedFormat, hsm_sim};
+use crate::{AvailableSims, OutputEncoding, hsm_sim};
 use attest::attester::Attester;
 use attest::formats;
 use attest::formats::{EvidenceFormat, FormatError};
-use attest::formats::FormatError::EncodingError;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use std::{

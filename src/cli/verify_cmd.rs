@@ -104,15 +104,11 @@ fn run_inner(
     // Read AK certificate files
     let ak_certs = read_certificates(trust_files.ak_certs, "AK certificates")?;
     let ak_cert_count = ak_certs.len();
-    verifier
-        .add_ak_certificates(ak_certs)
-        .map_err(|error| format!("--ak-cert: {error}"))?;
+    verifier.add_ak_certificates(ak_certs);
     // Read CA certificate files
     let ca_certs = read_certificates(trust_files.ca_certs, "CA certificates")?;
     let ca_count = ca_certs.len();
-    verifier
-        .add_trust_anchors(ca_certs)
-        .map_err(|error| format!("--ca-certs: {error}"))?;
+    verifier.add_trust_anchors(ca_certs);
 
     // Parse the verification at time
     if let Some(time) = verification_time {

@@ -11,8 +11,8 @@ use bouncycastle_utils::ct;
 use crate::crypto::PublicKey;
 use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
-use crate::formats::pkixattest::{check_signer_subject, oids, validate_ak_certificate, SignedPkixEvidence};
-use crate::formats::pkixattest::asn1::{self, SignatureBlock};
+use crate::formats::pkixattest::{check_signer_subject, oids, validate_ak_certificate, PkixAttestError, SignedPkixEvidence};
+use crate::formats::pkixattest::asn1::SignatureBlock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -20,6 +20,8 @@ pub enum SignatureStatus {
     /// The success state. All other states represent an error.
     Ok,
     Malformed,
+    /// The signature could not be checked because this library does not support its algorithm, or
+    /// the algorithm of the AK's key. This says nothing about whether the signature is good.
     Unsupported,
     /// The signature in the SignatureBlock validates under the AK key in the SignatureBlock, but its DN does not match the other signers.
     SignerIdentityMismatch,
@@ -103,6 +105,26 @@ mod canned_reports {
             status_msg: Some(msg.to_string()),
         }
     }
+
+    pub(crate) fn unsupported(msg: &str) -> SignatureReport {
+        SignatureReport {
+            signer: None,
+            trust_anchor: None,
+            algorithm: None,
+            status: SignatureStatus::Unsupported,
+            status_msg: Some(msg.to_string()),
+        }
+    }
+}
+
+/// The report for a public key that could not be used: unsupported when its algorithm is one this
+/// library does not handle, malformed otherwise. `what` names the key, for the message.
+fn unusable_key_report(what: &str, error: &crate::crypto::CryptoError) -> SignatureReport {
+    if error.is_unsupported() {
+        canned_reports::unsupported(&format!("{what} uses an unsupported algorithm: {error}"))
+    } else {
+        canned_reports::malformed(&format!("{what} is unusable: {error}"))
+    }
 }
 
 
@@ -132,7 +154,7 @@ fn resolve_ak_from_key_id(key_id: &[u8], resolver: Option<&KeyIdResolver>) -> Re
         (None, None) => return Err(canned_reports::malformed("Key ID was not recognized by the key ID resolver")),
     };
     let public_key = PublicKey::from_spki_der(&spki_der)
-        .map_err(|_| canned_reports::malformed("Public key from key ID resolver is malformed"))?;
+        .map_err(|error| unusable_key_report("Public key from key ID resolver", &error))?;
     Ok(ExtractedAk {
         key: SubjectPublicKey { spki_der, public_key },
         resolved: Some(ResolvedAk { certificate: cert }),
@@ -161,7 +183,7 @@ fn extract_ak_from_signerblock(
     // The SPKI comes from the Evidence, so it is untrusted input: a malformed or unsupported key is
     // a Malformed signature, not a panic.
     let public_key = PublicKey::from_spki_der(&ak_spki)
-        .map_err(|error| canned_reports::malformed(&format!("Embedded AK public key is unusable: {error}")))?;
+        .map_err(|error| unusable_key_report("Embedded AK public key", &error))?;
     Ok(ExtractedAk {
         key: SubjectPublicKey {
             spki_der: ak_spki,
@@ -240,13 +262,21 @@ impl SignedPkixEvidence<'_> {
         };
 
         let ExtractedAk { key: ak, resolved } = ak;
-        if self.verify_signature_block(sig_block, &ak.public_key).is_err() {
+        if let Err(error) = self.verify_signature_block(sig_block, &ak.public_key) {
+            // A signature that cannot be checked is not the same as one that is wrong.
+            let (status, message) = match &error {
+                PkixAttestError::Crypto(crypto) if crypto.is_unsupported() => (
+                    SignatureStatus::Unsupported,
+                    format!("Signature algorithm {} is not supported", sig_block.algorithm_name()),
+                ),
+                _ => (SignatureStatus::Malformed, "Signature failed to validate".to_string()),
+            };
             return BlockResult::new(SignatureReport {
                 signer: None,
                 trust_anchor: None,
                 algorithm: Some(sig_block.algorithm_name()),
-                status: SignatureStatus::Malformed,
-                status_msg: Some("Signature failed to validate".to_string()),
+                status,
+                status_msg: Some(message),
             });
         }
 
@@ -357,24 +387,29 @@ impl SignedPkixEvidence<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formats::pkixattest::asn1;
     use crate::formats::EvidenceFormat;
     use crate::formats::pkixattest::PkixEvidenceBuilder;
 
-    /// A signature block whose embedded SPKI is well-formed DER but names an unsupported algorithm.
-    fn evidence_with_unusable_spki() -> SignedPkixEvidence<'static> {
+    /// Evidence whose only signature block identifies its signer by the given SPKI (DER), which the
+    /// block does not actually sign with; the signature bytes are junk.
+    fn evidence_with_spki(spki_der: &[u8]) -> SignedPkixEvidence<'static> {
         let tbs = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
             .unwrap()
             .to_tbs_evidence()
             .unwrap();
-        // SEQUENCE { SEQUENCE { OID 1.2.3.4 }, BIT STRING 0x00 }
-        let spki = rasn::der::decode(&[0x30, 0x0b, 0x30, 0x05, 0x06, 0x03, 0x2a, 0x03, 0x04, 0x03, 0x02, 0x00, 0x00])
-            .unwrap();
+        let spki = rasn::der::decode(spki_der).unwrap();
         // SEQUENCE { OID 1.2.3 }
         let algorithm = rasn::der::decode(&[0x30, 0x04, 0x06, 0x02, 0x2a, 0x03]).unwrap();
         let sid = asn1::SignerIdentifier::new(None, Some(spki), None);
         let block = SignatureBlock::new(sid, algorithm, vec![0x55].into());
         let der = rasn::der::encode(&asn1::Evidence::new(tbs, vec![block], None)).unwrap();
         SignedPkixEvidence::from_der(&der, None, None).unwrap()
+    }
+
+    fn verify_with_no_trust(evidence: &SignedPkixEvidence<'_>) -> (bool, Vec<SignatureReport>) {
+        let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &[] };
+        evidence.verify(&trust, None, 0)
     }
 
     #[test]
@@ -414,14 +449,64 @@ mod tests {
     }
 
     #[test]
-    fn unusable_embedded_spki_is_reported_not_a_panic() {
-        let evidence = evidence_with_unusable_spki();
-        let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &[] };
-        let (passed, reports) = evidence.verify(&trust, None, 0);
+    fn an_embedded_key_with_an_unsupported_algorithm_is_reported_as_unsupported_not_a_panic() {
+        // SEQUENCE { SEQUENCE { OID 1.2.3.4 }, BIT STRING 0x00 }
+        let spki = [0x30, 0x0b, 0x30, 0x05, 0x06, 0x03, 0x2a, 0x03, 0x04, 0x03, 0x02, 0x00, 0x00];
+        let (passed, reports) = verify_with_no_trust(&evidence_with_spki(&spki));
         assert!(!passed);
         assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].status, SignatureStatus::Unsupported);
+        assert!(reports[0].status_msg.as_deref().unwrap().contains("Embedded AK public key uses an unsupported algorithm"));
+    }
+
+    #[test]
+    fn a_malformed_embedded_key_for_a_supported_algorithm_is_malformed() {
+        // SEQUENCE { SEQUENCE { OID 2.16.840.1.101.3.4.3.17 (ML-DSA-44) }, BIT STRING aa bb cc }:
+        // a known algorithm, but nowhere near the right length for its public key.
+        let spki = [
+            0x30, 0x13, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11, 0x03, 0x04,
+            0x00, 0xaa, 0xbb, 0xcc,
+        ];
+        let (passed, reports) = verify_with_no_trust(&evidence_with_spki(&spki));
+        assert!(!passed);
         assert_eq!(reports[0].status, SignatureStatus::Malformed);
         assert!(reports[0].status_msg.as_deref().unwrap().contains("Embedded AK public key is unusable"));
+    }
+
+    #[test]
+    fn an_unsupported_signature_algorithm_is_unsupported_but_a_bad_signature_is_malformed() {
+        use crate::crypto::{SigningAlg, SigningKey};
+        let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+        let tbs = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
+            .unwrap()
+            .to_tbs_evidence()
+            .unwrap();
+        let mut signed = SignedPkixEvidence::new(tbs, None, None).unwrap();
+        signed.sign(&key, None, None, None).unwrap();
+        let reparse = |evidence: &asn1::Evidence| {
+            SignedPkixEvidence::from_der(&rasn::der::encode(evidence).unwrap(), None, None).unwrap()
+        };
+
+        // A genuine signature, relabelled with an algorithm OID this library cannot verify:
+        // SEQUENCE { OID 1.2.3.4 }
+        let mut relabelled = signed.evidence();
+        relabelled.signatures[0].signature_algorithm =
+            rasn::der::decode(&[0x30, 0x05, 0x06, 0x03, 0x2a, 0x03, 0x04]).unwrap();
+        let (passed, reports) = verify_with_no_trust(&reparse(&relabelled));
+        assert!(!passed);
+        assert_eq!(reports[0].status, SignatureStatus::Unsupported, "{reports:?}");
+        assert_eq!(reports[0].algorithm.as_deref(), Some("Unknown (1.2.3.4)"));
+        assert!(reports[0].status_msg.as_deref().unwrap().contains("is not supported"));
+
+        // A supported algorithm with a wrong signature is a failure of the signature itself.
+        let mut tampered = signed.evidence();
+        let mut value = tampered.signatures[0].signature_value.to_vec();
+        value[0] ^= 1;
+        tampered.signatures[0].signature_value = value.into();
+        let (passed, reports) = verify_with_no_trust(&reparse(&tampered));
+        assert!(!passed);
+        assert_eq!(reports[0].status, SignatureStatus::Malformed);
+        assert_eq!(reports[0].status_msg.as_deref(), Some("Signature failed to validate"));
     }
 
     /// Evidence over one TBS, signed by two AKs whose certificates -- issued by one CA, with the

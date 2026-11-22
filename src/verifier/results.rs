@@ -17,11 +17,6 @@ impl VerificationReport {
     pub fn encode(&self, encoding: ResultEncoding) -> Result<Vec<u8>, serde_json::Error> {
         match encoding {
             ResultEncoding::Json => serde_json::to_vec_pretty(self),
-            ResultEncoding::Bool => Ok(if self.success {
-                b"true".to_vec()
-            } else {
-                b"false".to_vec()
-            }),
         }
     }
 }
@@ -29,5 +24,4 @@ impl VerificationReport {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultEncoding {
     Json,
-    Bool,
 }

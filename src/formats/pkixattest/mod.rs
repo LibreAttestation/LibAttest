@@ -8,34 +8,21 @@ pub mod oids;
 
 pub use errors::PkixAttestError;
 pub use known_claims::KnownClaimTypes;
-pub use known_elements::{ElementConfig, EntityConfig, KnownElementTypes};
+pub use known_elements::{ElementConfig, KnownElementTypes};
 pub use parser::{ParseError, UnrecognizedItem};
 pub use pkix_evidence::{ClaimValueType, PkixEvidenceBuilder, SignedPkixEvidence};
 pub use verify::{KeyIdResolver, SignatureReport, SignatureStatus};
 
 pub(crate) mod asn1;
-mod config;
 mod json;
-pub(crate) mod known_claims;
-mod known_elements;
+pub mod known_claims;
+pub mod known_elements;
 mod pkix_evidence;
 mod verify;
 pub(crate) mod parser;
 
-// TODO: now that there's nothing in this file, do I really need all these imports?
-use chrono::Datelike;
-use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Oid, Utf8String};
-use rasn_pkix::SubjectPublicKeyInfo;
-use std::collections::HashSet;
 
-use crate::crypto::der_util::decode_der_exact;
-use crate::formats;
-use crate::formats::ClaimValue;
-use crate::formats::pkixattest::known_claims::KNOWN_CLAIMS;
-use crate::formats::pkixattest::known_elements::KNOWN_ELEMENTS;
 use asn1::*;
-use oids::*;
-use std::sync::LazyLock;
 use crate::crypto::{ExtensionRequests, KeyUsageBit};
 use crate::crypto::x509::Certificate as CryptoCertificate;
 

@@ -9,14 +9,11 @@ use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString
 use rasn::{AsnType, Decode, Decoder, Encode, Encoder};
 use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
 use crate::crypto::der_util::{decode_der_exact, is_canonical_der};
-use crate::formats::pkixattest::{asn1, PkixAttestError, oids};
+use crate::formats::pkixattest::{asn1, oids};
 use crate::formats::pkixattest::pkix_evidence::ClaimValueType;
 use crate::formats::pkixattest::known_claims::KNOWN_CLAIMS;
 use crate::formats::pkixattest::oids::{valid_oid_arcs, ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI, ID_EVIDENCE_ELEMENT_KEY, ID_EVIDENCE_ELEMENT_PLATFORM, ID_EVIDENCE_ELEMENT_TRANSACTION};
 
-/// Open-type claim value. The bytes contain the complete DER encoding of one value.
-pub type ClaimDerValue = Any;
-pub type AttributeValue = ClaimDerValue;
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct Evidence {
     pub tbs: TbsEvidence,
@@ -80,11 +77,6 @@ pub enum EvidenceValidationError {
     EmptySignature,
 }
 
-#[doc = " Anonymous SEQUENCE OF member "]
-#[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
-#[rasn(delegate, identifier = "OBJECT_IDENTIFIER")]
-pub struct AnonymousPkixEvidenceKeyCapabilities(pub ObjectIdentifier);
-
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct ReportedClaim {
     #[rasn(identifier = "claimType")]
@@ -109,8 +101,6 @@ impl ReportedElement {
     }
 }
 
-pub type ReportedAttribute = ReportedClaim;
-pub type ReportedEntity = ReportedElement;
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct SignatureBlock {
     pub sid: SignerIdentifier,
@@ -431,7 +421,6 @@ pub(crate) fn validate_claim_der(value_type: &ClaimValueType, value: &Any) -> bo
         ClaimValueType::Oid => is_canonical_der::<ObjectIdentifier>(der),
         ClaimValueType::KeyPurposes => is_canonical_der::<asn1::KeyPurposes>(der),
         ClaimValueType::SubjectPublicKeyInfo => is_canonical_der::<SubjectPublicKeyInfo>(der),
-        ClaimValueType::Array => is_canonical_der::<Vec<Any>>(der),
         ClaimValueType::Null => der == [0x05, 0x00],
     }
 }

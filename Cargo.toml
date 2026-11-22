@@ -43,6 +43,10 @@ path = "src/cli/main.rs"
 name = "cli_output_tests"
 path = "src/cli/tests/cli_output_tests.rs"
 
+[[test]]
+name = "test_custom_claim_types"
+path = "src/formats/pkixattest/tests/test_custom_claim_types.rs"
+
 [features]
 default = []
 # TODO: go tag the formats with features

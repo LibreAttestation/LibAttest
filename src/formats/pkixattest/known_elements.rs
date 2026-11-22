@@ -1,4 +1,4 @@
-use crate::formats::pkixattest::oids;
+use crate::formats::pkixattest::{oids, PkixAttestError};
 use rasn::prelude::ObjectIdentifier;
 use std::string::ToString;
 use std::sync::LazyLock;
@@ -22,8 +22,6 @@ impl ElementConfig {
         }
     }
 }
-
-pub type EntityConfig = ElementConfig;
 
 pub static KNOWN_ELEMENTS: LazyLock<Vec<&ElementConfig>> = LazyLock::new(|| {
     vec![
@@ -93,11 +91,24 @@ impl KnownElementTypes {
     /// Add a custom element type.
     ///
     /// Idempotent: replaces any known or custom element type that shares the same OID.
-    pub fn add(&mut self, element_config: ElementConfig) {
-        match self.configs.iter().position(|e| e.oid == element_config.oid) {
+    ///
+    /// Returns [`PkixAttestError::DuplicateElementName`], leaving the registry unchanged, if its
+    /// name is already used by an element type with a different OID.
+    pub fn add(&mut self, element_config: ElementConfig) -> Result<(), PkixAttestError> {
+        let replacing_index = self.configs.iter().position(|e| e.oid == element_config.oid);
+        let name_taken = self
+            .configs
+            .iter()
+            .enumerate()
+            .any(|(index, e)| Some(index) != replacing_index && e.name == element_config.name);
+        if name_taken {
+            return Err(PkixAttestError::DuplicateElementName);
+        }
+        match replacing_index {
             Some(index) => self.configs[index] = element_config,
             None => self.configs.push(element_config),
         }
+        Ok(())
     }
 
     pub fn get_by_name(&self, name: &str) -> Option<ElementConfig> {

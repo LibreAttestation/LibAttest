@@ -8,7 +8,13 @@
 //! }
 //! ```
 //!
-//! Binary claims are base64; time claims are integer Unix seconds or RFC 3339 strings.
+//! Only the built-in element types (`platform`, `transaction` and `key`) can be named in this form.
+//! Elements of a custom type are built through the API instead: a JSON parser could not tell an
+//! element from a claim whose value is itself nested, so the form keeps the element level fixed.
+//! Custom *claims* on the built-in elements work, given registries that know them.
+//!
+//! Binary claims are base64; time claims are integer Unix seconds or RFC 3339 strings; the
+//! `key_purpose` claim is a list of key capability names (such as `"sign"`) or dotted OIDs.
 //! Every element is optional, and `key` may repeat. Unlike the flat generic form, this form is
 //! strict: unknown fields, unknown claim names and unsupported value types are errors.
 
@@ -87,6 +93,17 @@ fn to_claims(
                         .map_err(|e| FormatError::EncodingError(format!("claim \"{name}\": invalid base64: {e}")))?,
                 ),
                 (Some(ClaimValueType::Time), value) => parse_time(name, value)?,
+                (Some(ClaimValueType::KeyPurposes), Value::Array(purposes)) => ClaimValue::Array(
+                    purposes
+                        .iter()
+                        .map(|purpose| match purpose {
+                            Value::String(purpose) => Ok(ClaimValue::String(purpose.clone())),
+                            _ => Err(FormatError::EncodingError(format!(
+                                "claim \"{name}\": each purpose must be a string"
+                            ))),
+                        })
+                        .collect::<Result<_, _>>()?,
+                ),
                 _ => to_claim_value(name, value)?,
             };
             Ok((name.clone(), value))
@@ -142,20 +159,19 @@ pub(crate) fn claim_json_value(value_type: &ClaimValueType, value: &Any) -> Resu
         ClaimValueType::Oid => decode_claim::<ObjectIdentifier>(der).map(|value| Value::String(value.to_string())),
         ClaimValueType::KeyPurposes => {
             let values = decode_claim::<asn1::KeyPurposes>(der)?;
-            Ok(Value::Array(
-                values.0.iter().map(|oid| Value::String(oid.to_string())).collect(),
-            ))
-        }
-        ClaimValueType::SubjectPublicKeyInfo => Ok(Value::String(base64::encode(der))),
-        ClaimValueType::Array => {
-            let values = decode_claim::<Vec<Any>>(der)?;
+            // The draft's capability name where it defines one, otherwise the dotted OID.
             Ok(Value::Array(
                 values
+                    .0
                     .iter()
-                    .map(|value| Value::String(base64::encode(value.as_bytes())))
+                    .map(|oid| match super::oids::key_capability_name(oid) {
+                        Some(name) => Value::String(name.to_string()),
+                        None => Value::String(oid.to_string()),
+                    })
                     .collect(),
             ))
         }
+        ClaimValueType::SubjectPublicKeyInfo => Ok(Value::String(base64::encode(der))),
         ClaimValueType::Null => Ok(Value::Null),
     }
 }

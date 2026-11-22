@@ -1,1 +1,0 @@
-The crypto module holds an abstraction layer between 

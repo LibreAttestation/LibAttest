@@ -4,29 +4,20 @@ use crate::formats::pkixattest::asn1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PkixAttestError {
-    /// The library does not support the thing you requested.
-    NotImplemented,
-
     /// The Element or Claim type that you attempted to add already exists and duplicates are not allowed.
     DuplicateNotAllowed,
 
     /// A Claim config's canonical or alternate name conflicts with another known Claim name.
     DuplicateClaimName,
 
-    #[deprecated(note = "use ClaimElementMismatch")]
-    AttributeEntityMismatch,
+    /// An Element config's name conflicts with the name of another known Element type.
+    DuplicateElementName,
 
     /// An Claim was attempted to be added to an Element type to which it cannot belong.
     ClaimElementMismatch,
 
-    #[deprecated(note = "use ElementTypeUnknown")]
-    EntityTypeUnknown,
-
     /// The provided element type is not known; its configuration may need to be loaded first.
     ElementTypeUnknown,
-
-    #[deprecated(note = "use ClaimTypeUnknown")]
-    AttributeTypeUnknown,
 
     /// The provided Claim is not in the list of known Claims, perhaps you need to load its config first?
     ClaimTypeUnknown,
@@ -68,9 +59,6 @@ pub enum PkixAttestError {
 
     /// An error from the cryptographic layer while creating or validating a signature.
     Crypto(CryptoError),
-
-    /// Some other error occured, description contained inside.
-    OtherError(String),
 }
 
 impl From<CryptoError> for PkixAttestError {
@@ -112,7 +100,6 @@ impl fmt::Display for PkixAttestError {
             Self::EmptySignature => formatter.write_str("signer returned an empty signature"),
             Self::EvidenceValidation(error) => write!(formatter, "invalid evidence: {error:?}"),
             Self::Crypto(error) => write!(formatter, "{error}"),
-            Self::OtherError(description) => formatter.write_str(description),
             other => write!(formatter, "{other:?}"),
         }
     }

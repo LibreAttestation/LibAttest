@@ -99,11 +99,6 @@ impl Certificate {
         decode_der_exact::<rasn_pkix::Certificate>(self.der()).ok_or(CryptoError::Encoding(err_msg))
     }
 
-    /// The subject name in RFC 4514 form, for display only.
-    pub fn subject_string(&self) -> String {
-        self.inner.tbs_certificate.subject.to_string()
-    }
-
     /// Complete DER `SubjectPublicKeyInfo` of the certified key.
     pub fn subject_public_key_info_der(&self) -> Result<Vec<u8>, CryptoError> {
         self.inner
@@ -257,13 +252,6 @@ impl Certificate {
             }
         }
         Ok(false)
-    }
-
-    /// Whether the certificate is self-issued (issuer equals subject) and its signature verifies
-    /// with its own public key. This is not trust: a self-signed certificate is only trusted when
-    /// the caller configures it as a trust anchor.
-    pub fn is_self_signed(&self) -> bool {
-        self.is_self_issued().unwrap_or(false) && self.verify_signed_by(self).is_ok()
     }
 
     pub(crate) fn is_self_issued(&self) -> Result<bool, CryptoError> {

@@ -1,13 +1,6 @@
-// TODO: remove this as the code matures
-// An attribute to hide warnings for unused code.
-#![allow(dead_code)]
-#![allow(unused_imports)]
-#![allow(unused_variables)]
-
 use std::error::Error;
 use std::fmt;
 use std::fmt::{Display, Formatter};
-use std::io;
 use crate::formats::pkixattest::{ParseError, PkixAttestError, PkixEvidenceBuilder, SignedPkixEvidence};
 use crate::formats::plainjson::PlainJsonBlob;
 
@@ -41,7 +34,6 @@ pub trait EvidenceFormat: Sized {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum FormatError {
-    FormatNotSupportedError,
     EncodingError(String),
     PkixAttestError(PkixAttestError),
     /// Received PKIX Evidence could not be parsed.
@@ -57,7 +49,6 @@ impl From<PkixAttestError> for FormatError {
 impl Display for FormatError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::FormatNotSupportedError => write!(f, "format not supported"),
             Self::EncodingError(msg) => write!(f, "encoding error: {msg}"),
             Self::PkixAttestError(e) => write!(f, "{e}"),
             Self::PkixParseError(e) => write!(f, "{e}"),
@@ -86,13 +77,13 @@ pub enum AttestationData<'a> {
     SignedPkixEvidence(SignedPkixEvidence<'a>),
 }
 
-impl AttestationData<'static> {
+impl<'a> AttestationData<'a> {
     /// Metadata describing the format of this data.
     pub fn format_metadata(&self) -> FormatMetadata<'static> {
         match self {
             Self::PlainJSON(_) => <PlainJsonBlob as EvidenceFormat>::format_metadata(),
-            Self::PkixEvidence(_) => <PkixEvidenceBuilder<'static> as EvidenceFormat>::format_metadata(),
-            Self::SignedPkixEvidence(_) => <SignedPkixEvidence<'static> as EvidenceFormat>::format_metadata(),
+            Self::PkixEvidence(_) => <PkixEvidenceBuilder<'a> as EvidenceFormat>::format_metadata(),
+            Self::SignedPkixEvidence(_) => <SignedPkixEvidence<'a> as EvidenceFormat>::format_metadata(),
         }
     }
 
@@ -115,7 +106,6 @@ pub struct Claim {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClaimType {
     String(String),
-    BinTag(Vec<u8>),
     PkixClaim(rasn::types::ObjectIdentifier),
 }
 

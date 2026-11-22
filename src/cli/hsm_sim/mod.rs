@@ -1,6 +1,5 @@
 use ::attest::attester;
 use ::attest::attester::Attester;
-use attest::formats;
 
 mod hsm_sim_const_data {
     pub const HWMODEL_CLAIM: &str = "hwmodel";
@@ -23,5 +22,3 @@ pub fn basic_attester() -> Attester {
 
     attester
 }
-
-pub fn do_pkix_attest() {}

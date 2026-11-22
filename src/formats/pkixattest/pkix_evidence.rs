@@ -1,5 +1,4 @@
 use chrono::Datelike;
-use indexmap::IndexMap;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Utf8String};
 use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
 use crate::attester::ClaimValue;
@@ -10,7 +9,7 @@ use crate::formats::pkixattest::known_elements::{KnownElementTypes, BUILTIN_ELEM
 use crate::formats::pkixattest::{PkixAttestError, asn1, validate_claim_der, oids};
 
 use oids::{parse_oid, valid_oid_arcs};
-use crate::crypto::{ExtensionRequests, KeyUsageBit, PublicKey};
+use crate::crypto::{ExtensionRequests, PublicKey};
 use crate::crypto::der_util::{decode_der_exact, encode_any, is_canonical_der};
 use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::formats::pkixattest::asn1::ReportedClaim;
@@ -555,7 +554,7 @@ impl<'a> SignedPkixEvidence<'a> {
     }
 }
 
-impl formats::EvidenceFormat for PkixEvidenceBuilder<'static> {
+impl<'a> formats::EvidenceFormat for PkixEvidenceBuilder<'a> {
     /// Parses structured PkixAttest JSON with the built-in types; see [`PkixEvidenceBuilder::from_json`].
     fn from_json(json_blob: &str) -> Result<Self, FormatError> {
         PkixEvidenceBuilder::from_json(json_blob)
@@ -606,7 +605,7 @@ impl formats::EvidenceFormat for PkixEvidenceBuilder<'static> {
     }
 }
 
-impl formats::EvidenceFormat for SignedPkixEvidence<'static> {
+impl<'a> formats::EvidenceFormat for SignedPkixEvidence<'a> {
     /// Builds *unsigned* evidence (frozen TBS, no signature blocks) from structured PkixAttest
     /// JSON with the built-in types. Add signatures with [`SignedPkixEvidence::sign`].
     ///
@@ -812,7 +811,8 @@ fn encode_claim_value(value_type: &ClaimValueType, value: formats::ClaimValue) -
             let purposes = values
                 .iter()
                 .map(|value| match value {
-                    ClaimValue::String(oid) => parse_oid(oid),
+                    // A capability name from the draft, or a dotted OID for any other purpose.
+                    ClaimValue::String(purpose) => oids::parse_key_purpose(purpose),
                     _ => Err(PkixAttestError::InvalidClaimValue),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -847,7 +847,6 @@ pub enum ClaimValueType {
     Time,
     Int,
     Oid,
-    Array, // It would be nice to do this with a generic "Array<T>", but Rust enums don't seem to allow that.
     KeyPurposes,
     SubjectPublicKeyInfo,
     Null,
@@ -1155,5 +1154,53 @@ mod tests {
             signed.verify_signature_block(&tampered, &public_key),
             Err(PkixAttestError::Crypto(_))
         ));
+    }
+
+    #[test]
+    fn key_purpose_takes_capability_names_asn1_names_and_dotted_oids() {
+        use crate::formats::EvidenceFormat;
+        let sign_dotted = oids::ID_EVIDENCE_KEY_CAPABILITY_SIGN.to_string();
+        let json = format!(
+            r#"{{ "key": [ {{ "key_identifier": "k",
+                 "key_purpose": ["sign", "VERIFY", "id-evidence-key-capability-derive", "{sign_dotted}", "1.2.3.4"] }} ] }}"#
+        );
+        let builder = PkixEvidenceBuilder::from_json(&json).unwrap();
+
+        // What went on the wire: the capability OIDs, plus the custom one the draft allows.
+        let claim = builder.elements()[0].claims().iter().find(|c| c.claim_type == *oids::ID_EVIDENCE_CLAIM_KEY_PURPOSE).unwrap();
+        let purposes: asn1::KeyPurposes = rasn::der::decode(claim.value.as_bytes()).unwrap();
+        let expected = [
+            oids::ID_EVIDENCE_KEY_CAPABILITY_SIGN.clone(),
+            oids::ID_EVIDENCE_KEY_CAPABILITY_VERIFY.clone(),
+            oids::ID_EVIDENCE_KEY_CAPABILITY_DERIVE.clone(),
+            oids::ID_EVIDENCE_KEY_CAPABILITY_SIGN.clone(),
+            oids::parse_oid("1.2.3.4").unwrap(),
+        ];
+        assert_eq!(purposes.0, expected);
+
+        // On the way out the draft's names are used, and OIDs the draft does not define stay dotted.
+        let out: serde_json::Value = serde_json::from_str(&EvidenceFormat::to_json(&builder).unwrap()).unwrap();
+        assert_eq!(
+            out["key"][0]["key_purpose"],
+            serde_json::json!(["sign", "verify", "derive", "sign", "1.2.3.4"])
+        );
+
+        // ... and what comes out can be read back to the same evidence.
+        let again = PkixEvidenceBuilder::from_json(&EvidenceFormat::to_json(&builder).unwrap()).unwrap();
+        assert_eq!(again.elements(), builder.elements());
+    }
+
+    #[test]
+    fn key_purpose_rejects_unknown_names_and_non_strings() {
+        for bad in [
+            r#"{ "key": [ { "key_identifier": "k", "key_purpose": ["not-a-capability"] } ] }"#,
+            r#"{ "key": [ { "key_identifier": "k", "key_purpose": ["CKA_SIGN"] } ] }"#,
+            r#"{ "key": [ { "key_identifier": "k", "key_purpose": [4] } ] }"#,
+            r#"{ "key": [ { "key_identifier": "k", "key_purpose": "sign" } ] }"#,
+        ] {
+            assert!(PkixEvidenceBuilder::from_json(bad).is_err(), "{bad}");
+        }
+        // An empty list is a valid, empty SEQUENCE OF.
+        assert!(PkixEvidenceBuilder::from_json(r#"{ "key": [ { "key_identifier": "k", "key_purpose": [] } ] }"#).is_ok());
     }
 }

@@ -116,3 +116,32 @@ PkixAttest Evidence is accepted. `--display` and `--display-no-verify` cannot be
 attesttool verify --display --ca-certs ca.crt -i evidence.der
 #   { "evidence": {...}, "format": {...}, "verification": { "success": true, "signatures": [...] } }
 ```
+
+## Key purposes
+
+A key element's `key_purpose` claim lists what the key may be used for. In structured JSON it is a
+list of the key capability names from draft-ietf-rats-pkix-key-attestation-08 (Table 3): `encrypt`,
+`decrypt`, `wrap`, `unwrap`, `sign`, `sign-recover`, `verify`, `verify-recover`, `derive`,
+`decapsulate` and `encapsulate`. Names are matched without regard to case, and the draft's ASN.1
+names (`id-evidence-key-capability-sign`) are accepted too:
+
+```json
+{
+  "key": [
+    { "key_identifier": "17", "key_purpose": ["sign"], "key_spki": "..." },
+    { "key_identifier": "18", "key_purpose": ["encrypt", "decrypt"], "key_spki": "..." }
+  ]
+}
+```
+
+The draft lets third parties define purposes of their own, so a dotted OID is also accepted (for
+example `"1.2.3.4"`). The Evidence carries every purpose as an OID. When it is displayed, the
+draft's capabilities are shown by name and any other OID stays dotted:
+
+```bash
+attesttool attest --format pkix-attest --in-file src/cli/sample_claims/pkixattest/multi_key_attestation.json > keys.der
+attesttool verify --display-no-verify -i keys.der   # "key_purpose": ["sign"], ["encrypt", "decrypt"], ...
+```
+
+An unknown name is an error rather than being guessed at, and PKCS#11 attribute names such as
+`CKA_SIGN` are not accepted.

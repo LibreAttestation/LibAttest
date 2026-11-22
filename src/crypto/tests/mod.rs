@@ -443,3 +443,22 @@ fn every_signing_algorithm_has_a_signature_algorithm_name() {
     assert_eq!(signature_algorithm_name("2.16.840.1.101.3.4.3.17"), Some("ML-DSA-44"));
     assert_eq!(signature_algorithm_name("1.2.3.4"), None);
 }
+
+#[test]
+fn unsupported_algorithm_errors_are_told_apart_from_bad_input() {
+    for unsupported in [
+        CryptoError::UnsupportedSignatureAlgorithm("1.2.3".into()),
+        CryptoError::UnsupportedCertificateAlgorithm("1.2.3".into()),
+        CryptoError::UnsupportedAlgorithmProfile(SigningAlg::Ecdsa(160)),
+    ] {
+        assert!(unsupported.is_unsupported(), "{unsupported:?}");
+    }
+    for bad_input in [
+        CryptoError::InvalidSignature,
+        CryptoError::InvalidPublicKey("x".into()),
+        CryptoError::SignatureAlgorithmKeyMismatch,
+        CryptoError::InvalidAlgorithmParameters("x".into()),
+    ] {
+        assert!(!bad_input.is_unsupported(), "{bad_input:?}");
+    }
+}

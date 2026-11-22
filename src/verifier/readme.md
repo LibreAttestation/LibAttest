@@ -5,39 +5,6 @@ DER structure, signatures, signer identity, AK certificate usage, and trust
 paths. It does not evaluate nonce or claim appraisal policies and does not
 perform CRL/OCSP revocation checking.
 
-## Rust API
-
-```rust
-let mut verifier = attest::verifier::Verifier::new(bytes, Some(SupportedFormat::PkixAttest))?;
-verifier.add_trust_anchors(trust_anchors);
-let report = verifier.verify();
-if report.passed() {
-    // accept the verified Evidence
-}
-```
-
-Trust is configured in one of two mutually exclusive ways:
-
-- **PKI:** `add_trust_anchors` adds CA certificates used for path building;
-  each is accepted as a trust anchor. `add_ak_certificates` adds AK
-  certificates supplied out of band, for signers the Evidence identifies only
-  by a `keyId` or a bare public key. They are validated exactly like a
-  certificate carried in the Evidence (KU, EKU, and an RFC 5280 path to a trust
-  anchor). An AK certificate that does not chain to a trust anchor is
-  untrusted, unless it is self-signed, in which case it is its own trust
-  anchor.
-- **Pinned keys:** `add_ak_key` pins a bare public key (DER
-  `SubjectPublicKeyInfo` or PEM `PUBLIC KEY`; certificates are rejected). A
-  signer using a pinned key is trusted without path validation. Combining it
-  with trust anchors or AK certificates returns `ConflictingTrustInputs`.
-
-A `keyId` is opaque: a `keyId`-only signer is matched to whichever configured
-AK certificate or pinned key verifies its signature, and is `unverifiable`
-when none does. A bare public key in the Evidence is only trusted through a
-matching AK certificate or pinned key, never through a trust anchor's key.
-Verification time can be pinned with `set_verification_time`; otherwise the
-current Unix time is used.
-
 ## CLI
 
 ```text
@@ -79,11 +46,6 @@ attesttool verify [-f pkix-attest] [-i FILE]
   to stderr.
 - Exit code `0` means verified, `1` means verification failed, and `2` means
   usage or input error.
-
-An invalid, unverifiable, or untrusted signature block fails Evidence even if
-another block is valid. Blocks using unsupported signature algorithms are
-reported but tolerated if another block verifies. A certificate and SPKI
-provided together must identify the same public key.
 
 ## Example
 

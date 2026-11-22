@@ -1,4 +1,4 @@
-use crate::formats::pkixattest::{ElementConfig, oids};
+use crate::formats::pkixattest::oids;
 use crate::formats::pkixattest::pkix_evidence::ClaimValueType;
 use rasn::prelude::ObjectIdentifier;
 use std::sync::LazyLock;
@@ -96,7 +96,6 @@ macro_rules! define_claim_name_metadata {
             };
         )+
 
-        pub(super) const KNOWN_CLAIM_METADATA: &[ClaimNameMetadata] = &[$($metadata),+];
         const KNOWN_CLAIM_NAMES: &[&str] = &[$($name $(, $alt_name)*),+];
         const _: () = assert!(
             !has_duplicate_names(KNOWN_CLAIM_NAMES),
@@ -125,7 +124,7 @@ define_claim_name_metadata! {
     CLAIM_PLATFORM_HWVERSION => CLAIM_PLATFORM_HWVERSION_NAMES { "hwversion", [] },
     CLAIM_PLATFORM_HWSERIAL => CLAIM_PLATFORM_HWSERIAL_NAMES { "hwserial", [] },
     CLAIM_PLATFORM_BOOTCOUNT => CLAIM_PLATFORM_BOOTCOUNT_NAMES { "bootcount", [] },
-    CLAIM_PLATFORM_DEBUGSTAT => CLAIM_PLATFORM_DEBUGSTAT_NAMES { "dbgstat", [] },
+    CLAIM_PLATFORM_DBGSTAT => CLAIM_PLATFORM_DBGSTAT_NAMES { "dbgstat", [] },
     CLAIM_PLATFORM_FIPSBOOT => CLAIM_PLATFORM_FIPSBOOT_NAMES { "fipsboot", [] },
     CLAIM_PLATFORM_FIPSLEVEL => CLAIM_PLATFORM_FIPSLEVEL_NAMES { "fipslevel", [] },
     CLAIM_PLATFORM_FIPSMODULE => CLAIM_PLATFORM_FIPSMODULE_NAMES { "fipsmodule", [] },
@@ -324,10 +323,10 @@ pub static CLAIM_PLATFORM_BOOTCOUNT: LazyLock<ClaimConfig> = LazyLock::new(|| Cl
     allow_duplicates: false,
 });
 
-pub static CLAIM_PLATFORM_DEBUGSTAT: LazyLock<ClaimConfig> = LazyLock::new(|| ClaimConfig {
-    name: CLAIM_PLATFORM_DEBUGSTAT_NAMES.name.to_string(),
-    alt_names: owned_alt_names(CLAIM_PLATFORM_DEBUGSTAT_NAMES.alt_names),
-    oid: oids::ID_EVIDENCE_CLAIM_PLATFORM_DEBUGSTAT.clone(),
+pub static CLAIM_PLATFORM_DBGSTAT: LazyLock<ClaimConfig> = LazyLock::new(|| ClaimConfig {
+    name: CLAIM_PLATFORM_DBGSTAT_NAMES.name.to_string(),
+    alt_names: owned_alt_names(CLAIM_PLATFORM_DBGSTAT_NAMES.alt_names),
+    oid: oids::ID_EVIDENCE_CLAIM_PLATFORM_DBGSTAT.clone(),
     element_type: oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
     valuetype: ClaimValueType::Int,
     allow_duplicates: false,
@@ -479,6 +478,12 @@ pub struct KnownClaimTypes {
 }
 
 impl KnownClaimTypes {
+    /// An empty registry: no claim types at all, not even the built-in ones. To extend the built-in
+    /// types instead of replacing them, start from [`KnownClaimTypes::builtin`].
+    pub fn new() -> Self {
+        KnownClaimTypes { configs: vec![] }
+    }
+
     /// Only the claim types statically known to this library.
     pub fn builtin() -> Self {
         KnownClaimTypes {

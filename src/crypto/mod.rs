@@ -194,6 +194,20 @@ impl fmt::Display for CryptoError {
     }
 }
 
+impl CryptoError {
+    /// Whether the error means that this library does not support an algorithm (a signing profile,
+    /// or a certificate or signature algorithm), as opposed to the input being bad. It tells an
+    /// unverifiable signature apart from an invalid one.
+    pub fn is_unsupported(&self) -> bool {
+        matches!(
+            self,
+            Self::UnsupportedAlgorithmProfile(_)
+                | Self::UnsupportedCertificateAlgorithm(_)
+                | Self::UnsupportedSignatureAlgorithm(_)
+        )
+    }
+}
+
 impl std::error::Error for CryptoError {}
 
 enum KeyBackend {
@@ -313,10 +327,6 @@ pub struct ExtensionRequests {
 }
 
 impl ExtensionRequests {
-    pub fn is_empty(&self) -> bool {
-        self.key_usage.is_empty() && self.extended_key_usage.is_empty()
-    }
-
     /// Adds the requests of `other`, never duplicating a key usage bit or EKU.
     pub fn add(&mut self, other: &ExtensionRequests) {
         for bit in &other.key_usage {
@@ -332,9 +342,6 @@ impl ExtensionRequests {
         self.extended_key_usage_critical |= other.extended_key_usage_critical;
     }
 }
-
-/// Default validity of locally created test certificates.
-pub const DEFAULT_VALIDITY_DAYS: u32 = 30;
 
 #[cfg(test)]
 mod tests;

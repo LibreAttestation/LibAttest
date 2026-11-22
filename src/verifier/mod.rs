@@ -17,8 +17,6 @@ pub enum VerifierError {
     /// Any other failure to decode the Evidence.
     Decode(FormatError),
     InvalidAkKey(CryptoError),
-    InvalidAkCertificate(CryptoError),
-    ResultEncoding(String),
 }
 
 impl fmt::Display for VerifierError {
@@ -28,8 +26,6 @@ impl fmt::Display for VerifierError {
             Self::Parse(error) => write!(formatter, "{error}"),
             Self::Decode(error) => write!(formatter, "{error}"),
             Self::InvalidAkKey(error) => write!(formatter, "invalid AK public key: {error}"),
-            Self::InvalidAkCertificate(error) => write!(formatter, "invalid AK certificate: {error}"),
-            Self::ResultEncoding(error) => write!(formatter, "failed to encode verification result: {error}"),
         }
     }
 }
@@ -87,7 +83,7 @@ impl Verifier {
     /// certificate is its own trust anchor; any other AK certificate is untrusted unless it chains
     /// to a certificate added with [`Self::add_trust_anchors`].
     /// Not necessary for verifying Evidence that carries AK certificates in the Evidence.
-    pub fn add_ak_certificates(&mut self, certificates: Vec<Certificate>) -> Result<(), VerifierError> {
+    pub fn add_ak_certificates(&mut self, certificates: Vec<Certificate>) {
         for certificate in certificates {
             // Don't re-add duplicates.
             if self
@@ -97,15 +93,14 @@ impl Verifier {
             {
                 continue;
             }
-            self.ak_certificates.push(certificate.clone());
+            self.ak_certificates.push(certificate);
         }
-        Ok(())
     }
 
     /// Adds CA certificates used for path building. Every certificate is accepted as a trust anchor
     /// for AK certificates carried in the Evidence or supplied with [`Self::add_ak_certificates`].
     /// Cannot be combined with [`Self::add_ak_key`].
-    pub fn add_trust_anchors(&mut self, certificates: Vec<Certificate>) -> Result<(), VerifierError> {
+    pub fn add_trust_anchors(&mut self, certificates: Vec<Certificate>) {
         for certificate in certificates {
             if !self
                 .trust_anchors
@@ -115,7 +110,6 @@ impl Verifier {
                 self.trust_anchors.push(certificate);
             }
         }
-        Ok(())
     }
 
     /// Installs a [`KeyIdResolver`] used for SignatureBlocks that identify their signer only by

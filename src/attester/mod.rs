@@ -1,7 +1,6 @@
 //! TODO: crate docs
 
 use std::time::{SystemTime, UNIX_EPOCH};
-use crate::crypto::x509::Certificate;
 use crate::formats;
 use crate::formats::EvidenceFormat;
 pub use crate::formats::{Claim, ClaimType, ClaimValue};
@@ -32,12 +31,7 @@ impl Attester {
 
     // TODO: wrap this is a plainjson cargo feature so that the `use base64` can be compiled out when you don't need plainjson support.
 
-    /// Instantiate a new Attester from a plainjson blob of measurements
-    pub fn from_json(json: String) -> Attester {
-        Attester::try_from_json(json).unwrap()
-    }
-
-    /// Like [`Attester::from_json`], but returns an error on bad input.
+    /// Instantiate a new Attester from a blob of measurements, returning an error on bad input.
     ///
     /// The input is first parsed as flat plain JSON (a `claims` object). If that fails, it is parsed
     /// as PkixAttest structured JSON with explicit `platform`, `transaction` and `key` elements.
@@ -148,7 +142,6 @@ impl Attester {
                     }
                 }
                 ClaimType::PkixClaim(oid) => pkixattest.add_claim_by_oid(oid, Some(claim.v.clone())),
-                _ => return Err(formats::FormatError::EncodingError("Claim not supported".to_string())),
             };
             if let Err(error) = result {
                 return Err(error.into());
@@ -164,22 +157,6 @@ impl Attester {
         self.add_auto_timestamp();
         let tbs = self.build_pkix()?.to_tbs_evidence()?;
         formats::pkixattest::SignedPkixEvidence::new(tbs, None, None).map_err(signing_error)
-    }
-
-    /// Encode PKIX Evidence signed by `key`, as DER. The signature covers the TBS evidence only.
-    /// `ak_cert` and `ak_cert_chain` are included but not validated beyond matching the key.
-    pub fn encode_signed_pkix(
-        &mut self,
-        key: &dyn crate::crypto::Signer,
-        ak_cert: Option<&Certificate>,
-        ak_cert_chain: Option<&[&Certificate]>,
-        key_id: Option<&[u8]>,
-    ) -> Result<Vec<u8>, formats::FormatError> {
-        let mut signed = self.start_pkix_signing()?;
-        signed
-            .sign(key, ak_cert, ak_cert_chain, key_id)
-            .map_err(signing_error)?;
-        EvidenceFormat::encode(&signed)
     }
 
     /// Encodes to the requested format without signing: PKIX yields unsigned `TbsEvidence` DER,

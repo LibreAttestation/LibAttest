@@ -1,9 +1,3 @@
-// TODO: remove this as the code matures
-// An attribute to hide warnings for unused code.
-#![allow(dead_code)]
-#![allow(unused_imports)]
-#![allow(unused_variables)]
-
 use attest::formats;
 use clap::{Parser, Subcommand, ValueEnum};
 

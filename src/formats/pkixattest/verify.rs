@@ -346,7 +346,9 @@ impl SignedPkixEvidence<'_> {
             }, ak_cert);
         }
 
-        // Do path-building to the provided CAs
+        // Do path-building to the provided CAs, through any intermediate certificates carried in
+        // the Evidence. (The trust anchors are already considered as issuers by the path builder.)
+        let intermediates = self.intermediate_certificates();
         let path_options = PathValidationOptions {
             time: verification_time,
             initial_policy_set: Vec::new(),
@@ -358,7 +360,7 @@ impl SignedPkixEvidence<'_> {
         };
         match validate_path(
             &ak_cert,
-            trust_anchors.trust_anchors,
+            &intermediates,
             trust_anchors.trust_anchors,
             &path_options,
         ) {
@@ -549,6 +551,65 @@ mod tests {
             trust_anchors: std::slice::from_ref(ca),
         };
         evidence.verify(&trust, None, now)
+    }
+
+    /// Evidence signed by an AK whose certificate is issued by an intermediate CA, which in turn is
+    /// issued by the returned root. The intermediate is carried in the Evidence only when
+    /// `carry_intermediate` is set.
+    fn evidence_via_intermediate(carry_intermediate: bool) -> (SignedPkixEvidence<'static>, Certificate) {
+        use crate::crypto::x509::{create_test_ca_certificate, issue_certificate, issue_test_certificate};
+        use crate::crypto::{Signer, SigningAlg, SigningKey};
+
+        let root_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+        let root = create_test_ca_certificate(&root_key, "CN=Root").unwrap();
+        let int_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+        let intermediate = issue_test_certificate(
+            &root,
+            &root_key,
+            "CN=Intermediate",
+            &int_key.subject_public_key_info_der().unwrap(),
+            true,
+            None,
+            vec![],
+            5,
+        )
+        .unwrap();
+        let ak_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+        let ak_cert = issue_certificate(
+            &intermediate,
+            &int_key,
+            "CN=Attestation Key",
+            &ak_key.subject_public_key_info_der().unwrap(),
+            &crate::formats::pkixattest::x509_extensions(),
+        )
+        .unwrap();
+
+        let mut evidence = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
+            .unwrap();
+        let chain = [&intermediate];
+        let chain = carry_intermediate.then_some(&chain[..]);
+        evidence.sign(&ak_key, Some(&ak_cert), chain, None).unwrap();
+        let der = EvidenceFormat::encode(&evidence).unwrap();
+        (SignedPkixEvidence::from_der(&der, None, None).unwrap(), root)
+    }
+
+    #[test]
+    fn intermediates_carried_in_the_evidence_are_used_for_path_building() {
+        // Only the root is trusted; the path to it exists only through the carried intermediate.
+        let (evidence, root) = evidence_via_intermediate(true);
+        assert_eq!(evidence.intermediate_certificates().len(), 1);
+        let (passed, reports) = verify_against(&evidence, &root);
+        assert!(passed, "{reports:?}");
+        assert_eq!(reports[0].status, SignatureStatus::Ok);
+        assert_eq!(reports[0].trust_anchor.as_deref(), Some("CN=Root"));
+    }
+
+    #[test]
+    fn without_the_intermediate_the_ak_does_not_chain_to_the_root() {
+        let (evidence, root) = evidence_via_intermediate(false);
+        let (passed, reports) = verify_against(&evidence, &root);
+        assert!(!passed);
+        assert_eq!(reports[0].status, SignatureStatus::ValidButUntrusted);
     }
 
     #[test]

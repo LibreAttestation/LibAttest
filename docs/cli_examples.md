@@ -4,7 +4,7 @@ Create a local test CA and attestation-key certificate, then sign simulator
 Evidence and verify it against the CA:
 
 ```bash
-attesttool attest create-ak --create-test-ca --pkix-attest
+attesttool attest attest create-ak --create-test-ca --pkix-attest
 attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt > evidence.der
 attesttool verify --format pkix-attest --ca-certs ca.crt -i evidence.der
 ```

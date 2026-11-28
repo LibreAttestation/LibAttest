@@ -1,4 +1,50 @@
-pub mod results;
+//! # Verifier
+//!
+//! The `verifier` module provides building blocks for building a Verifier according to the following general architecture diagram.
+//! Specifically, it contains APIs for parsing Evidence in a standardized format, evaluating it against a given Appraisal Policy, and producing an Attestation Result.
+//! The Appraisal Policy can include a range of different types of information, including the cryptographic Trust Anchors to use for evaluating the signatures on Evidence, as well as Reference Values against which to evaluate the claims.
+//!
+//!
+//! ~~~
+//! +-----------------------------+
+//! |  Attester (HSM)             |
+//! |                             |
+//! |      +------------------+   |
+//! |      | Target           |   |
+//! |      | Environment      |   |
+//! |      | (Elements &      |   |
+//! |      |  values)         |   |
+//! |      +-------+----------+   |
+//! |              |              |
+//! |              | Collect      |
+//! |              | Claims(3)    |
+//! |              v              |
+//! |      +------------------+   |
+//! |      | Attesting        |   |
+//! |      | Environment      |   |
+//! |      +--------+---------+   |
+//! |            ^  |             |
+//! |            |  |             |
+//! +------------+--+-------------+
+//!              |  |
+//!  Attestation |  |   Evidence(4)
+//!  Request(2)  |  |
+//!              |  v
+//!      +----------------+   Nonce(1)  +------------+
+//!      |                |<------------|            |
+//!      |    Presenter   |             |  Verifier  |
+//!      |                |------------>|            |
+//!      +----------------+ Evidence(5) +------------+
+//!                                       ^       |
+//!                                       |       |
+//!                                  Appraisal    |
+//!                                  Policy       |
+//!                                               V
+//!                                           Attestation
+//!                                           Result
+//! ~~~
+
+pub mod attestation_results;
 
 use std::fmt;
 
@@ -7,7 +53,7 @@ use crate::formats::{EvidenceFormat, FormatError, SupportedFormat};
 use crate::formats::pkixattest::{ParseError, SignedPkixEvidence};
 pub use crate::formats::pkixattest::KeyIdResolver;
 
-pub use results::{ResultEncoding, SignatureStatus, VerificationReport};
+pub use attestation_results::{ResultEncoding, SignatureStatus, VerificationReport};
 use crate::crypto::x509::{public_key_spki_der, Certificate, TrustedKeysAndCerts, SubjectPublicKey};
 
 #[derive(Debug)]

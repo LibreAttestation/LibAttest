@@ -1,4 +1,47 @@
-//! TODO: crate docs
+//! # Attester
+//!
+//! The `attester` module provides building blocks for building an Attester according to the following general architecture diagram.
+//! Specifically, it contains APIs for parsing Attestation Requests and assembling measured Claims into a standardized Evidence format.
+//! 
+//! 
+//! ~~~
+//! +-----------------------------+
+//! |  Attester (HSM)             |
+//! |                             |
+//! |      +------------------+   |
+//! |      | Target           |   |
+//! |      | Environment      |   |
+//! |      | (Elements &      |   |
+//! |      |  values)         |   |
+//! |      +-------+----------+   |
+//! |              |              |
+//! |              | Collect      |
+//! |              | Claims(3)    |
+//! |              v              |
+//! |      +------------------+   |
+//! |      | Attesting        |   |
+//! |      | Environment      |   |
+//! |      +--------+---------+   |
+//! |            ^  |             |
+//! |            |  |             |
+//! +------------+--+-------------+
+//!              |  |
+//!  Attestation |  |   Evidence(4)
+//!  Request(2)  |  |
+//!              |  v
+//!      +----------------+   Nonce(1)  +------------+
+//!      |                |<------------|            |
+//!      |    Presenter   |             |  Verifier  |
+//!      |                |------------>|            |
+//!      +----------------+ Evidence(5) +------------+
+//!                                       ^       |
+//!                                       |       |
+//!                                  Appraisal    |
+//!                                  Policy       |
+//!                                               V
+//!                                           Attestation
+//!                                           Result
+//! ~~~
 
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::formats;

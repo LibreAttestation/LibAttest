@@ -129,8 +129,9 @@ each mode.
 
 ### 11. `signing-time` MUST NOT and stock CMS libraries
 
-`openssl cms -sign` adds `signing-time` by default, so its output is non-conformant (and rejected in both modes),
-unless the caller knows to suppress it. That undercuts *Simple to Implement*'s statement that Verifiers outside an
+`openssl cms -sign` adds `signing-time` by default, so its output is non-conformant unless the caller knows to
+suppress it. (LibAttest's Lenient mode ignores `signing-time`, since the Evidence's time is `transaction.timestamp`;
+Strict mode rejects it.) That undercuts *Simple to Implement*'s statement that Verifiers outside an
 HSM "can use existing CMS implementations": they can verify, but stock tools won't *generate* conformant Evidence.
 
 **Suggestion:** an implementation note naming the attributes common libraries add by default (`signing-time`,

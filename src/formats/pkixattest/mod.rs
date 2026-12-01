@@ -10,7 +10,7 @@ pub use errors::PkixAttestError;
 pub use known_claims::KnownClaimTypes;
 pub use known_elements::{ElementConfig, KnownElementTypes};
 pub use parser::{ParseError, UnrecognizedItem};
-pub use pkix_evidence::{ClaimValueType, PkixEvidenceBuilder, SignedPkixEvidence};
+pub use pkix_evidence::{Ak, AkSigner, ClaimValueType, PkixEvidenceBuilder, SignedPkixEvidence};
 pub use verify::{KeyIdResolver, SignatureReport, SignatureStatus};
 
 pub(crate) mod asn1;

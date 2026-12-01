@@ -41,6 +41,37 @@ path validation, but does not check revocation or perform appraisal. Treat
 every `SigningKey` and seed as secret, use unpredictable seeds, and avoid
 logging or unnecessary copies of key material.
 
+## Signing
+
+Signers are registered on the builder before the TBS is frozen, so that the Evidence can name every
+signing key in a `transaction.ak-spki` claim (one per signer, added by `add_signer`). `sign()` then
+signs with every signer that has a key. A signer registered without a key is pending, and its
+signature can be made elsewhere (for example in an offboard HSM) and attached afterwards:
+
+```rust
+let mut builder = PkixEvidenceBuilder::new();
+// ... claims ...
+builder.add_signer(AkSigner::from_certificate(cert1, vec![intermediate]).with_key(&key1))?; // local key
+builder.add_signer(AkSigner::from_spki(spki2.clone()).with_key_id(kid2))?;                 // key held elsewhere
+
+let mut signed = builder.sign()?;              // signs with key1; the signer for spki2 is pending
+
+let message = signed.to_be_signed(&spki2)?;    // the bytes for the offboard HSM to sign
+let value = hsm.sign(&message)?;
+signed.add_external_signature(&Ak::Spki(spki2), &hsm_algorithm_der, &value)?;
+
+let der = signed.encode()?;                    // fails with PendingSigners while any signer is pending
+```
+
+- A signer is identified by its AK's SPKI. SPKIs must be unique among the builder's `ak-spki` claims,
+  whatever their source (`DuplicateSigner`). `add_signer` leaves the builder unchanged on any error.
+- Signature blocks are emitted in registration order, whatever order external signatures arrive in.
+- `add_external_signature` is a supported pathway for algorithms LibAttest does not implement. It
+  records the signature as given and does not verify it; a broken value is for a Verifier to reject.
+- `sign(&self)` can be called again after fixing an error; the keys are not kept in its result.
+- `SignedPkixEvidence` is not built from JSON; use `PkixEvidenceBuilder::from_json`, `add_signer`
+  and `sign()`. `Attester::pkix_builder()` returns a builder holding an Attester's claims.
+
 ## Element and claim API names
 
 The builder and ASN.1 model use the draft's `Element` and `Claim` terminology:

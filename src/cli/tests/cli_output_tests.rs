@@ -591,7 +591,7 @@ fn api_encoded_tbs_evidence_round_trips_through_the_cli() {
     }"#;
 
     // Create an unsigned TbsEvidence through the library APIs.
-    let builder = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(INPUT).unwrap();
+    let builder = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json(INPUT).unwrap();
     let tbs_der = EvidenceFormat::encode(&builder).unwrap();
     let expected_evidence: serde_json::Value = serde_json::from_str(&builder.to_json().unwrap()).unwrap();
 

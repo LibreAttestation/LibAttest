@@ -207,9 +207,13 @@ fn load_signer(spec: &SignerSpec) -> Result<LoadedSigner, String> {
     Ok(LoadedSigner { key, cert, chain, key_id })
 }
 
-/// Signs once per signer, in order. Nothing is returned (and so nothing is written) unless every
-/// signer succeeds.
+/// Signs with every signer. Each key file is read once, and every key is kept in memory until
+/// the Evidence is signed. Nothing is returned (and so nothing is written) unless every signer
+/// succeeds.
 fn sign_pkix(attester: &mut Attester, opts: &SigningOptions) -> Result<Vec<u8>, String> {
+    use attest::Signer;
+    use attest::formats::pkixattest::AkSigner;
+
     let specs = build_signers(&opts.events)?;
     // Validate every key ID up front, before any key is loaded.
     for (n, spec) in specs.iter().enumerate() {
@@ -217,20 +221,35 @@ fn sign_pkix(attester: &mut Attester, opts: &SigningOptions) -> Result<Vec<u8>, 
             decode_hex_arg(k).map_err(|e| format!("signer {}: {e}", n + 1))?;
         }
     }
-    let mut signed = attester.start_pkix_signing().map_err(|e| describe_format_error(&e))?;
+    let mut builder = attester.pkix_builder().map_err(|e| describe_format_error(&e))?;
+
+    // The keys must outlive the builder that borrows them, so load them all first.
+    let mut loaded = Vec::with_capacity(specs.len());
     for (n, spec) in specs.iter().enumerate() {
-        let loaded = load_signer(spec).map_err(|e| format!("signer {}: {e}", n + 1))?;
-        let chain_refs: Vec<&attest::crypto::x509::Certificate> = loaded.chain.iter().collect();
-        signed
-            .sign(
-                &loaded.key,
-                loaded.cert.as_ref(),
-                (!chain_refs.is_empty()).then_some(chain_refs.as_slice()),
-                loaded.key_id.as_deref(),
-            )
-            .map_err(|e| format!("signer {}: {e}", n + 1))?;
-        // `loaded` (and the private key) is dropped here, before the next signer is loaded.
+        loaded.push(load_signer(spec).map_err(|e| format!("signer {}: {e}", n + 1))?);
     }
+    for (n, signer) in loaded.iter().enumerate() {
+        let n = n + 1;
+        let mut ak_signer = match &signer.cert {
+            Some(cert) => AkSigner::from_certificate(cert.clone(), signer.chain.clone()),
+            None => {
+                if !signer.chain.is_empty() {
+                    return Err(format!(
+                        "signer {n}: --cert-chain-file requires --ak-cert-file"
+                    ));
+                }
+                let spki = signer.key.subject_public_key_info_der().map_err(|e| format!("signer {n}: {e}"))?;
+                AkSigner::from_spki(spki)
+            }
+        };
+        if let Some(key_id) = &signer.key_id {
+            ak_signer = ak_signer.with_key_id(key_id.clone());
+        }
+        builder
+            .add_signer(ak_signer.with_key(&signer.key))
+            .map_err(|e| format!("signer {n}: {e}"))?;
+    }
+    let signed = builder.sign().map_err(|e| e.to_string())?;
     EvidenceFormat::encode(&signed).map_err(|e| e.to_string())
 }
 

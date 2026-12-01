@@ -73,7 +73,7 @@ pub enum SupportedFormat {
 #[non_exhaustive]
 pub enum AttestationData<'a> {
     PlainJSON(PlainJsonBlob),
-    PkixEvidence(PkixEvidenceBuilder<'a>),
+    PkixEvidence(PkixEvidenceBuilder<'a, 'a>),
     SignedPkixEvidence(SignedPkixEvidence<'a>),
 }
 
@@ -82,7 +82,7 @@ impl<'a> AttestationData<'a> {
     pub fn format_metadata(&self) -> FormatMetadata<'static> {
         match self {
             Self::PlainJSON(_) => <PlainJsonBlob as EvidenceFormat>::format_metadata(),
-            Self::PkixEvidence(_) => <PkixEvidenceBuilder<'a> as EvidenceFormat>::format_metadata(),
+            Self::PkixEvidence(_) => <PkixEvidenceBuilder<'a, 'a> as EvidenceFormat>::format_metadata(),
             Self::SignedPkixEvidence(_) => <SignedPkixEvidence<'a> as EvidenceFormat>::format_metadata(),
         }
     }

@@ -391,12 +391,13 @@ mod tests {
     use super::*;
     use crate::formats::pkixattest::asn1;
     use crate::formats::EvidenceFormat;
-    use crate::formats::pkixattest::PkixEvidenceBuilder;
+    use crate::formats::pkixattest::{AkSigner, PkixEvidenceBuilder};
+    use crate::crypto::Signer;
 
     /// Evidence whose only signature block identifies its signer by the given SPKI (DER), which the
     /// block does not actually sign with; the signature bytes are junk.
     fn evidence_with_spki(spki_der: &[u8]) -> SignedPkixEvidence<'static> {
-        let tbs = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
+        let tbs = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
             .unwrap()
             .to_tbs_evidence()
             .unwrap();
@@ -426,7 +427,7 @@ mod tests {
         };
         let (_, cert) = key("CN=One");
         let (other_key, _) = key("CN=Two");
-        let tbs = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
+        let tbs = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
             .unwrap()
             .to_tbs_evidence()
             .unwrap();
@@ -479,19 +480,17 @@ mod tests {
     fn an_unsupported_signature_algorithm_is_unsupported_but_a_bad_signature_is_malformed() {
         use crate::crypto::{SigningAlg, SigningKey};
         let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let tbs = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
-            .unwrap()
-            .to_tbs_evidence()
+        let mut builder = <PkixEvidenceBuilder<'static, '_> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
             .unwrap();
-        let mut signed = SignedPkixEvidence::new(tbs, None, None).unwrap();
-        signed.sign(&key, None, None, None).unwrap();
+        builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)).unwrap();
+        let signed = builder.sign().unwrap();
         let reparse = |evidence: &asn1::Evidence| {
             SignedPkixEvidence::from_der(&rasn::der::encode(evidence).unwrap(), None, None).unwrap()
         };
 
         // A genuine signature, relabelled with an algorithm OID this library cannot verify:
         // SEQUENCE { OID 1.2.3.4 }
-        let mut relabelled = signed.evidence();
+        let mut relabelled = signed.evidence().unwrap();
         relabelled.signatures[0].signature_algorithm =
             rasn::der::decode(&[0x30, 0x05, 0x06, 0x03, 0x2a, 0x03, 0x04]).unwrap();
         let (passed, reports) = verify_with_no_trust(&reparse(&relabelled));
@@ -501,7 +500,7 @@ mod tests {
         assert!(reports[0].status_msg.as_deref().unwrap().contains("is not supported"));
 
         // A supported algorithm with a wrong signature is a failure of the signature itself.
-        let mut tampered = signed.evidence();
+        let mut tampered = signed.evidence().unwrap();
         let mut value = tampered.signatures[0].signature_value.to_vec();
         value[0] ^= 1;
         tampered.signatures[0].signature_value = value.into();
@@ -512,34 +511,40 @@ mod tests {
     }
 
     /// Evidence over one TBS, signed by two AKs whose certificates -- issued by one CA, with the
-    /// given subjects -- name different signers. `sign()` refuses to build this when the subjects
-    /// differ, so the second signature is made over its own copy and then spliced in.
+    /// given subjects -- name different signers. `add_signer` refuses to register this when the
+    /// subjects differ, so both are registered by key and the second certificate is spliced into
+    /// its signature block's signer identifier afterwards (the signature covers only the TBS).
     fn two_signer_evidence(dn1: &str, dn2: &str) -> (SignedPkixEvidence<'static>, Certificate) {
         use crate::crypto::x509::{create_test_ca_certificate, issue_certificate};
         use crate::crypto::{Signer, SigningAlg, SigningKey};
 
         let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
         let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
-        let tbs = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
-            .unwrap()
-            .to_tbs_evidence()
+        let keys_and_certs: Vec<_> = [dn1, dn2]
+            .iter()
+            .map(|dn| {
+                let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+                let cert = issue_certificate(
+                    &ca,
+                    &ca_key,
+                    dn,
+                    &key.subject_public_key_info_der().unwrap(),
+                    &crate::formats::pkixattest::x509_extensions(),
+                )
+                .unwrap();
+                (key, cert)
+            })
+            .collect();
+        let mut builder = <PkixEvidenceBuilder<'static, '_> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
             .unwrap();
-        let signed_by = |dn: &str| {
-            let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-            let cert = issue_certificate(
-                &ca,
-                &ca_key,
-                dn,
-                &key.subject_public_key_info_der().unwrap(),
-                &crate::formats::pkixattest::x509_extensions(),
-            )
-            .unwrap();
-            let mut evidence = SignedPkixEvidence::new(tbs.clone(), None, None).unwrap();
-            evidence.sign(&key, Some(&cert), None, None).unwrap();
-            evidence.signatures()[0].clone()
-        };
-        let blocks = vec![signed_by(dn1), signed_by(dn2)];
-        let der = rasn::der::encode(&asn1::Evidence::new(tbs, blocks, None)).unwrap();
+        for (key, _) in &keys_and_certs {
+            builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(key)).unwrap();
+        }
+        let mut evidence = builder.sign().unwrap().evidence().unwrap();
+        for (block, (_, cert)) in evidence.signatures.iter_mut().zip(&keys_and_certs) {
+            block.sid = asn1::SignerIdentifier::new(None, None, Some(rasn::der::decode(cert.der()).unwrap()));
+        }
+        let der = rasn::der::encode(&evidence).unwrap();
         (SignedPkixEvidence::from_der(&der, None, None).unwrap(), ca)
     }
 
@@ -584,11 +589,11 @@ mod tests {
         )
         .unwrap();
 
-        let mut evidence = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
+        let mut builder = <PkixEvidenceBuilder<'static, '_> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
             .unwrap();
-        let chain = [&intermediate];
-        let chain = carry_intermediate.then_some(&chain[..]);
-        evidence.sign(&ak_key, Some(&ak_cert), chain, None).unwrap();
+        let chain = if carry_intermediate { vec![intermediate.clone()] } else { Vec::new() };
+        builder.add_signer(AkSigner::from_certificate(ak_cert.clone(), chain).with_key(&ak_key)).unwrap();
+        let evidence = builder.sign().unwrap();
         let der = EvidenceFormat::encode(&evidence).unwrap();
         (SignedPkixEvidence::from_der(&der, None, None).unwrap(), root)
     }

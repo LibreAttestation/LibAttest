@@ -33,7 +33,7 @@ fn evidence() -> asn1::Evidence {
 
 /// An element of a type the registry does not know. Elements can only be made from the registry,
 /// so this takes a built-in one and retargets it.
-fn unknown_element<'a>(builder: &PkixEvidenceBuilder<'a>, arcs: &[u32]) -> Element<'a> {
+fn unknown_element<'a>(builder: &PkixEvidenceBuilder<'a, '_>, arcs: &[u32]) -> Element<'a> {
     let mut element = builder.new_element_from_string("platform".into()).unwrap();
     element.set_oid(oid(arcs));
     element

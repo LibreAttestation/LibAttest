@@ -57,6 +57,22 @@ pub enum PkixAttestError {
     /// The signer returned an empty signature.
     EmptySignature,
 
+    /// `add_signer` was given an AK whose SPKI is already the value of an `ak-spki` claim in the
+    /// builder, whether from an earlier signer or from a claim added in any other way.
+    DuplicateSigner,
+
+    /// `add_signer` was given a key whose public key is not the SPKI of the AK it is for.
+    SignerKeyMismatch,
+
+    /// `sign()` was called on a builder with no registered signers.
+    NoSigners,
+
+    /// The SPKI names no signer of this Evidence, or a signer that already has its signature.
+    UnknownSigner,
+
+    /// The Evidence cannot be encoded while a registered signer is still waiting for its signature.
+    PendingSigners,
+
     /// An error from the cryptographic layer while creating or validating a signature.
     Crypto(CryptoError),
 }
@@ -98,6 +114,19 @@ impl fmt::Display for PkixAttestError {
             Self::InvalidCertificate => formatter.write_str("invalid or non-canonical DER certificate"),
             Self::EmptyKeyId => formatter.write_str("the key ID must not be empty"),
             Self::EmptySignature => formatter.write_str("signer returned an empty signature"),
+            Self::DuplicateSigner => formatter.write_str(
+                "the signer's SPKI is already the value of an ak-spki claim in the evidence (DuplicateSigner)",
+            ),
+            Self::SignerKeyMismatch => {
+                formatter.write_str("the signing key does not match the AK's SubjectPublicKeyInfo")
+            }
+            Self::NoSigners => formatter.write_str("no signers are registered; call add_signer first"),
+            Self::UnknownSigner => {
+                formatter.write_str("no pending signer of this evidence has the given AK public key")
+            }
+            Self::PendingSigners => {
+                formatter.write_str("one or more signers have not yet provided a signature")
+            }
             Self::EvidenceValidation(error) => write!(formatter, "invalid evidence: {error:?}"),
             Self::Crypto(error) => write!(formatter, "{error}"),
             other => write!(formatter, "{other:?}"),

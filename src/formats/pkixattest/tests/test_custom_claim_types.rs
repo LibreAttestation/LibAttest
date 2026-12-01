@@ -9,7 +9,7 @@ use attest::Signer;
 use attest::formats::pkixattest::known_claims::ClaimConfig;
 use attest::formats::pkixattest::oids;
 use attest::formats::pkixattest::{
-    ClaimValueType, ElementConfig, KnownClaimTypes, KnownElementTypes, PkixAttestError, PkixEvidenceBuilder,
+    ClaimValueType, ElementConfig, KnownClaimTypes, KnownElementTypes, PkixAttestError, PkixEvidenceBuilder, AkSigner,
     SignedPkixEvidence,
 };
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError, SupportedFormat};
@@ -49,6 +49,16 @@ fn from_scratch() -> (KnownElementTypes, KnownClaimTypes) {
     ] {
         claims.add(config).unwrap();
     }
+    (elements, claims)
+}
+
+/// [`from_scratch`] plus the transaction element and the `ak-spki` claim, which `add_signer` needs.
+fn signable_from_scratch() -> (KnownElementTypes, KnownClaimTypes) {
+    let (mut elements, mut claims) = from_scratch();
+    elements
+        .add(ElementConfig::new("transaction", oids::ID_EVIDENCE_ELEMENT_TRANSACTION.clone(), false))
+        .unwrap();
+    claims.add(attest::formats::pkixattest::known_claims::CLAIM_TRANSACTION_AK_SPKI.clone()).unwrap();
     (elements, claims)
 }
 
@@ -158,7 +168,7 @@ fn adding_an_element_type_with_an_existing_oid_replaces_its_config() {
 
 #[test]
 fn evidence_is_built_signed_encoded_and_re_parsed_with_a_registry_started_empty() {
-    let (elements, claims) = from_scratch();
+    let (elements, claims) = signable_from_scratch();
 
     let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
     builder.add_claim_by_name("serial".into(), Some(s("A1-77"))).unwrap();
@@ -175,12 +185,17 @@ fn evidence_is_built_signed_encoded_and_re_parsed_with_a_registry_started_empty(
 
     // Sign it, and read the DER back under the same registries.
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let signed = builder.sign(&key, None, None, Some(b"kid")).unwrap();
+    builder
+        .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key_id(b"kid".to_vec()).with_key(&key))
+        .unwrap();
+    let signed = builder.sign().unwrap();
     let der = EvidenceFormat::encode(&signed).unwrap();
     let parsed = SignedPkixEvidence::from_der(&der, Some(&elements), Some(&claims)).unwrap();
     assert!(parsed.unrecognized().is_empty());
     assert_eq!(parsed.signature_count(), 1);
-    assert_eq!(json_value(&parsed.to_json().unwrap())["TbsEvidence"], expected);
+    // The signer's ak-spki claim adds a transaction element next to the device element.
+    assert_eq!(json_value(&parsed.to_json().unwrap())["TbsEvidence"]["device"], expected["device"]);
+    assert_eq!(parsed.tbs().reported_elements.len(), 2);
 
     // Under the built-in registries the same evidence is accepted but nothing in it is recognized.
     let plain = SignedPkixEvidence::from_der(&der, None, None).unwrap();
@@ -193,6 +208,14 @@ fn builtin_types_are_not_available_in_a_registry_started_empty() {
     let (elements, claims) = from_scratch();
     let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
     assert_eq!(builder.add_claim_by_name("vendor".into(), Some(s("Acme"))), Err(PkixAttestError::ClaimTypeUnknown));
+    // Without the transaction element there is nowhere to put an ak-spki claim, so no signer can be added.
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    let before = builder.elements().clone();
+    assert_eq!(
+        builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)),
+        Err(PkixAttestError::ElementTypeUnknown)
+    );
+    assert_eq!(builder.elements(), &before);
     assert_eq!(
         builder.add_element_with_claims("platform", vec![("serial".into(), s("x"))]),
         Err(PkixAttestError::ElementTypeUnknown)
@@ -289,12 +312,15 @@ fn a_claim_for_an_unregistered_element_type_fails_only_when_used() {
 
 #[test]
 fn evidence_with_custom_claims_verifies_through_the_verifier() {
-    let (elements, claims) = from_scratch();
+    let (elements, claims) = signable_from_scratch();
     let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
     builder.add_claim_by_name("serial".into(), Some(s("A1-77"))).unwrap();
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
     // No certificate and no key ID, so the signer is identified by its public key.
-    let signed = builder.sign(&key, None, None, None).unwrap();
+    builder
+        .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key))
+        .unwrap();
+    let signed = builder.sign().unwrap();
     let der = EvidenceFormat::encode(&signed).unwrap();
 
     let verify = |der: Vec<u8>| {

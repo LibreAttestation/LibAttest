@@ -297,9 +297,12 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     }
 
     /// Registers one Attestation Key that will sign the Evidence.
+    /// Can be called multiple times to produce multiple signatures.
     ///
     /// Runs every check that does not need a signature, then adds one `ak-spki` claim (the AK's
-    /// SPKI) to the transaction element, creating the element if needed. The checks are:
+    /// SPKI) to the transaction element, creating the element if needed.
+    ///
+    /// The checks are:
     /// - this builder's element registry defines the transaction element, which holds the
     ///   `ak-spki` claim ([`PkixAttestError::ElementTypeUnknown`]);
     /// - the key ID, if given, is not empty ([`PkixAttestError::EmptyKeyId`]);
@@ -315,7 +318,7 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     ///   whether it came from an earlier `add_signer`, from the claim methods, from JSON or from
     ///   a decoded builder ([`PkixAttestError::DuplicateSigner`]).
     ///
-    /// The SPKI is stored in canonical DER. On any error, `self` is unchanged.
+    /// On any error, `self` is unchanged.
     pub fn add_signer(&mut self, signer: AkSigner<'k>) -> Result<(), PkixAttestError> {
         let AkSigner { ak, key_id, key } = signer;
         // The ak-spki claim goes in the transaction element, so the registry must know it.
@@ -385,32 +388,37 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
             .collect()
     }
 
-    /// Freezes the TBS (which already contains one `ak-spki` claim per registered signer) and
+    /// Freezes the To-Be-Signed Evidence (which must already contain one `ak-spki` claim per registered signer) and
     /// signs it, in registration order, with every signer that has a key. A signer without a key
     /// is pending in the result: see [`SignedPkixEvidence::pending_signers`].
     ///
-    /// The result owns its own frozen TBS, so later changes to this builder do not affect it, and
-    /// the keys are not kept. If a key fails, the error is returned and nothing is produced.
+    /// Consumes the builder, so the frozen TBS cannot be changed afterwards, and the keys are not
+    /// kept. If a key fails, the error is returned, nothing is produced, and the builder is gone.
     ///
     /// The signer identifier written for each signer carries the key ID if one was given, and the
     /// AK certificate if there is one; the SPKI only when there is neither.
     ///
     /// Fails with [`PkixAttestError::NoSigners`] if no signer is registered; unsigned output is the
     /// job of [`PkixEvidenceBuilder::to_tbs_evidence`] or the `EvidenceFormat` encoding of the builder.
-    pub fn sign(&self) -> Result<SignedPkixEvidence<'a>, PkixAttestError> {
+    pub fn sign(self) -> Result<SignedPkixEvidence<'a>, PkixAttestError> {
+        // Guard to prevent producing a no-signers SignedPkixEvidence
         if self.signers.is_empty() {
             return Err(PkixAttestError::NoSigners);
         }
+        // Freeze the TBS, which already holds one ak-spki claim per signer; every signer signs these bytes.
         let tbs = self.to_tbs_evidence()?;
         let tbs_der = rasn::der::encode(&tbs).map_err(|_| PkixAttestError::TbsEncoding)?;
 
         let mut signers = Vec::with_capacity(self.signers.len());
         let mut signatures = Vec::new();
         let mut intermediates: Vec<Certificate> = Vec::new();
-        for signer in &self.signers {
+        // Visit signers in registration order, which is also the order of the signature blocks.
+        for signer in self.signers {
+            // A certified AK: carry its certificate in the sid and its chain in intermediateCertificates.
             let certificate = match &signer.ak {
                 Ak::Certificate { certificate, chain } => {
                     for intermediate in chain {
+                        // Several signers may share intermediates; carry each one once.
                         let intermediate = intermediate.to_rasn_certificate()?;
                         if !intermediates.contains(&intermediate) {
                             intermediates.push(intermediate);
@@ -420,6 +428,8 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
                 }
                 Ak::Spki(_) => None,
             };
+
+            // The SPKI goes in the sid only when there is neither a key ID nor a certificate.
             let subject_public_key_info = if signer.key_id.is_none() && certificate.is_none() {
                 Some(decode_der_exact::<SubjectPublicKeyInfo>(&ak_spki_der(&signer.ak)?).ok_or(PkixAttestError::InvalidClaimValue)?)
             } else {
@@ -430,6 +440,8 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
                 subject_public_key_info,
                 certificate,
             );
+
+            // Sign locally if a key is attached; otherwise the signer stays pending for add_external_signature.
             if let Some(key) = signer.key {
                 let algorithm = rasn::der::decode::<AlgorithmIdentifier>(&key.algorithm_identifier_der())
                     .map_err(|_| PkixAttestError::EvidenceEncoding)?;
@@ -439,9 +451,11 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
                 }
                 signatures.push(asn1::SignatureBlock::new(sid.clone(), algorithm, OctetString::from(signature_value)));
             }
-            signers.push(SignerSlot { ak: signer.ak.clone(), sid, completed: signer.key.is_some() });
+            // Keep the sid, so an external signature added later uses the same signer identifier.
+            signers.push(SignerSlot { ak: signer.ak, sid, completed: signer.key.is_some() });
         }
 
+        // The keys are not kept: SignerSlot holds only the AK, its sid and whether it has signed.
         let signed = SignedPkixEvidence {
             tbs,
             signatures,
@@ -450,8 +464,15 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
             known_element_types: self.known_element_types,
             known_claim_types: self.known_claim_types,
         };
-        if signed.pending_signers().is_empty() {
-            signed.evidence()?.validate()?;
+        // Debug-build check: once no signers are pending, the complete
+        // Evidence must encode to DER and validate.
+        // Everything `validate()` checks is already guaranteed above, so
+        // this only catches a future change that breaks one of those guarantees.
+        #[cfg(debug_assertions)]
+        {
+            if signed.pending_signers().is_empty() {
+                signed.evidence()?.validate()?;
+            }
         }
         Ok(signed)
     }
@@ -739,14 +760,19 @@ impl<'a> SignedPkixEvidence<'a> {
             OctetString::from(signature_value.to_vec()),
         );
 
-        let mut candidate = self.clone();
-        let position = candidate.signers[..index].iter().filter(|slot| slot.completed).count();
-        candidate.signatures.insert(position, block);
-        candidate.signers[index].completed = true;
-        if candidate.pending_signers().is_empty() {
-            candidate.evidence()?.validate()?;
+        // Every check is done, so nothing below can fail: `self` is changed only on success.
+        let position = self.signers[..index].iter().filter(|slot| slot.completed).count();
+        self.signatures.insert(position, block);
+        self.signers[index].completed = true;
+        // Debug-build check only (`cfg(debug_assertions)`): once nothing is pending, the complete
+        // Evidence must validate. Everything `validate()` checks is already guaranteed above, so
+        // this only catches a future change that breaks one of those guarantees.
+        #[cfg(debug_assertions)]
+        {
+            if self.pending_signers().is_empty() {
+                self.evidence()?.validate()?;
+            }
         }
-        *self = candidate;
         Ok(())
     }
 

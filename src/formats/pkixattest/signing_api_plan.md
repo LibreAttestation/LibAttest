@@ -126,7 +126,7 @@ the claim registries, as today, and `'k` is the borrowed keys. Keys aren't kept 
 
 ```rust
 impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
-    pub fn sign(&self) -> Result<SignedPkixEvidence<'a>, PkixAttestError>;
+    pub fn sign(self) -> Result<SignedPkixEvidence<'a>, PkixAttestError>;
 }
 ```
 
@@ -134,8 +134,8 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
 - Signs, in registration order, with every signer that has a key. A signer without a key is **pending** in the
   result.
 - If no signer has a key, the result has no signature blocks and every signer is pending.
-- It takes `&self`, not `self`. The result owns its own frozen TBS, so the builder can't change it. If a key fails,
-  `sign` returns the error and produces nothing, and the caller can fix the input and call `sign` again.
+- It takes `self`, consuming the builder, so the frozen TBS can't be changed afterwards. If a key fails, `sign`
+  returns the error and produces nothing; the builder is consumed either way.
 - With no registered signers it is an error. Unsigned output stays the job of the existing unsigned path
   (`Attester::encode_unsigned`, the CLI's `--tbs-only`), which encodes the TBS, not a `SignedPkixEvidence`.
 

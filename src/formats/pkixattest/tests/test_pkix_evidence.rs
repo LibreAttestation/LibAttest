@@ -368,8 +368,8 @@ fn test_external_signature_and_pending_signers() {
     assert_eq!(signed.evidence().map(|_| ()), Err(PkixAttestError::PendingSigners));
     assert!(matches!(EvidenceFormat::encode(&signed), Err(FormatError::PkixAttestError(PkixAttestError::PendingSigners))));
 
-    let message = signed.to_be_signed(&external_spki).unwrap();
-    assert_eq!(message, signed.tbs_der().unwrap());
+    // Every signer signs the TBS, so the external signer's message is tbs_der().
+    let message = signed.tbs_der().unwrap();
     let value = external.sign(&message).unwrap();
     let algorithm = external.algorithm_identifier_der();
     let ak = Ak::Spki(external_spki.clone());
@@ -383,7 +383,11 @@ fn test_external_signature_and_pending_signers() {
         Err(PkixAttestError::UnknownSigner),
         "the local signer is not pending"
     );
-    assert_eq!(signed.to_be_signed(&[1, 2]), Err(PkixAttestError::InvalidClaimValue));
+    assert_eq!(
+        signed.add_external_signature(&Ak::Spki(vec![1, 2]), &algorithm, &value),
+        Err(PkixAttestError::InvalidClaimValue),
+        "a malformed SPKI names no signer"
+    );
     assert_eq!(signed.pending_signers(), before);
 
     signed.add_external_signature(&ak, &algorithm, &value).unwrap();

@@ -495,7 +495,7 @@ impl KnownClaimTypes {
     ///
     /// Idempotent: replaces a claim config with the same OID, or adds a new one (even a built-in one).
     ///
-    /// Returns [`PkixAttestErrorCode::DuplicateClaimName`] if its canonical or alternate names
+    /// Returns [`PkixAttestError::DuplicateClaimName`](super::PkixAttestError::DuplicateClaimName) if its canonical or alternate names
     /// collide with an existing known claim.
     pub fn add(&mut self, claim_config: ClaimConfig) -> Result<(), super::PkixAttestError> {
         let replacing_index = self.configs.iter().position(|c| c.oid == claim_config.oid);

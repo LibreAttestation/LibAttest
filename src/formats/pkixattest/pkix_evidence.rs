@@ -787,7 +787,8 @@ impl<'a> SignedPkixEvidence<'a> {
 }
 
 impl<'a, 'k> formats::EvidenceFormat for PkixEvidenceBuilder<'a, 'k> {
-    /// Parses structured PkixAttest JSON with the built-in types; see [`PkixEvidenceBuilder::from_json`].
+    /// Parses structured PkixAttest JSON with the built-in types. See
+    /// [`PkixEvidenceBuilder::from_json_with_types`] for the JSON form and for custom registries.
     fn from_json(json_blob: &str) -> Result<Self, FormatError> {
         PkixEvidenceBuilder::from_json(json_blob)
     }

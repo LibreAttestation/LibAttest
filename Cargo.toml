@@ -47,6 +47,14 @@ path = "src/cli/tests/cli_output_tests.rs"
 name = "test_custom_claim_types"
 path = "src/formats/pkixattest/tests/test_custom_claim_types.rs"
 
+[[test]]
+name = "test_pkix_evidence"
+path = "src/formats/pkixattest/tests/test_pkix_evidence.rs"
+
+[[test]]
+name = "test_verify"
+path = "src/formats/pkixattest/tests/test_verify.rs"
+
 [features]
 default = []
 # TODO: go tag the formats with features

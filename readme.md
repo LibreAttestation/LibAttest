@@ -1,5 +1,10 @@
 # LibAttest
 
+| :warning: EARLY ALPHA       |
+|:----------------------------|
+| This source code is in early alpha and is not stable or production-ready. |
+
+
 ## RATS Roles
 
 The source code is structured according to the roles of the RATS Architecture [RFC9334]:

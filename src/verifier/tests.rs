@@ -1,6 +1,6 @@
 use crate::crypto::x509::{Certificate, create_test_ca_certificate, issue_certificate};
 use crate::crypto::{Signer, SigningAlg, SigningKey};
-use crate::formats::pkixattest::{PkixEvidenceBuilder, asn1, x509_extensions};
+use crate::formats::pkixattest::{AkSigner, PkixEvidenceBuilder, asn1, x509_extensions};
 use crate::formats::{ClaimValue, SupportedFormat};
 
 use super::*;
@@ -31,7 +31,15 @@ fn make_evidence(signer: &dyn Signer, certificate: Option<&Certificate>, key_id:
     builder
         .add_claim_by_name("vendor".into(), Some(ClaimValue::String("Example".into())))
         .unwrap();
-    builder.sign(signer, certificate, None, key_id).unwrap().evidence()
+    let mut ak_signer = match certificate {
+        Some(certificate) => AkSigner::from_certificate(certificate.clone(), Vec::new()),
+        None => AkSigner::from_spki(signer.subject_public_key_info_der().unwrap()),
+    };
+    if let Some(key_id) = key_id {
+        ak_signer = ak_signer.with_key_id(key_id.to_vec());
+    }
+    builder.add_signer(ak_signer.with_key(signer)).unwrap();
+    builder.sign().unwrap().evidence().unwrap()
 }
 
 fn make_verifier(evidence: &asn1::Evidence) -> Verifier {

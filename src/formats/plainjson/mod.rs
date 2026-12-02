@@ -84,7 +84,7 @@ impl PlainJsonBlob {
 }
 
 impl formats::EvidenceFormat for PlainJsonBlob {
-    /// Parses the same JSON shape that [`PlainJsonBlob::encode`] / `to_json` produce:
+    /// Parses the same JSON shape that `to_json` and `encode` produce:
     /// `{"claims": {...}, "signature": ..., "certs": [...]}`.
     fn from_json(json_blob: &str) -> Result<Self, formats::FormatError> {
         serde_json::from_str(json_blob).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
@@ -94,7 +94,7 @@ impl formats::EvidenceFormat for PlainJsonBlob {
         serde_json::to_string(self).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
     }
 
-    /// UTF-8 JSON, the same bytes as [`PlainJsonBlob::encode`].
+    /// The JSON that `to_json` produces, as UTF-8 bytes.
     fn encode(&self) -> Result<Vec<u8>, formats::FormatError> {
         PlainJsonBlob::encode(self).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
     }

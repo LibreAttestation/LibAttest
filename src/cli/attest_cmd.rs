@@ -1,7 +1,8 @@
 use crate::{AvailableSims, OutputEncoding, hsm_sim};
 use attest::attester::Attester;
 use attest::formats;
-use attest::formats::{EvidenceFormat, FormatError};
+use attest::formats::EvidenceFormat;
+use attest::formats::pkixattest::AkSigner;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use std::{
@@ -57,7 +58,7 @@ pub enum Opt {
 #[derive(Default)]
 pub struct SigningOptions {
     pub tbs_only: bool,
-    pub events: Vec<Opt>,
+    pub opts: Vec<Opt>,
 }
 
 const DEFAULT_AK_KEY: &str = "ak.priv";
@@ -153,14 +154,10 @@ fn decode_hex_arg(text: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-struct LoadedSigner {
-    key: attest::SigningKey,
-    cert: Option<attest::crypto::x509::Certificate>,
-    chain: Vec<attest::crypto::x509::Certificate>,
-    key_id: Option<Vec<u8>>,
-}
-
-fn load_signer(spec: &SignerSpec) -> Result<LoadedSigner, String> {
+/// Loads one signer: its private key, and an [`AkSigner`] describing its AK without the key
+/// attached. The caller owns the key and attaches it with [`AkSigner::with_key`] when registering,
+/// since the builder borrows keys rather than owning them.
+fn load_signer<'k>(spec: &SignerSpec) -> Result<(attest::SigningKey, AkSigner<'k>), String> {
     check_alg_source(spec)?;
     let key_path = spec.ak_key.as_deref().unwrap_or(DEFAULT_AK_KEY);
     let cert = match &spec.ak_cert_file {
@@ -204,33 +201,47 @@ fn load_signer(spec: &SignerSpec) -> Result<LoadedSigner, String> {
             )
         })?;
     }
-    Ok(LoadedSigner { key, cert, chain, key_id })
+    let mut ak_signer = match cert {
+        Some(cert) => AkSigner::from_certificate(cert, chain),
+        None if !chain.is_empty() => return Err("--cert-chain-file requires --ak-cert-file".into()),
+        None => {
+            use attest::Signer;
+            AkSigner::from_spki(key.subject_public_key_info_der().map_err(|e| e.to_string())?)
+        }
+    };
+    if let Some(key_id) = key_id {
+        ak_signer = ak_signer.with_key_id(key_id);
+    }
+    Ok((key, ak_signer))
 }
 
-/// Signs once per signer, in order. Nothing is returned (and so nothing is written) unless every
-/// signer succeeds.
+/// Signs with every signer. Each key file is read once, and every key is kept in memory until
+/// the Evidence is signed. Nothing is returned (and so nothing is written) unless every signer
+/// succeeds.
 fn sign_pkix(attester: &mut Attester, opts: &SigningOptions) -> Result<Vec<u8>, String> {
-    let specs = build_signers(&opts.events)?;
+    let specs = build_signers(&opts.opts)?;
     // Validate every key ID up front, before any key is loaded.
     for (n, spec) in specs.iter().enumerate() {
         if let Some(k) = &spec.key_id {
             decode_hex_arg(k).map_err(|e| format!("signer {}: {e}", n + 1))?;
         }
     }
-    let mut signed = attester.start_pkix_signing().map_err(|e| describe_format_error(&e))?;
+    let mut builder = attester.pkix_builder().map_err(|e| e.to_string())?;
+
+    // The builder borrows the keys, so the keys and the AkSigners live in separate Vecs: a key can't
+    // be borrowed by an AkSigner held in the same Vec. Each AkSigner gets its key attached and is
+    // moved into the builder.
+    let mut keys = Vec::with_capacity(specs.len());
+    let mut ak_signers = Vec::with_capacity(specs.len());
     for (n, spec) in specs.iter().enumerate() {
-        let loaded = load_signer(spec).map_err(|e| format!("signer {}: {e}", n + 1))?;
-        let chain_refs: Vec<&attest::crypto::x509::Certificate> = loaded.chain.iter().collect();
-        signed
-            .sign(
-                &loaded.key,
-                loaded.cert.as_ref(),
-                (!chain_refs.is_empty()).then_some(chain_refs.as_slice()),
-                loaded.key_id.as_deref(),
-            )
-            .map_err(|e| format!("signer {}: {e}", n + 1))?;
-        // `loaded` (and the private key) is dropped here, before the next signer is loaded.
+        let (key, ak_signer) = load_signer(spec).map_err(|e| format!("signer {}: {e}", n + 1))?;
+        keys.push(key);
+        ak_signers.push(ak_signer);
     }
+    for (n, (ak_signer, key)) in ak_signers.into_iter().zip(&keys).enumerate() {
+        builder.add_signer(ak_signer.with_key(key)).map_err(|e| format!("signer {}: {e}", n + 1))?;
+    }
+    let signed = builder.sign().map_err(|e| e.to_string())?;
     EvidenceFormat::encode(&signed).map_err(|e| e.to_string())
 }
 
@@ -266,26 +277,13 @@ pub fn parse_input(
     let mut attester: Attester = match Attester::try_from_json(buffer) {
         Ok(attester) => attester,
         Err(e) => {
-            eprintln!("Error parsing input JSON: {}", describe_format_error(&e));
+            eprintln!("Error parsing input JSON: {e}");
             std::process::exit(1);
         }
     };
 
     let fmt = format.unwrap_or(formats::SupportedFormat::PlainJSON);
     emit(&mut attester, fmt, output_encoding, signing);
-}
-
-fn describe_format_error(error: &FormatError) -> String {
-    use attest::formats::pkixattest::PkixAttestError as Code;
-    match error {
-        FormatError::PkixAttestError(Code::MissingKeyIdentifier) => {
-            "Mandatory claim \"key_identifier\" is missing".to_string()
-        }
-        FormatError::PkixAttestError(Code::DuplicateKeyIdentifier) => {
-            "two key elements have the same identifier; each \"key_identifier\" must be unique".to_string()
-        }
-        other => format!("{other:?}."),
-    }
 }
 
 /// Encodes the attester's claims in `fmt`. pkix-attest output is signed unless `--tbs-only` was
@@ -309,7 +307,7 @@ fn emit(attester: &mut Attester, fmt: formats::SupportedFormat, output_encoding:
     match attester.encode_unsigned(&fmt) {
         Ok(r) => output(r, &fmt, output_encoding),
         Err(e) => {
-            eprintln!("Error during encoding: {}", describe_format_error(&e));
+            eprintln!("Error during encoding: {e}");
             std::process::exit(1);
         }
     };

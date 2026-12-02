@@ -119,7 +119,7 @@ fn to_claims(
 /// in, it can carry custom element and claim types.
 ///
 /// On error, `evidence` may already contain the elements that were added before the failure.
-pub(crate) fn parse_structured(json: &str, evidence: &mut PkixEvidenceBuilder<'_>) -> Result<(), FormatError> {
+pub(crate) fn parse_structured(json: &str, evidence: &mut PkixEvidenceBuilder<'_, '_>) -> Result<(), FormatError> {
     let parsed: StructuredJson =
         serde_json::from_str(json).map_err(|error| FormatError::EncodingError(error.to_string()))?;
 

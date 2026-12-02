@@ -68,3 +68,9 @@ same effect as a cryptographically invalid block.
 invalid signature, or must any invalid included block reject the Evidence? This
 implementation rejects invalid, unverifiable, and untrusted blocks, while
 tolerating unsupported-algorithm blocks only when another block validates.
+
+## Embedded ak-spki is a pain for signers
+
+It's very convenient for verifiers and the security model that every SignerInfo needs an `ak-spki` embedded within
+the `Evidence`, but it's a pain from an API perspective because you have to pre-meditate all the signer AK's before
+you start the signing phase, but I suppose this is unavoidable.

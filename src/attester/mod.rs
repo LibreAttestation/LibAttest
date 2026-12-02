@@ -4,7 +4,7 @@
 //! Specifically, it contains APIs for parsing Attestation Requests and assembling measured Claims into a standardized Evidence format.
 //! 
 //! 
-//! ~~~
+//! ~~~text
 //! +-----------------------------+
 //! |  Attester (HSM)             |
 //! |                             |
@@ -57,7 +57,7 @@ const IAT_CLAIM_NAME: &str = "iat";
 pub struct Attester {
     /// Explicit elements and claims that came from structured PkixAttest JSON. Claims added with
     /// [`Attester::add_claim`] are layered on top of this when the evidence is built.
-    pkix_base: Option<formats::pkixattest::PkixEvidenceBuilder<'static>>,
+    pkix_base: Option<formats::pkixattest::PkixEvidenceBuilder<'static, 'static>>,
     claims: Vec<Claim>,
     add_timestamp: bool, // signing key
 }
@@ -160,7 +160,7 @@ impl Attester {
         }
     }
 
-    fn build_pkix(&self) -> Result<formats::pkixattest::PkixEvidenceBuilder<'static>, formats::FormatError> {
+    fn build_pkix<'k>(&self) -> Result<formats::pkixattest::PkixEvidenceBuilder<'static, 'k>, formats::FormatError> {
         // TODO: if there was a config file provided, then feed it in first.
 
         let mut pkixattest = self
@@ -194,12 +194,13 @@ impl Attester {
     }
 
     // TODO: why is this pub? The whole point of Attester is to abstract away the underlying format.
-    /// Freezes the claims (adding the automatic timestamp if enabled) into PKIX Evidence that can be
-    /// signed, repeatedly, with [`formats::pkixattest::SignedPkixEvidence::sign`].
-    pub fn start_pkix_signing(&mut self) -> Result<formats::pkixattest::SignedPkixEvidence<'static>, formats::FormatError> {
+    /// Adds the automatic timestamp (if enabled) and returns the PKIX Evidence builder holding
+    /// every claim. Nothing is frozen yet. The caller registers its signers with
+    /// [`formats::pkixattest::PkixEvidenceBuilder::add_signer`] and then calls
+    /// [`formats::pkixattest::PkixEvidenceBuilder::sign`].
+    pub fn pkix_builder<'k>(&mut self) -> Result<formats::pkixattest::PkixEvidenceBuilder<'static, 'k>, formats::FormatError> {
         self.add_auto_timestamp();
-        let tbs = self.build_pkix()?.to_tbs_evidence()?;
-        formats::pkixattest::SignedPkixEvidence::new(tbs, None, None).map_err(signing_error)
+        self.build_pkix()
     }
 
     /// Encodes to the requested format without signing: PKIX yields unsigned `TbsEvidence` DER,
@@ -265,7 +266,3 @@ impl Attester {
         }; // match format
     } // fn encode()
 } // impl Attester
-
-fn signing_error(error: formats::pkixattest::PkixAttestError) -> formats::FormatError {
-    formats::FormatError::EncodingError(error.to_string())
-}

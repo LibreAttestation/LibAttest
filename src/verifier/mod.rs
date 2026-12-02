@@ -5,7 +5,7 @@
 //! The Appraisal Policy can include a range of different types of information, including the cryptographic Trust Anchors to use for evaluating the signatures on Evidence, as well as Reference Values against which to evaluate the claims.
 //!
 //!
-//! ~~~
+//! ~~~text
 //! +-----------------------------+
 //! |  Attester (HSM)             |
 //! |                             |

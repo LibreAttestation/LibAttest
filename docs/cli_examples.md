@@ -9,6 +9,10 @@ attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt > 
 attesttool verify --format pkix-attest --ca-certs ca.crt -i evidence.der
 ```
 
+Each signer's public key is also named in the signed Evidence by a `transaction` `ak-spki` claim, which
+`attest` adds automatically (one per signer, so two signers give two claims). Every signer must have
+a different key. Every private key file is read once.
+
 The verifier reads stdin by default, so the final command can also be piped:
 
 ```bash

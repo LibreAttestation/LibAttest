@@ -388,160 +388,11 @@ impl SignedPkixEvidence<'_> {
 
 #[cfg(test)]
 mod tests {
+    // Tests of the public API are in tests/test_verify.rs. What is left here needs an
+    // intermediate CA certificate, which only the crate-private `issue_test_certificate` can make.
     use super::*;
-    use crate::formats::pkixattest::asn1;
     use crate::formats::EvidenceFormat;
-    use crate::formats::pkixattest::PkixEvidenceBuilder;
-
-    /// Evidence whose only signature block identifies its signer by the given SPKI (DER), which the
-    /// block does not actually sign with; the signature bytes are junk.
-    fn evidence_with_spki(spki_der: &[u8]) -> SignedPkixEvidence<'static> {
-        let tbs = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
-            .unwrap()
-            .to_tbs_evidence()
-            .unwrap();
-        let spki = rasn::der::decode(spki_der).unwrap();
-        // SEQUENCE { OID 1.2.3 }
-        let algorithm = rasn::der::decode(&[0x30, 0x04, 0x06, 0x02, 0x2a, 0x03]).unwrap();
-        let sid = asn1::SignerIdentifier::new(None, Some(spki), None);
-        let block = SignatureBlock::new(sid, algorithm, vec![0x55].into());
-        let der = rasn::der::encode(&asn1::Evidence::new(tbs, vec![block], None)).unwrap();
-        SignedPkixEvidence::from_der(&der, None, None).unwrap()
-    }
-
-    fn verify_with_no_trust(evidence: &SignedPkixEvidence<'_>) -> (bool, Vec<SignatureReport>) {
-        let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &[] };
-        evidence.verify(&trust, None, 0)
-    }
-
-    #[test]
-    fn spki_that_differs_from_the_certificate_is_malformed() {
-        use crate::crypto::x509::create_test_ca_certificate;
-        use crate::crypto::{Signer, SigningAlg, SigningKey};
-
-        let key = |dn: &str| {
-            let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-            let cert = create_test_ca_certificate(&key, dn).unwrap();
-            (key, cert)
-        };
-        let (_, cert) = key("CN=One");
-        let (other_key, _) = key("CN=Two");
-        let tbs = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
-            .unwrap()
-            .to_tbs_evidence()
-            .unwrap();
-        let sid = asn1::SignerIdentifier::new(
-            None,
-            Some(rasn::der::decode(&other_key.subject_public_key_info_der().unwrap()).unwrap()),
-            Some(rasn::der::decode(cert.der()).unwrap()),
-        );
-        let algorithm = rasn::der::decode(&[0x30, 0x04, 0x06, 0x02, 0x2a, 0x03]).unwrap();
-        let block = SignatureBlock::new(sid, algorithm, vec![0x55].into());
-        let der = rasn::der::encode(&asn1::Evidence::new(tbs, vec![block], None)).unwrap();
-        let evidence = SignedPkixEvidence::from_der(&der, None, None).unwrap();
-
-        let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &[] };
-        let (passed, reports) = evidence.verify(&trust, None, 0);
-        assert!(!passed);
-        assert_eq!(reports[0].status, SignatureStatus::Malformed);
-        assert_eq!(
-            reports[0].status_msg.as_deref(),
-            Some("Embedded AK SPKI and AK Certificate SPKI do not match")
-        );
-    }
-
-    #[test]
-    fn an_embedded_key_with_an_unsupported_algorithm_is_reported_as_unsupported_not_a_panic() {
-        // SEQUENCE { SEQUENCE { OID 1.2.3.4 }, BIT STRING 0x00 }
-        let spki = [0x30, 0x0b, 0x30, 0x05, 0x06, 0x03, 0x2a, 0x03, 0x04, 0x03, 0x02, 0x00, 0x00];
-        let (passed, reports) = verify_with_no_trust(&evidence_with_spki(&spki));
-        assert!(!passed);
-        assert_eq!(reports.len(), 1);
-        assert_eq!(reports[0].status, SignatureStatus::Unsupported);
-        assert!(reports[0].status_msg.as_deref().unwrap().contains("Embedded AK public key uses an unsupported algorithm"));
-    }
-
-    #[test]
-    fn a_malformed_embedded_key_for_a_supported_algorithm_is_malformed() {
-        // SEQUENCE { SEQUENCE { OID 2.16.840.1.101.3.4.3.17 (ML-DSA-44) }, BIT STRING aa bb cc }:
-        // a known algorithm, but nowhere near the right length for its public key.
-        let spki = [
-            0x30, 0x13, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11, 0x03, 0x04,
-            0x00, 0xaa, 0xbb, 0xcc,
-        ];
-        let (passed, reports) = verify_with_no_trust(&evidence_with_spki(&spki));
-        assert!(!passed);
-        assert_eq!(reports[0].status, SignatureStatus::Malformed);
-        assert!(reports[0].status_msg.as_deref().unwrap().contains("Embedded AK public key is unusable"));
-    }
-
-    #[test]
-    fn an_unsupported_signature_algorithm_is_unsupported_but_a_bad_signature_is_malformed() {
-        use crate::crypto::{SigningAlg, SigningKey};
-        let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let tbs = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
-            .unwrap()
-            .to_tbs_evidence()
-            .unwrap();
-        let mut signed = SignedPkixEvidence::new(tbs, None, None).unwrap();
-        signed.sign(&key, None, None, None).unwrap();
-        let reparse = |evidence: &asn1::Evidence| {
-            SignedPkixEvidence::from_der(&rasn::der::encode(evidence).unwrap(), None, None).unwrap()
-        };
-
-        // A genuine signature, relabelled with an algorithm OID this library cannot verify:
-        // SEQUENCE { OID 1.2.3.4 }
-        let mut relabelled = signed.evidence();
-        relabelled.signatures[0].signature_algorithm =
-            rasn::der::decode(&[0x30, 0x05, 0x06, 0x03, 0x2a, 0x03, 0x04]).unwrap();
-        let (passed, reports) = verify_with_no_trust(&reparse(&relabelled));
-        assert!(!passed);
-        assert_eq!(reports[0].status, SignatureStatus::Unsupported, "{reports:?}");
-        assert_eq!(reports[0].algorithm.as_deref(), Some("Unknown (1.2.3.4)"));
-        assert!(reports[0].status_msg.as_deref().unwrap().contains("is not supported"));
-
-        // A supported algorithm with a wrong signature is a failure of the signature itself.
-        let mut tampered = signed.evidence();
-        let mut value = tampered.signatures[0].signature_value.to_vec();
-        value[0] ^= 1;
-        tampered.signatures[0].signature_value = value.into();
-        let (passed, reports) = verify_with_no_trust(&reparse(&tampered));
-        assert!(!passed);
-        assert_eq!(reports[0].status, SignatureStatus::Malformed);
-        assert_eq!(reports[0].status_msg.as_deref(), Some("Signature failed to validate"));
-    }
-
-    /// Evidence over one TBS, signed by two AKs whose certificates -- issued by one CA, with the
-    /// given subjects -- name different signers. `sign()` refuses to build this when the subjects
-    /// differ, so the second signature is made over its own copy and then spliced in.
-    fn two_signer_evidence(dn1: &str, dn2: &str) -> (SignedPkixEvidence<'static>, Certificate) {
-        use crate::crypto::x509::{create_test_ca_certificate, issue_certificate};
-        use crate::crypto::{Signer, SigningAlg, SigningKey};
-
-        let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
-        let tbs = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
-            .unwrap()
-            .to_tbs_evidence()
-            .unwrap();
-        let signed_by = |dn: &str| {
-            let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-            let cert = issue_certificate(
-                &ca,
-                &ca_key,
-                dn,
-                &key.subject_public_key_info_der().unwrap(),
-                &crate::formats::pkixattest::x509_extensions(),
-            )
-            .unwrap();
-            let mut evidence = SignedPkixEvidence::new(tbs.clone(), None, None).unwrap();
-            evidence.sign(&key, Some(&cert), None, None).unwrap();
-            evidence.signatures()[0].clone()
-        };
-        let blocks = vec![signed_by(dn1), signed_by(dn2)];
-        let der = rasn::der::encode(&asn1::Evidence::new(tbs, blocks, None)).unwrap();
-        (SignedPkixEvidence::from_der(&der, None, None).unwrap(), ca)
-    }
+    use crate::formats::pkixattest::{AkSigner, PkixEvidenceBuilder};
 
     fn verify_against(evidence: &SignedPkixEvidence<'_>, ca: &Certificate) -> (bool, Vec<SignatureReport>) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
@@ -584,11 +435,11 @@ mod tests {
         )
         .unwrap();
 
-        let mut evidence = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
+        let mut builder = <PkixEvidenceBuilder<'static, '_> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
             .unwrap();
-        let chain = [&intermediate];
-        let chain = carry_intermediate.then_some(&chain[..]);
-        evidence.sign(&ak_key, Some(&ak_cert), chain, None).unwrap();
+        let chain = if carry_intermediate { vec![intermediate.clone()] } else { Vec::new() };
+        builder.add_signer(AkSigner::from_certificate(ak_cert.clone(), chain).with_key(&ak_key)).unwrap();
+        let evidence = builder.sign().unwrap();
         let der = EvidenceFormat::encode(&evidence).unwrap();
         (SignedPkixEvidence::from_der(&der, None, None).unwrap(), root)
     }
@@ -610,25 +461,5 @@ mod tests {
         let (passed, reports) = verify_against(&evidence, &root);
         assert!(!passed);
         assert_eq!(reports[0].status, SignatureStatus::ValidButUntrusted);
-    }
-
-    #[test]
-    fn signers_with_different_subjects_fail() {
-        let (evidence, ca) = two_signer_evidence("CN=Attestation Key", "CN=Some Other Key");
-        let (passed, reports) = verify_against(&evidence, &ca);
-        assert!(!passed);
-        assert_eq!(reports[0].status, SignatureStatus::Ok);
-        assert_eq!(reports[1].status, SignatureStatus::SignerIdentityMismatch);
-    }
-
-    #[test]
-    fn signers_are_compared_by_rfc5280_matching_not_as_strings() {
-        // Different strings, same subject by RFC 5280 §7.1 (case folding, whitespace normalization),
-        // which is also the rule `sign()` applies.
-        let (evidence, ca) = two_signer_evidence("CN=Attestation Key", "CN=ATTESTATION   KEY");
-        let (passed, reports) = verify_against(&evidence, &ca);
-        assert_ne!(reports[0].signer, reports[1].signer, "the names differ as strings");
-        assert!(passed, "{reports:?}");
-        assert!(reports.iter().all(|report| report.status == SignatureStatus::Ok));
     }
 }

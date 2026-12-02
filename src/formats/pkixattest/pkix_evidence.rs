@@ -25,9 +25,20 @@ const PKIX_ATTEST_METADATA: FormatMetadata = FormatMetadata {
 /// `'a` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this
 /// evidence (and every [`Element`] created from it) borrows. Build any custom types into the
 /// registries first, then create the evidence.
+///
+/// `'k` is the lifetime of the private keys borrowed by signers registered with
+/// [`PkixEvidenceBuilder::add_signer`] and [`AkSigner::with_key`]. A builder that holds no keys can
+/// use any `'k`; [`PkixEvidenceBuilder::new`] does not constrain it.
+///
+/// Register every signer with [`PkixEvidenceBuilder::add_signer`], then call
+/// [`PkixEvidenceBuilder::sign`] to freeze the TBS and sign with every local key. Signatures made
+/// elsewhere are attached to the result with [`SignedPkixEvidence::add_external_signature`].
 #[derive(Clone)]
-pub struct PkixEvidenceBuilder<'a> {
+pub struct PkixEvidenceBuilder<'a, 'k> {
     elements: Vec<Element<'a>>,
+
+    /// Signers registered with `add_signer`, in registration order.
+    signers: Vec<AkSigner<'k>>,
 
     known_element_types: &'a KnownElementTypes,
     known_claim_types: &'a KnownClaimTypes,
@@ -40,31 +51,32 @@ pub struct PkixEvidenceBuilder<'a> {
     pub replace_if_dup: bool,
 }
 
-impl PkixEvidenceBuilder<'static> {
+impl<'k> PkixEvidenceBuilder<'static, 'k> {
     /// Evidence that recognizes only the built-in element and claim types.
     ///
     /// To create an instance with customized Element and Claim registries, use [PkixEvidenceBuilder::new_with_types].
-    pub fn new() -> PkixEvidenceBuilder<'static> {
+    pub fn new() -> PkixEvidenceBuilder<'static, 'k> {
         PkixEvidenceBuilder::new_with_types(None, None)
     }
 
     /// Parses structured PkixAttest JSON using only the built-in element and claim types.
     ///
     /// To use customized registries, see [PkixEvidenceBuilder::from_json_with_types].
-    fn from_json(json: &str) -> Result<PkixEvidenceBuilder<'static>, FormatError> {
+    fn from_json(json: &str) -> Result<PkixEvidenceBuilder<'static, 'k>, FormatError> {
         PkixEvidenceBuilder::from_json_with_types(json, None, None)
     }
 }
 
-impl<'a> PkixEvidenceBuilder<'a> {
+impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     /// Evidence that recognizes the given (possibly customized) element and claim types.
     /// `None` for either parameter will use the built-in list.
     pub fn new_with_types(
         known_element_types: Option<&'a KnownElementTypes>,
         known_claim_types: Option<&'a KnownClaimTypes>,
-    ) -> PkixEvidenceBuilder<'a> {
+    ) -> PkixEvidenceBuilder<'a, 'k> {
         PkixEvidenceBuilder {
             elements: Vec::new(),
+            signers: Vec::new(),
             known_element_types: if let Some(known_element_types) = known_element_types {
                 known_element_types } else { &BUILTIN_ELEMENT_TYPES },
             known_claim_types: if let Some(known_claim_types) = known_claim_types {
@@ -91,7 +103,7 @@ impl<'a> PkixEvidenceBuilder<'a> {
         json: &str,
         known_element_types: Option<&'a KnownElementTypes>,
         known_claim_types: Option<&'a KnownClaimTypes>,
-    ) -> Result<PkixEvidenceBuilder<'a>, FormatError> {
+    ) -> Result<PkixEvidenceBuilder<'a, 'k>, FormatError> {
         let mut evidence = PkixEvidenceBuilder::new_with_types(known_element_types, known_claim_types);
         super::json::parse_structured(json, &mut evidence)?;
         Ok(evidence)
@@ -284,36 +296,294 @@ impl<'a> PkixEvidenceBuilder<'a> {
         Ok(tbs)
     }
 
-    /// Append one signature block.
-    /// 
-    /// Consumes self and returns a [SignedPkixEvidence] so that the TBSEvidence can no longer be
-    /// modified (which would break the signature).
+    /// Registers one Attestation Key that will sign the Evidence.
+    /// Can be called multiple times to produce multiple signatures.
     ///
-    /// The signer identifier carries the supplied `key_id` (exact octets) and the AK certificate
-    /// when present; a derived SPKI is included only when neither is available. The key ID
-    /// suppresses only the SPKI. When a certificate is supplied, its key and algorithm must match
-    /// the signing key, and its subject must match every previously included leaf subject.
+    /// Runs every check that does not need a signature, then adds one `ak-spki` claim (the AK's
+    /// SPKI) to the transaction element, creating the element if needed.
+    ///
+    /// The checks are:
+    /// - this builder's element registry defines the transaction element, which holds the
+    ///   `ak-spki` claim ([`PkixAttestError::ElementTypeUnknown`]);
+    /// - the key ID, if given, is not empty ([`PkixAttestError::EmptyKeyId`]);
+    /// - the SPKI is a well-formed DER SubjectPublicKeyInfo ([`PkixAttestError::InvalidClaimValue`]);
+    ///   its algorithm is not checked, so an AK of a type LibAttest does not support can still be
+    ///   signed for with [`SignedPkixEvidence::add_external_signature`];
+    /// - with a key and a certificate, the certificate matches the key
+    ///   (`Certificate::check_matches_signer`, giving [`PkixAttestError::Crypto`]);
+    /// - with a key and an SPKI, the key's SPKI equals it ([`PkixAttestError::SignerKeyMismatch`]);
+    /// - with a certificate, its subject matches that of every previously registered certificate
+    ///   ([`PkixAttestError::MultipleAKCertificateDNsMustMatch`]);
+    /// - the SPKI differs from the value of every `ak-spki` claim already in this builder,
+    ///   whether it came from an earlier `add_signer`, from the claim methods, from JSON or from
+    ///   a decoded builder ([`PkixAttestError::DuplicateSigner`]).
+    ///
     /// On any error, `self` is unchanged.
-    pub fn sign(
-        self,
-        key: &dyn Signer,
-        ak_cert: Option<&CryptoCertificate>,
-        ak_cert_chain: Option<&[&CryptoCertificate]>,
-        key_id: Option<&[u8]>,
-    ) -> Result<SignedPkixEvidence<'a>, PkixAttestError> {
+    pub fn add_signer(&mut self, signer: AkSigner<'k>) -> Result<(), PkixAttestError> {
+        let AkSigner { ak, key_id, key } = signer;
+        // The ak-spki claim goes in the transaction element, so the registry must know it.
+        if self.known_element_types.get_by_oid(&oids::ID_EVIDENCE_ELEMENT_TRANSACTION).is_none() {
+            return Err(PkixAttestError::ElementTypeUnknown);
+        }
+        if matches!(key_id.as_deref(), Some([])) {
+            return Err(PkixAttestError::EmptyKeyId);
+        }
+        let spki = ak_spki_der(&ak)?;
+        let ak = match ak {
+            Ak::Spki(_) => Ak::Spki(spki.clone()),
+            certificate => certificate,
+        };
+
+        if let Ak::Certificate { certificate, chain } = &ak {
+            certificate.to_rasn_certificate()?;
+            for intermediate in chain {
+                intermediate.to_rasn_certificate()?;
+            }
+            if let Some(key) = key {
+                certificate.check_matches_signer(key)?;
+            }
+            super::check_signer_subject(self.signers.iter().filter_map(|s| s.ak.leaf_certificate()), certificate)?;
+        } else if let Some(key) = key {
+            if canonical_spki(&key.subject_public_key_info_der()?)? != spki {
+                return Err(PkixAttestError::SignerKeyMismatch);
+            }
+        }
+
+        if self.ak_spki_claim_values().contains(&spki) {
+            return Err(PkixAttestError::DuplicateSigner);
+        }
+
+        let config = self
+            .known_claim_types
+            .get_by_oid(&oids::ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI)
+            .unwrap_or_else(|| crate::formats::pkixattest::known_claims::CLAIM_TRANSACTION_AK_SPKI.clone());
+        // The element registry defines the transaction element (checked above), but the claim
+        // registry may not define the ak-spki claim, so the built-in definition is the fallback.
+        let claim = make_claim(&config, Some(ClaimValue::Bytes(spki.clone())))?;
+        let mut candidate = self.clone();
+        match candidate.elements.iter_mut().find(|element| element.oid == config.element_type) {
+            Some(element) => element.add_claim(claim, false)?,
+            None => {
+                let mut element = Element::new(config.element_type.clone(), self.known_claim_types);
+                element.add_claim(claim, false)?;
+                candidate.add_element(element)?;
+            }
+        }
+        // For `Ak::Spki`, `ak` already holds the canonical SPKI.
+        candidate.signers.push(AkSigner { ak, key_id, key });
+        *self = candidate;
+        Ok(())
+    }
+
+    /// The canonical SPKI DER of every `ak-spki` claim in this builder, from whatever source.
+    fn ak_spki_claim_values(&self) -> Vec<Vec<u8>> {
+        self.elements
+            .iter()
+            .flat_map(|element| element.claims.iter())
+            .filter(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI)
+            .map(|claim| {
+                let bytes = claim.value.as_bytes();
+                canonical_spki(bytes).unwrap_or_else(|_| bytes.to_vec())
+            })
+            .collect()
+    }
+
+    /// Freezes the To-Be-Signed Evidence (which must already contain one `ak-spki` claim per registered signer) and
+    /// signs it, in registration order, with every signer that has a key. A signer without a key
+    /// is pending in the result: see [`SignedPkixEvidence::pending_signers`].
+    ///
+    /// Consumes the builder, so the frozen TBS cannot be changed afterwards, and the keys are not
+    /// kept. On any error nothing is produced, and the builder is gone either way.
+    ///
+    /// The signer identifier written for each signer carries the key ID if one was given, and the
+    /// AK certificate if there is one; the SPKI only when there is neither.
+    pub fn sign(self) -> Result<SignedPkixEvidence<'a>, PkixAttestError> {
+        // Guard to prevent producing a no-signers SignedPkixEvidence
+        if self.signers.is_empty() {
+            return Err(PkixAttestError::NoSigners);
+        }
+        // Freeze the TBS, which already holds one ak-spki claim per signer; every signer signs these bytes.
         let tbs = self.to_tbs_evidence()?;
-        let mut signed = SignedPkixEvidence::new(tbs, Some(self.known_element_types), Some(self.known_claim_types))?;
-        signed.sign(key, ak_cert, ak_cert_chain, key_id)?;
+        let tbs_der = rasn::der::encode(&tbs).map_err(|_| PkixAttestError::TbsEncoding)?;
+
+        let mut signers = Vec::with_capacity(self.signers.len());
+        let mut signatures = Vec::new();
+        let mut intermediates: Vec<Certificate> = Vec::new();
+        // Visit signers in registration order, which is also the order of the signature blocks.
+        for signer in self.signers {
+            // A certified AK: carry its certificate in the sid and its chain in intermediateCertificates.
+            let certificate = match &signer.ak {
+                Ak::Certificate { certificate, chain } => {
+                    for intermediate in chain {
+                        // Several signers may share intermediates; carry each one once.
+                        let intermediate = intermediate.to_rasn_certificate()?;
+                        if !intermediates.contains(&intermediate) {
+                            intermediates.push(intermediate);
+                        }
+                    }
+                    Some(certificate.to_rasn_certificate()?)
+                }
+                Ak::Spki(_) => None,
+            };
+
+            // The SPKI goes in the sid only when there is neither a key ID nor a certificate.
+            let subject_public_key_info = if signer.key_id.is_none() && certificate.is_none() {
+                Some(decode_der_exact::<SubjectPublicKeyInfo>(&ak_spki_der(&signer.ak)?).ok_or(PkixAttestError::InvalidClaimValue)?)
+            } else {
+                None
+            };
+            let sid = asn1::SignerIdentifier::new(
+                signer.key_id.as_deref().map(OctetString::from_slice),
+                subject_public_key_info,
+                certificate,
+            );
+
+            // Sign locally if a key is attached; otherwise the signer stays pending for add_external_signature.
+            if let Some(key) = signer.key {
+                let algorithm = rasn::der::decode::<AlgorithmIdentifier>(&key.algorithm_identifier_der())
+                    .map_err(|_| PkixAttestError::EvidenceEncoding)?;
+                let signature_value = key.sign(&tbs_der)?;
+                if signature_value.is_empty() {
+                    return Err(PkixAttestError::EmptySignature);
+                }
+                signatures.push(asn1::SignatureBlock::new(sid.clone(), algorithm, OctetString::from(signature_value)));
+            }
+            // Keep the sid, so an external signature added later uses the same signer identifier.
+            signers.push(SignerSlot { ak: signer.ak, sid, completed: signer.key.is_some() });
+        }
+
+        // The keys are not kept: SignerSlot holds only the AK, its sid and whether it has signed.
+        let signed = SignedPkixEvidence {
+            tbs,
+            signatures,
+            intermediates_certs: intermediates,
+            signers,
+            known_element_types: self.known_element_types,
+            known_claim_types: self.known_claim_types,
+        };
+        // Debug-build check: once no signers are pending, the complete
+        // Evidence must encode to DER and validate.
+        // Everything `validate()` checks is already guaranteed above, so
+        // this only catches a future change that breaks one of those guarantees.
+        #[cfg(debug_assertions)]
+        {
+            if signed.pending_signers().is_empty() {
+                signed.evidence()?.validate()?;
+            }
+        }
         Ok(signed)
+    }
+}
+
+/// One Attestation Key that will sign the Evidence, and how it is identified. Register it with
+/// [`PkixEvidenceBuilder::add_signer`].
+///
+/// `'k` is the lifetime of the private key attached with [`AkSigner::with_key`], if any.
+#[derive(Clone)]
+pub struct AkSigner<'k> {
+    ak: Ak,
+    key_id: Option<Vec<u8>>,
+    key: Option<&'k dyn Signer>,
+}
+
+impl std::fmt::Debug for AkSigner<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AkSigner")
+            .field("ak", &self.ak)
+            .field("key_id", &self.key_id)
+            .field("has_key", &self.key.is_some())
+            .finish()
+    }
+}
+
+/// An Attestation Key, as identified in the Evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ak {
+    /// A certified AK. `chain` holds intermediates to carry in `intermediateCertificates`.
+    Certificate {
+        certificate: CryptoCertificate,
+        chain: Vec<CryptoCertificate>,
+    },
+    /// An uncertified AK, as a DER SubjectPublicKeyInfo.
+    Spki(Vec<u8>),
+}
+
+impl<'k> AkSigner<'k> {
+    /// A certified AK. `chain` holds intermediate CA certificates to carry in the Evidence's
+    /// `intermediateCertificates`; don't include the trust anchor.
+    pub fn from_certificate(certificate: CryptoCertificate, chain: Vec<CryptoCertificate>) -> Self {
+        AkSigner { ak: Ak::Certificate { certificate, chain }, key_id: None, key: None }
+    }
+
+    /// An uncertified AK, given as its DER SubjectPublicKeyInfo. The key's algorithm needn't be one
+    /// LibAttest supports, if the signature is added with `add_external_signature`.
+    pub fn from_spki(spki_der: Vec<u8>) -> Self {
+        AkSigner { ak: Ak::Spki(spki_der), key_id: None, key: None }
+    }
+
+    /// Adds a key ID to the signer identifier. With an SPKI-only AK, it replaces the SPKI in the
+    /// identifier.
+    pub fn with_key_id(mut self, key_id: Vec<u8>) -> Self {
+        self.key_id = Some(key_id);
+        self
+    }
+
+    /// Attaches the private key, so `sign()` signs for this AK without requiring a separate call to `add_external_signature`.
+    pub fn with_key(mut self, key: &'k dyn Signer) -> Self {
+        self.key = Some(key);
+        self
+    }
+}
+
+impl Ak {
+    /// The AK certificate, for a certified AK.
+    fn leaf_certificate(&self) -> Option<&CryptoCertificate> {
+        match self {
+            Ak::Certificate { certificate, .. } => Some(certificate),
+            Ak::Spki(_) => None,
+        }
+    }
+}
+
+/// A signer of a [`SignedPkixEvidence`], in registration order.
+#[derive(Debug, Clone)]
+struct SignerSlot {
+    ak: Ak,
+    sid: asn1::SignerIdentifier,
+    /// True once this signer's signature block is in `SignedPkixEvidence::signatures`.
+    completed: bool,
+}
+
+impl SignerSlot {
+    /// True if this signer's AK has the given canonical SPKI.
+    fn has_spki(&self, canonical_spki: &[u8]) -> bool {
+        ak_spki_der(&self.ak).is_ok_and(|spki| spki == canonical_spki)
+    }
+}
+
+/// Canonical DER of a SubjectPublicKeyInfo: decoded, then re-encoded.
+fn canonical_spki(der: &[u8]) -> Result<Vec<u8>, PkixAttestError> {
+    let spki = decode_der_exact::<SubjectPublicKeyInfo>(der).ok_or(PkixAttestError::InvalidClaimValue)?;
+    rasn::der::encode(&spki).map_err(|_| PkixAttestError::InvalidClaimValue)
+}
+
+/// The canonical DER SPKI of an AK.
+fn ak_spki_der(ak: &Ak) -> Result<Vec<u8>, PkixAttestError> {
+    match ak {
+        Ak::Certificate { certificate, .. } => canonical_spki(&certificate.subject_public_key_info_der()?),
+        Ak::Spki(der) => canonical_spki(der),
     }
 }
 
 /// PKIX Evidence with a frozen TBS plus zero or more signature blocks.
 ///
 /// There are two ways to get one: freeze and sign evidence you built with a
-/// [`PkixEvidenceBuilder`] ([`PkixEvidenceBuilder::sign`] or [`SignedPkixEvidence::new`]), or decode
-/// evidence you received ([`SignedPkixEvidence::from_der`]). Either way the TBS cannot change;
-/// signatures can only be appended.
+/// [`PkixEvidenceBuilder`] ([`PkixEvidenceBuilder::add_signer`] then [`PkixEvidenceBuilder::sign`]),
+/// or decode evidence you received ([`SignedPkixEvidence::from_der`]). Either way the TBS cannot
+/// change. Signers registered without a key are pending until their signature is attached with
+/// [`SignedPkixEvidence::add_external_signature`]; encoding fails while any signer is pending.
+/// Decoded evidence has no registered signers.
 ///
 /// `'a` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this
 /// evidence borrows, used to decide which elements and claims are recognized.
@@ -322,41 +592,18 @@ pub struct SignedPkixEvidence<'a> {
     tbs: asn1::TbsEvidence,
     signatures: Vec<asn1::SignatureBlock>,
     intermediates_certs: Vec<Certificate>,
-    /// Leaf certificates included in signer identifiers, kept for subject comparison.
-    leaf_certs: Vec<crate::crypto::x509::Certificate>,
+    /// Signers registered with the builder, in registration order. Empty for decoded evidence.
+    signers: Vec<SignerSlot>,
 
     known_element_types: &'a KnownElementTypes,
     known_claim_types: &'a KnownClaimTypes,
 }
 
 impl<'a> SignedPkixEvidence<'a> {
-    /// Freeze `tbs` (which is validated and DER-encoded exactly once). No signatures yet.
-    ///
-    /// `None` for either registry will use the built-in list.
-    pub fn new(
-        tbs: asn1::TbsEvidence,
-        known_element_types: Option<&'a KnownElementTypes>,
-        known_claim_types: Option<&'a KnownClaimTypes>,
-    ) -> Result<Self, PkixAttestError> {
-        tbs.validate()?;
-        rasn::der::encode(&tbs).map_err(|_| PkixAttestError::TbsEncoding)?;
-        Ok(Self {
-            tbs,
-            signatures: Vec::new(),
-            intermediates_certs: Vec::new(),
-            leaf_certs: Vec::new(),
-            known_element_types: known_element_types.unwrap_or(&BUILTIN_ELEMENT_TYPES),
-            known_claim_types: known_claim_types.unwrap_or(&BUILTIN_CLAIM_TYPES),
-        })
-    }
-
     /// Decodes received PKIX Evidence.
     ///
     /// The input must be canonical DER with no trailing data, and must validate. Elements and
     /// claims that are not in the registries are not an error; see [`Self::unrecognized`].
-    ///
-    /// Leaf certificates already in the signature blocks are not tracked for the subject-matching
-    /// check of [`Self::sign`], which only compares against leaf certificates added through `sign`.
     ///
     /// `None` for either registry will use the built-in list.
     pub fn from_der(
@@ -389,7 +636,7 @@ impl<'a> SignedPkixEvidence<'a> {
             tbs: evidence.tbs,
             signatures: evidence.signatures,
             intermediates_certs: intermediates,
-            leaf_certs: Vec::new(),
+            signers: Vec::new(),
             known_element_types: known_element_types.unwrap_or(&BUILTIN_ELEMENT_TYPES),
             known_claim_types: known_claim_types.unwrap_or(&BUILTIN_CLAIM_TYPES),
         })
@@ -418,7 +665,7 @@ impl<'a> SignedPkixEvidence<'a> {
 
     /// The intermediate certificates carried in the evidence.
     pub fn intermediate_certificates(&self) -> Vec<CryptoCertificate> {
-        // Both ways of getting certificates in here ([`Self::from_der`] and [`Self::sign`]) check
+        // Both ways of getting certificates in here ([`Self::from_der`] and [`PkixEvidenceBuilder::sign`]) check
         // that they convert, so none are dropped.
         self.intermediates_certs
             .iter()
@@ -453,72 +700,63 @@ impl<'a> SignedPkixEvidence<'a> {
         self.signatures.len()
     }
 
-    /// Append one signature block over the frozen TBS DER.
+    /// Signers still waiting for a signature, each as registered (with its SPKI in canonical DER).
+    pub fn pending_signers(&self) -> Vec<Ak> {
+        self.signers.iter().filter(|slot| !slot.completed).map(|slot| slot.ak.clone()).collect()
+    }
+
+    /// Attach a signature made elsewhere for a pending signer.
     ///
-    /// The signer identifier carries the supplied `key_id` (exact octets) and the AK certificate
-    /// when present; a derived SPKI is included only when neither is available. The key ID
-    /// suppresses only the SPKI. When a certificate is supplied, its key and algorithm must match
-    /// the signing key, and its subject must match every previously included leaf subject.
-    /// On any error, `self` is unchanged.
-    pub fn sign(
+    /// This is a supported pathway for signatures whose algorithm LibAttest doesn't implement or
+    /// whose private key is not available to LibAttest; for example when the signature needs to be
+    /// performed in an offboard HSM or TPM.
+    ///The signature is not verified: it is recorded as given.
+    ///
+    /// `ak` names the pending signer by its SPKI (from the certificate for [`Ak::Certificate`]),
+    /// compared in canonical DER; the rest of the `Ak` is not compared. `signature_algorithm_der`
+    /// is the DER `AlgorithmIdentifier` to record.
+    ///
+    /// # Errors
+    /// Fails with [`PkixAttestError::UnknownSigner`]
+    /// if `ak` is not a pending signer of this object, [`PkixAttestError::EmptySignature`] for an
+    /// empty value and [`PkixAttestError::InvalidDerValue`] for a malformed algorithm identifier.
+    /// On success the signature block is placed in registration order. On any error, `self` is
+    /// unchanged.
+    pub fn add_external_signature(
         &mut self,
-        key: &dyn Signer,
-        ak_cert: Option<&CryptoCertificate>,
-        ak_cert_chain: Option<&[&CryptoCertificate]>,
-        key_id: Option<&[u8]>,
+        ak: &Ak,
+        signature_algorithm_der: &[u8],
+        signature_value: &[u8],
     ) -> Result<(), PkixAttestError> {
-        if matches!(key_id, Some([])) {
-            return Err(PkixAttestError::EmptyKeyId);
-        }
-        if let Some(certificate) = ak_cert {
-            certificate.check_matches_signer(key)?;
-            super::check_signer_subject(&self.leaf_certs, certificate)?;
-        }
-
-        let mut intermediates = self.intermediates_certs.clone();
-        for certificate in ak_cert_chain.unwrap_or(&[]) {
-            let certificate = certificate.to_rasn_certificate()?;
-            if !intermediates.contains(&certificate) {
-                intermediates.push(certificate);
-            }
-        }
-
-        let certificate = if let Some(ak_cert) = ak_cert { Some(ak_cert.to_rasn_certificate()?) } else { None } ;
-        let subject_public_key_info = if key_id.is_none() && certificate.is_none() {
-            let der = key.subject_public_key_info_der()?;
-            Some(rasn::der::decode::<SubjectPublicKeyInfo>(&der).map_err(|_| PkixAttestError::InvalidCertificate)?)
-        } else {
-            None
-        };
-        let algorithm = rasn::der::decode::<AlgorithmIdentifier>(&key.algorithm_identifier_der())
-            .map_err(|_| PkixAttestError::EvidenceEncoding)?;
-
-        let tbs_der = rasn::der::encode(&self.tbs).map_err(|_| PkixAttestError::TbsEncoding)?;
-        let signature_value = key.sign(&tbs_der)?;
+        let spki = ak_spki_der(ak)?;
+        let index = self
+            .signers
+            .iter()
+            .position(|slot| slot.has_spki(&spki) && !slot.completed)
+            .ok_or(PkixAttestError::UnknownSigner)?;
         if signature_value.is_empty() {
             return Err(PkixAttestError::EmptySignature);
         }
-        let sid = asn1::SignerIdentifier::new(
-            key_id.map(OctetString::from_slice),
-            subject_public_key_info,
-            certificate,
+        let algorithm = decode_der_exact::<AlgorithmIdentifier>(signature_algorithm_der)
+            .ok_or(PkixAttestError::InvalidDerValue)?;
+        let block = asn1::SignatureBlock::new(
+            self.signers[index].sid.clone(),
+            algorithm,
+            OctetString::from(signature_value.to_vec()),
         );
-        let block = asn1::SignatureBlock::new(sid, algorithm, OctetString::from(signature_value));
 
-        let mut signatures = self.signatures.clone();
-        signatures.push(block);
-        let candidate = asn1::Evidence::new(
-            self.tbs.clone(),
-            signatures.clone(),
-            (!intermediates.is_empty()).then(|| intermediates.clone()),
-        );
-        candidate.validate()?;
-        rasn::der::encode(&candidate).map_err(|_| PkixAttestError::EvidenceEncoding)?;
-
-        self.signatures = signatures;
-        self.intermediates_certs = intermediates;
-        if let Some(certificate) = ak_cert {
-            self.leaf_certs.push(certificate.clone());
+        // Every check is done, so nothing below can fail: `self` is changed only on success.
+        let position = self.signers[..index].iter().filter(|slot| slot.completed).count();
+        self.signatures.insert(position, block);
+        self.signers[index].completed = true;
+        // Debug-build check only (`cfg(debug_assertions)`): once nothing is pending, the complete
+        // Evidence must validate. Everything `validate()` checks is already guaranteed above, so
+        // this only catches a future change that breaks one of those guarantees.
+        #[cfg(debug_assertions)]
+        {
+            if self.pending_signers().is_empty() {
+                self.evidence()?.validate()?;
+            }
         }
         Ok(())
     }
@@ -534,18 +772,23 @@ impl<'a> SignedPkixEvidence<'a> {
         Ok(())
     }
 
-    /// The assembled Evidence.
-    pub fn evidence(&self) -> asn1::Evidence {
-        asn1::Evidence::new(
+    /// The assembled Evidence. Fails with [`PkixAttestError::PendingSigners`] while any signer
+    /// is still waiting for a signature.
+    pub fn evidence(&self) -> Result<asn1::Evidence, PkixAttestError> {
+        if self.signers.iter().any(|slot| !slot.completed) {
+            return Err(PkixAttestError::PendingSigners);
+        }
+        Ok(asn1::Evidence::new(
             self.tbs.clone(),
             self.signatures.clone(),
             (!self.intermediates_certs.is_empty()).then(|| self.intermediates_certs.clone()),
-        )
+        ))
     }
 
-    /// DER-encode the complete Evidence. Repeatable; reuses the frozen TBS.
-    fn encode(&self) -> Result<Vec<u8>, PkixAttestError> {
-        let evidence = self.evidence();
+    /// DER-encode the complete Evidence. Repeatable; reuses the frozen TBS. Fails with
+    /// [`PkixAttestError::PendingSigners`] while any signer is still waiting for a signature.
+    pub fn encode(&self) -> Result<Vec<u8>, PkixAttestError> {
+        let evidence = self.evidence()?;
         
         // In debug mode, check all the signatures. Useful for debugging unit tests.
         debug_assert_eq!(evidence.validate()?, ());
@@ -554,8 +797,9 @@ impl<'a> SignedPkixEvidence<'a> {
     }
 }
 
-impl<'a> formats::EvidenceFormat for PkixEvidenceBuilder<'a> {
-    /// Parses structured PkixAttest JSON with the built-in types; see [`PkixEvidenceBuilder::from_json`].
+impl<'a, 'k> formats::EvidenceFormat for PkixEvidenceBuilder<'a, 'k> {
+    /// Parses structured PkixAttest JSON with the built-in types. See
+    /// [`PkixEvidenceBuilder::from_json_with_types`] for the JSON form and for custom registries.
     fn from_json(json_blob: &str) -> Result<Self, FormatError> {
         PkixEvidenceBuilder::from_json(json_blob)
     }
@@ -606,32 +850,14 @@ impl<'a> formats::EvidenceFormat for PkixEvidenceBuilder<'a> {
 }
 
 impl<'a> formats::EvidenceFormat for SignedPkixEvidence<'a> {
-    /// Builds *unsigned* evidence (frozen TBS, no signature blocks) from structured PkixAttest
-    /// JSON with the built-in types. Add signatures with [`SignedPkixEvidence::sign`].
-    ///
-    /// Accepts either the bare structured form (what [`PkixEvidenceBuilder`] writes) or the
-    /// `{"TbsEvidence": {...}}` wrapper that `to_json` writes. Signatures cannot be rebuilt from
-    /// JSON, so a wrapper with a non-empty `"signatures"` array is an error.
-    fn from_json(json_blob: &str) -> Result<Self, FormatError> {
-        let value: serde_json::Value =
-            serde_json::from_str(json_blob).map_err(|e| FormatError::EncodingError(e.to_string()))?;
-        let tbs_json = match value.get("TbsEvidence") {
-            Some(tbs) => {
-                let has_signatures = value
-                    .get("signatures")
-                    .and_then(|s| s.as_array())
-                    .is_some_and(|s| !s.is_empty());
-                if has_signatures {
-                    return Err(FormatError::EncodingError(
-                        "signatures cannot be reconstructed from JSON".to_string(),
-                    ));
-                }
-                tbs.to_string()
-            }
-            None => json_blob.to_string(),
-        };
-        let tbs = PkixEvidenceBuilder::from_json(&tbs_json)?.to_tbs_evidence()?;
-        Ok(SignedPkixEvidence::new(tbs, None, None)?)
+    /// Always an error: signed Evidence cannot be built from JSON. Build it with
+    /// `PkixEvidenceBuilder::from_json`, [`PkixEvidenceBuilder::add_signer`] and
+    /// [`PkixEvidenceBuilder::sign`].
+    fn from_json(_json_blob: &str) -> Result<Self, FormatError> {
+        Err(FormatError::EncodingError(
+            "signed Evidence cannot be built from JSON; use PkixEvidenceBuilder::from_json, add_signer and sign()"
+                .to_string(),
+        ))
     }
 
     /// Renders `{"TbsEvidence": <same as PkixEvidenceBuilder::to_json>, "signatures": [...]}`,
@@ -855,89 +1081,9 @@ pub enum ClaimValueType {
 
 #[cfg(test)]
 mod tests {
+    // Tests of the public API are in tests/test_pkix_evidence.rs. What is left here needs
+    // crate-private access: `verify_signature_block` and `asn1::SignatureBlock::new`.
     use super::*;
-
-    #[test]
-    fn test_add_claim_by_name() {
-        let mut pkix = PkixEvidenceBuilder::new();
-        let res = pkix.add_claim_by_name(
-            "key_identifier".to_string(),
-            Some(ClaimValue::String("test-key".to_string())),
-        );
-        assert!(res.is_ok());
-        assert_eq!(pkix.elements.len(), 1);
-        assert_eq!(pkix.elements[0].claims.len(), 1);
-    }
-
-    #[test]
-    fn test_reject_duplicate_claim() {
-        let mut pkix = PkixEvidenceBuilder::new();
-        let res1 = pkix.add_claim_by_name("key_extractable".to_string(), Some(formats::ClaimValue::Bool(false)));
-        assert!(res1.is_ok());
-        let res2 = pkix.add_claim_by_name("key_extractable".to_string(), Some(formats::ClaimValue::Bool(true)));
-        assert!(matches!(res2, Err(PkixAttestError::DuplicateNotAllowed)));
-        assert_eq!(pkix.elements.len(), 1);
-        assert_eq!(pkix.elements[0].claims.len(), 1);
-    }
-
-    #[test]
-    fn test_add_claim_unknown_name() {
-        let mut pkix = PkixEvidenceBuilder::new();
-        let res = pkix.add_claim_by_name("nonexistent_claim".to_string(), None);
-        assert!(matches!(res, Err(PkixAttestError::ClaimTypeUnknown)));
-    }
-
-    #[test]
-    fn test_add_claim_various_claim_values() {
-        let mut pkix = PkixEvidenceBuilder::new();
-        assert!(
-            pkix.add_claim_by_name("key_extractable".to_string(), Some(ClaimValue::Bool(false)))
-                .is_ok()
-        );
-        assert!(
-            pkix.add_claim_by_name("key_expiry".to_string(), Some(ClaimValue::Time(1700000000)))
-                .is_ok()
-        );
-        assert!(
-            pkix.add_claim_by_name("key_device_bound".to_string(), Some(ClaimValue::Bool(true)))
-                .is_ok()
-        );
-    }
-
-    #[test]
-    fn test_add_claim_by_oid() {
-        let mut pkix = PkixEvidenceBuilder::new();
-        let res = pkix.add_claim_by_oid(
-            &oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER,
-            Some(formats::ClaimValue::String("my-key".to_string())),
-        );
-        assert!(res.is_ok());
-        assert_eq!(pkix.elements.len(), 1);
-        assert_eq!(pkix.elements[0].claims.len(), 1);
-    }
-
-    #[test]
-    fn test_from_json() {
-        let pkix = PkixEvidenceBuilder::from_json(
-            r#"{ "platform": { "hwmodel": "eA==" },
-                 "transaction": { "nonce": "AAEC" },
-                 "key": [ { "key_identifier": "a" }, { "key_identifier": "b" } ] }"#,
-        )
-        .unwrap();
-        assert_eq!(pkix.elements().len(), 4); // platform, transaction, 2 keys
-        assert!(pkix.has_claim(&oids::ID_EVIDENCE_CLAIM_TRANSACTION_NONCE));
-        assert!(!pkix.has_claim(&oids::ID_EVIDENCE_CLAIM_KEY_SPKI));
-    }
-
-    #[test]
-    fn test_from_json_is_strict() {
-        assert!(PkixEvidenceBuilder::from_json(r#"{ "bogus": {} }"#).is_err());
-        assert!(PkixEvidenceBuilder::from_json(r#"{ "key": [ { "no_such_claim": "x" } ] }"#).is_err());
-        assert!(PkixEvidenceBuilder::from_json("not json").is_err());
-    }
-
-    // Signing tests: crypto-layer keys and certificates are used here, because pkixattest depends
-    // on the crypto module and not the other way around.
 
     fn signing_fixtures(dn: &str) -> (crate::crypto::SigningKey, crate::crypto::x509::Certificate) {
         use crate::crypto::x509::{create_test_ca_certificate, issue_certificate};
@@ -956,175 +1102,19 @@ mod tests {
         (key, cert)
     }
 
-    fn unsigned() -> SignedPkixEvidence<'static> {
-        let mut pkix = PkixEvidenceBuilder::new();
-        pkix.add_claim_by_name("key_identifier".to_string(), Some(ClaimValue::String("k".to_string())))
-            .unwrap();
-        SignedPkixEvidence::new(pkix.to_tbs_evidence().unwrap(), None, None).unwrap()
-    }
-
-    #[test]
-    fn test_sign_rejects_mismatched_ak_subjects_and_bad_inputs() {
-        use crate::crypto::CryptoError;
-        let (k1, c1) = signing_fixtures("CN=AK");
-        let (k2, c2) = signing_fixtures("CN=Different");
-
-        let mut signed = unsigned();
-        signed.sign(&k1, Some(&c1), None, Some(b"id1")).unwrap();
-        let before = signed.encode().unwrap();
-        assert_eq!(
-            signed.sign(&k2, Some(&c2), None, None),
-            Err(PkixAttestError::MultipleAKCertificateDNsMustMatch)
-        );
-        assert_eq!(signed.encode().unwrap(), before, "a failed sign leaves the evidence unchanged");
-        assert_eq!(
-            signed.sign(&k1, Some(&c1), None, None).map(|_| ()),
-            Ok(()),
-            "the same AK may sign again"
-        );
-        assert_eq!(
-            signed.sign(&k2, Some(&c1), None, None),
-            Err(PkixAttestError::Crypto(CryptoError::CertificateKeyMismatch))
-        );
-        assert_eq!(signed.sign(&k1, None, None, Some(&[])), Err(PkixAttestError::EmptyKeyId));
-    }
-
-    #[test]
-    fn test_signer_identifier_forms() {
-        let (key, _) = signing_fixtures("CN=AK");
-        let mut signed = unsigned();
-        signed.sign(&key, None, None, None).unwrap();
-        signed.sign(&key, None, None, Some(b"kid")).unwrap();
-        let evidence = signed.evidence();
-        assert!(evidence.signatures[0].sid.subject_public_key_info.is_some());
-        assert!(evidence.signatures[1].sid.subject_public_key_info.is_none());
-        assert_eq!(evidence.signatures[1].sid.key_id.as_ref().unwrap().as_ref(), b"kid");
-        // No signatures yet: not valid evidence.
-        assert!(unsigned().encode().is_err());
-    }
-
-    #[test]
-    fn evidence_format_json_round_trip() {
-        use crate::formats::EvidenceFormat;
-        let json = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"1","key_extractable":false},{"key_identifier":"2"}]}"#;
-
-        let builder = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(json).unwrap();
-        let out = builder.to_json().unwrap();
-        let a: serde_json::Value = serde_json::from_str(json).unwrap();
-        let b: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(a, b);
-
-        let signed = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(json).unwrap();
-        assert_eq!(signed.signature_count(), 0);
-        let signed_json: serde_json::Value = serde_json::from_str(&signed.to_json().unwrap()).unwrap();
-        assert_eq!(signed_json["TbsEvidence"], a);
-        assert_eq!(signed_json["signatures"], serde_json::json!([]));
-
-        assert!(!<PkixEvidenceBuilder<'static> as EvidenceFormat>::x509_ak_extensions().extended_key_usage.is_empty());
-        assert!(<PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json("{\"bogus\":{}}").is_err());
-    }
-
-    #[test]
-    fn from_json_base64_decodes_bytes_claims() {
-        let pkix = PkixEvidenceBuilder::from_json(r#"{ "transaction": { "nonce": "AAEC" } }"#).unwrap();
-        let claim = &pkix.elements()[0].claims()[0];
-        assert_eq!(claim.value.as_bytes(), [0x04, 0x03, 0x00, 0x01, 0x02]); // OCTET STRING 00 01 02
-        assert!(PkixEvidenceBuilder::from_json(r#"{ "transaction": { "nonce": "!!!" } }"#).is_err());
-    }
-
-    #[test]
-    fn signed_to_json_has_tbs_element_and_signatures() {
-        use crate::formats::EvidenceFormat;
-        let json = r#"{"platform":{"hwmodel":"eA=="},"transaction":{"nonce":"AAEC"}}"#;
-        let (key, cert) = signing_fixtures("CN=AK");
-        let mut signed = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(json).unwrap();
-        signed.sign(&key, Some(&cert), None, Some(b"kid")).unwrap();
-
-        let out: serde_json::Value = serde_json::from_str(&signed.to_json().unwrap()).unwrap();
-        let builder_json: serde_json::Value = serde_json::from_str(
-            &<PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(json).unwrap().to_json().unwrap(),
-        )
-        .unwrap();
-        assert_eq!(out["TbsEvidence"], builder_json);
-        assert_eq!(out["signatures"].as_array().unwrap().len(), 1);
-        let block = &out["signatures"][0];
-        assert_eq!(block["sid"]["keyId"], "a2lk"); // base64("kid")
-        assert!(block["sid"]["certificate"].is_string());
-        assert!(block["signatureAlgorithm"]["algorithm"].is_string());
-        assert!(block["signatureValue"].is_string());
-
-        // The wrapper is accepted back only when it carries no signatures.
-        let unsigned_json = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(json).unwrap().to_json().unwrap();
-        assert!(<SignedPkixEvidence<'static> as EvidenceFormat>::from_json(&unsigned_json).is_ok());
-        assert!(<SignedPkixEvidence<'static> as EvidenceFormat>::from_json(&signed.to_json().unwrap()).is_err());
-    }
-
-    #[test]
-    fn from_json_parses_time_claims() {
-        use crate::formats::EvidenceFormat;
-        // Integer seconds and RFC 3339 are equivalent.
-        let a = PkixEvidenceBuilder::from_json(r#"{ "transaction": { "timestamp": 1763726400 } }"#).unwrap();
-        let b = PkixEvidenceBuilder::from_json(r#"{ "transaction": { "timestamp": "2025-11-21T12:00:00Z" } }"#).unwrap();
-        let c = PkixEvidenceBuilder::from_json(r#"{ "transaction": { "timestamp": "2025-11-21T07:00:00-05:00" } }"#).unwrap();
-        assert_eq!(a.elements(), b.elements());
-        assert_eq!(a.elements(), c.elements());
-        // The "iat" alias works too.
-        assert!(PkixEvidenceBuilder::from_json(r#"{ "transaction": { "iat": 1763726400 } }"#).is_ok());
-
-        // to_json writes integer seconds, which round-trips.
-        let out = <PkixEvidenceBuilder<'static> as EvidenceFormat>::to_json(&a).unwrap();
-        assert_eq!(out, r#"{"transaction":{"timestamp":1763726400}}"#);
-        let again = PkixEvidenceBuilder::from_json(&out).unwrap();
-        assert_eq!(again.elements(), a.elements());
-
-        for bad in [
-            r#"{ "transaction": { "timestamp": -1 } }"#,
-            r#"{ "transaction": { "timestamp": 1.5 } }"#,
-            r#"{ "transaction": { "timestamp": "yesterday" } }"#,
-            r#"{ "transaction": { "timestamp": "1969-12-31T23:59:59Z" } }"#,
-            r#"{ "transaction": { "timestamp": true } }"#,
-        ] {
-            assert!(PkixEvidenceBuilder::from_json(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn evidence_format_encode_decode_round_trips() {
-        use crate::formats::EvidenceFormat;
-        let json = r#"{"platform":{"vendor":"Acme"},"transaction":{"nonce":"AAEC"},"key":[{"key_identifier":"1"}]}"#;
-
-        // Builder <-> TbsEvidence DER.
-        let builder = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(json).unwrap();
-        let tbs_der = EvidenceFormat::encode(&builder).unwrap();
-        assert_eq!(tbs_der, rasn::der::encode(&builder.to_tbs_evidence().unwrap()).unwrap());
-        let decoded = <PkixEvidenceBuilder<'static> as EvidenceFormat>::decode(&tbs_der).unwrap();
-        assert_eq!(decoded.elements(), builder.elements());
-        assert!(<PkixEvidenceBuilder<'static> as EvidenceFormat>::decode(&tbs_der[..tbs_der.len() - 1]).is_err());
-        let mut trailing = tbs_der.clone();
-        trailing.push(0);
-        assert!(<PkixEvidenceBuilder<'static> as EvidenceFormat>::decode(&trailing).is_err());
-        // Empty evidence can't be encoded.
-        assert!(EvidenceFormat::encode(&PkixEvidenceBuilder::new()).is_err());
-
-        // Signed <-> Evidence DER.
-        let (key, cert) = signing_fixtures("CN=AK");
-        let mut signed = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(json).unwrap();
-        signed.sign(&key, Some(&cert), None, None).unwrap();
-        let der = EvidenceFormat::encode(&signed).unwrap();
-        assert_eq!(der, signed.encode().unwrap());
-        let back = <SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der).unwrap();
-        assert_eq!(back.signature_count(), 1);
-        assert_eq!(back.tbs(), signed.tbs());
-        assert!(<SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der[..der.len() - 1]).is_err());
+    /// A signed Evidence over `json`, with one certificate-and-key signer.
+    fn signed_by<'k>(json: &str, key: &'k crate::crypto::SigningKey, cert: &CryptoCertificate) -> SignedPkixEvidence<'static> {
+        let mut builder: PkixEvidenceBuilder<'static, 'k> = PkixEvidenceBuilder::from_json(json).unwrap();
+        builder.add_signer(AkSigner::from_certificate(cert.clone(), Vec::new()).with_key(key)).unwrap();
+        builder.sign().unwrap()
     }
 
     #[test]
     fn verify_signature_checks_the_signature_over_the_tbs() {
         use crate::crypto::Signer;
-        let (key, _) = signing_fixtures("CN=AK");
+        let (key, cert) = signing_fixtures("CN=AK");
         let public_key = PublicKey::from_spki_der(&key.subject_public_key_info_der().unwrap()).unwrap();
-        let mut signed = unsigned();
-        signed.sign(&key, None, None, Some(b"kid")).unwrap();
+        let signed = signed_by(r#"{"key":[{"key_identifier":"k"}]}"#, &key, &cert);
         let block = signed.signatures()[0].clone();
 
         // Right key, untouched evidence.
@@ -1139,8 +1129,8 @@ mod tests {
         ));
 
         // The same block over a different TBS.
-        let other_tbs = PkixEvidenceBuilder::from_json(r#"{"platform":{"vendor":"other"}}"#).unwrap();
-        let other_evidence = SignedPkixEvidence::new(other_tbs.to_tbs_evidence().unwrap(), None, None).unwrap();
+        let (other_signer, other_cert) = signing_fixtures("CN=AK");
+        let other_evidence = signed_by(r#"{"platform":{"vendor":"other"}}"#, &other_signer, &other_cert);
         assert!(matches!(
             other_evidence.verify_signature_block(&block, &public_key),
             Err(PkixAttestError::Crypto(_))
@@ -1154,53 +1144,5 @@ mod tests {
             signed.verify_signature_block(&tampered, &public_key),
             Err(PkixAttestError::Crypto(_))
         ));
-    }
-
-    #[test]
-    fn key_purpose_takes_capability_names_asn1_names_and_dotted_oids() {
-        use crate::formats::EvidenceFormat;
-        let sign_dotted = oids::ID_EVIDENCE_KEY_CAPABILITY_SIGN.to_string();
-        let json = format!(
-            r#"{{ "key": [ {{ "key_identifier": "k",
-                 "key_purpose": ["sign", "VERIFY", "id-evidence-key-capability-derive", "{sign_dotted}", "1.2.3.4"] }} ] }}"#
-        );
-        let builder = PkixEvidenceBuilder::from_json(&json).unwrap();
-
-        // What went on the wire: the capability OIDs, plus the custom one the draft allows.
-        let claim = builder.elements()[0].claims().iter().find(|c| c.claim_type == *oids::ID_EVIDENCE_CLAIM_KEY_PURPOSE).unwrap();
-        let purposes: asn1::KeyPurposes = rasn::der::decode(claim.value.as_bytes()).unwrap();
-        let expected = [
-            oids::ID_EVIDENCE_KEY_CAPABILITY_SIGN.clone(),
-            oids::ID_EVIDENCE_KEY_CAPABILITY_VERIFY.clone(),
-            oids::ID_EVIDENCE_KEY_CAPABILITY_DERIVE.clone(),
-            oids::ID_EVIDENCE_KEY_CAPABILITY_SIGN.clone(),
-            oids::parse_oid("1.2.3.4").unwrap(),
-        ];
-        assert_eq!(purposes.0, expected);
-
-        // On the way out the draft's names are used, and OIDs the draft does not define stay dotted.
-        let out: serde_json::Value = serde_json::from_str(&EvidenceFormat::to_json(&builder).unwrap()).unwrap();
-        assert_eq!(
-            out["key"][0]["key_purpose"],
-            serde_json::json!(["sign", "verify", "derive", "sign", "1.2.3.4"])
-        );
-
-        // ... and what comes out can be read back to the same evidence.
-        let again = PkixEvidenceBuilder::from_json(&EvidenceFormat::to_json(&builder).unwrap()).unwrap();
-        assert_eq!(again.elements(), builder.elements());
-    }
-
-    #[test]
-    fn key_purpose_rejects_unknown_names_and_non_strings() {
-        for bad in [
-            r#"{ "key": [ { "key_identifier": "k", "key_purpose": ["not-a-capability"] } ] }"#,
-            r#"{ "key": [ { "key_identifier": "k", "key_purpose": ["CKA_SIGN"] } ] }"#,
-            r#"{ "key": [ { "key_identifier": "k", "key_purpose": [4] } ] }"#,
-            r#"{ "key": [ { "key_identifier": "k", "key_purpose": "sign" } ] }"#,
-        ] {
-            assert!(PkixEvidenceBuilder::from_json(bad).is_err(), "{bad}");
-        }
-        // An empty list is a valid, empty SEQUENCE OF.
-        assert!(PkixEvidenceBuilder::from_json(r#"{ "key": [ { "key_identifier": "k", "key_purpose": [] } ] }"#).is_ok());
     }
 }

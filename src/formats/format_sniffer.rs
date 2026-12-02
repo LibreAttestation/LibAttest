@@ -13,7 +13,7 @@ pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<AttestationData<'static>> {
     if let Ok(evidence) = <SignedPkixEvidence<'static> as EvidenceFormat>::decode(&bytes) {
         return Some(AttestationData::SignedPkixEvidence(evidence));
     }
-    if let Ok(evidence) = <PkixEvidenceBuilder<'static> as EvidenceFormat>::decode(&bytes) {
+    if let Ok(evidence) = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&bytes) {
         return Some(AttestationData::PkixEvidence(evidence));
     }
     if let Ok(blob) = <PlainJsonBlob as EvidenceFormat>::decode(&bytes) {
@@ -34,7 +34,7 @@ pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationDat
         SupportedFormat::PkixAttest => match <SignedPkixEvidence<'static> as EvidenceFormat>::decode(bytes) {
             Ok(evidence) => Ok(AttestationData::SignedPkixEvidence(evidence)),
             // Report the signed-evidence error: it is the primary form, and the more informative.
-            Err(signed_error) => <PkixEvidenceBuilder<'static> as EvidenceFormat>::decode(bytes)
+            Err(signed_error) => <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(bytes)
                 .map(AttestationData::PkixEvidence)
                 .map_err(|_| signed_error),
         },
@@ -44,20 +44,23 @@ pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationDat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::{SigningAlg, SigningKey};
+    use crate::crypto::{Signer, SigningAlg, SigningKey};
+    use crate::formats::pkixattest::AkSigner;
 
     const JSON: &str = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"1"}]}"#;
 
     #[test]
     fn sniffs_each_supported_format() {
-        let builder = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(JSON).unwrap();
+        let builder = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json(JSON).unwrap();
         let tbs_der = EvidenceFormat::encode(&builder).unwrap();
         assert!(matches!(decode_with_sniffer(tbs_der), Some(AttestationData::PkixEvidence(_))));
 
-        let mut signed = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(JSON).unwrap();
-        signed
-            .sign(&SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap(), None, None, Some(b"kid"))
+        let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+        let mut builder = <PkixEvidenceBuilder<'static, '_> as EvidenceFormat>::from_json(JSON).unwrap();
+        builder
+            .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key_id(b"kid".to_vec()).with_key(&key))
             .unwrap();
+        let signed = builder.sign().unwrap();
         let evidence_der = EvidenceFormat::encode(&signed).unwrap();
         assert!(matches!(
             decode_with_sniffer(evidence_der),
@@ -70,12 +73,14 @@ mod tests {
 
     #[test]
     fn decode_as_accepts_only_the_requested_format() {
-        let builder = <PkixEvidenceBuilder<'static> as EvidenceFormat>::from_json(JSON).unwrap();
+        let builder = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json(JSON).unwrap();
         let tbs_der = EvidenceFormat::encode(&builder).unwrap();
-        let mut signed = <SignedPkixEvidence<'static> as EvidenceFormat>::from_json(JSON).unwrap();
-        signed
-            .sign(&SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap(), None, None, Some(b"kid"))
+        let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+        let mut builder = <PkixEvidenceBuilder<'static, '_> as EvidenceFormat>::from_json(JSON).unwrap();
+        builder
+            .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key_id(b"kid".to_vec()).with_key(&key))
             .unwrap();
+        let signed = builder.sign().unwrap();
         let evidence_der = EvidenceFormat::encode(&signed).unwrap();
         let blob = br#"{"claims":{"hwmodel":"m"},"signature":null}"#;
 

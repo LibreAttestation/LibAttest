@@ -393,13 +393,10 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     /// is pending in the result: see [`SignedPkixEvidence::pending_signers`].
     ///
     /// Consumes the builder, so the frozen TBS cannot be changed afterwards, and the keys are not
-    /// kept. If a key fails, the error is returned, nothing is produced, and the builder is gone.
+    /// kept. On any error nothing is produced, and the builder is gone either way.
     ///
     /// The signer identifier written for each signer carries the key ID if one was given, and the
     /// AK certificate if there is one; the SPKI only when there is neither.
-    ///
-    /// Fails with [`PkixAttestError::NoSigners`] if no signer is registered; unsigned output is the
-    /// job of [`PkixEvidenceBuilder::to_tbs_evidence`] or the `EvidenceFormat` encoding of the builder.
     pub fn sign(self) -> Result<SignedPkixEvidence<'a>, PkixAttestError> {
         // Guard to prevent producing a no-signers SignedPkixEvidence
         if self.signers.is_empty() {
@@ -708,31 +705,19 @@ impl<'a> SignedPkixEvidence<'a> {
         self.signers.iter().filter(|slot| !slot.completed).map(|slot| slot.ak.clone()).collect()
     }
 
-    /// The exact bytes that the signer with this AK SPKI must sign.
+    /// Attach a signature made elsewhere for a pending signer.
     ///
-    /// In this format every signer signs the TBS, so this is [`Self::tbs_der`]. It takes a signer
-    /// anyway so that a format whose signers sign different bytes can expose the same API. The
-    /// bytes are the message, not a hash. `ak_spki_der` is compared in canonical DER, so any
-    /// valid encoding of the registered SPKI names the signer. Fails with
-    /// [`PkixAttestError::UnknownSigner`] if no registered signer has this SPKI.
-    pub fn to_be_signed(&self, ak_spki_der: &[u8]) -> Result<Vec<u8>, PkixAttestError> {
-        let spki = canonical_spki(ak_spki_der)?;
-        if !self.signers.iter().any(|slot| slot.has_spki(&spki)) {
-            return Err(PkixAttestError::UnknownSigner);
-        }
-        self.tbs_der()
-    }
-
-    /// Attach a signature made elsewhere for the pending signer with this AK SPKI.
-    ///
-    /// This is a supported pathway for signatures whose algorithm LibAttest doesn't implement:
-    /// the AK's SPKI, `signature_algorithm_der` and `signature_value` are handled as bytes, so any
-    /// algorithm an external signer (such as an HSM) supports can be used. The signature is not
-    /// verified: it is recorded as given, and a broken value is for a Verifier to reject.
+    /// This is a supported pathway for signatures whose algorithm LibAttest doesn't implement or
+    /// whose private key is not available to LibAttest; for example when the signature needs to be
+    /// performed in an offboard HSM or TPM.
+    ///The signature is not verified: it is recorded as given.
     ///
     /// `ak` names the pending signer by its SPKI (from the certificate for [`Ak::Certificate`]),
     /// compared in canonical DER; the rest of the `Ak` is not compared. `signature_algorithm_der`
-    /// is the DER `AlgorithmIdentifier` to record. Fails with [`PkixAttestError::UnknownSigner`]
+    /// is the DER `AlgorithmIdentifier` to record.
+    ///
+    /// # Errors
+    /// Fails with [`PkixAttestError::UnknownSigner`]
     /// if `ak` is not a pending signer of this object, [`PkixAttestError::EmptySignature`] for an
     /// empty value and [`PkixAttestError::InvalidDerValue`] for a malformed algorithm identifier.
     /// On success the signature block is placed in registration order. On any error, `self` is

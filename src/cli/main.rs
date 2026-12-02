@@ -334,7 +334,7 @@ fn main() {
 
             let signing = attest_cmd::SigningOptions {
                 tbs_only: *tbs_only,
-                events: matches
+                opts: matches
                     .subcommand_matches("attest")
                     .map(signer_events)
                     .unwrap_or_default(),

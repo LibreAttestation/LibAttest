@@ -1,7 +1,7 @@
 use crate::{AvailableSims, OutputEncoding, hsm_sim};
 use attest::attester::Attester;
 use attest::formats;
-use attest::formats::{EvidenceFormat, FormatError};
+use attest::formats::EvidenceFormat;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use std::{
@@ -221,7 +221,7 @@ fn sign_pkix(attester: &mut Attester, opts: &SigningOptions) -> Result<Vec<u8>, 
             decode_hex_arg(k).map_err(|e| format!("signer {}: {e}", n + 1))?;
         }
     }
-    let mut builder = attester.pkix_builder().map_err(|e| describe_format_error(&e))?;
+    let mut builder = attester.pkix_builder().map_err(|e| e.to_string())?;
 
     // The keys must outlive the builder that borrows them, so load them all first.
     let mut loaded = Vec::with_capacity(specs.len());
@@ -285,26 +285,13 @@ pub fn parse_input(
     let mut attester: Attester = match Attester::try_from_json(buffer) {
         Ok(attester) => attester,
         Err(e) => {
-            eprintln!("Error parsing input JSON: {}", describe_format_error(&e));
+            eprintln!("Error parsing input JSON: {e}");
             std::process::exit(1);
         }
     };
 
     let fmt = format.unwrap_or(formats::SupportedFormat::PlainJSON);
     emit(&mut attester, fmt, output_encoding, signing);
-}
-
-fn describe_format_error(error: &FormatError) -> String {
-    use attest::formats::pkixattest::PkixAttestError as Code;
-    match error {
-        FormatError::PkixAttestError(Code::MissingKeyIdentifier) => {
-            "Mandatory claim \"key_identifier\" is missing".to_string()
-        }
-        FormatError::PkixAttestError(Code::DuplicateKeyIdentifier) => {
-            "two key elements have the same identifier; each \"key_identifier\" must be unique".to_string()
-        }
-        other => format!("{other:?}."),
-    }
 }
 
 /// Encodes the attester's claims in `fmt`. pkix-attest output is signed unless `--tbs-only` was
@@ -328,7 +315,7 @@ fn emit(attester: &mut Attester, fmt: formats::SupportedFormat, output_encoding:
     match attester.encode_unsigned(&fmt) {
         Ok(r) => output(r, &fmt, output_encoding),
         Err(e) => {
-            eprintln!("Error during encoding: {}", describe_format_error(&e));
+            eprintln!("Error during encoding: {e}");
             std::process::exit(1);
         }
     };

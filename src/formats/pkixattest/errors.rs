@@ -109,6 +109,10 @@ impl fmt::Display for PkixAttestError {
             Self::MultipleAKCertificateDNsMustMatch => formatter.write_str(
                 "the subjects of all AK certificates included in the evidence must match (MultipleAKCertificateDNsMustMatch)",
             ),
+            Self::MissingKeyIdentifier => formatter.write_str("mandatory claim \"key_identifier\" is missing"),
+            Self::DuplicateKeyIdentifier => formatter.write_str(
+                "two key elements have the same identifier; each \"key_identifier\" must be unique",
+            ),
             Self::TbsEncoding => formatter.write_str("failed to DER-encode TBS evidence"),
             Self::EvidenceEncoding => formatter.write_str("failed to DER-encode evidence"),
             Self::InvalidCertificate => formatter.write_str("invalid or non-canonical DER certificate"),

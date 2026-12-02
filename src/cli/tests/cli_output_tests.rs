@@ -13,12 +13,16 @@ fn run_pkix(args: &[&str]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("attesttool should start");
-    child
+    // With --sim, or on an early usage error, attesttool may exit without reading stdin; the
+    // write then fails with a broken pipe, which is not an error for these tests.
+    let written = child
         .stdin
         .take()
         .expect("stdin should be piped")
-        .write_all(b"{\"claims\":{\"hwmodel\":\"test\"}}\n")
-        .expect("input should be written");
+        .write_all(b"{\"claims\":{\"hwmodel\":\"test\"}}\n");
+    if let Err(error) = written {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "input should be written: {error}");
+    }
     child.wait_with_output().expect("attesttool should finish")
 }
 

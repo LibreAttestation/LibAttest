@@ -1,3 +1,28 @@
+//! # Formats
+//!
+//! Encoders and decoders for the supported attestation data formats, shared by every other module.
+//! Each format implements [`EvidenceFormat`].
+//!
+//! - [`pkixattest`]: PKIX Key Attestation Evidence (draft-ietf-rats-pkix-key-attestation).
+//! - [`plainjson`]: a format proprietary to this library, for debugging and testing.
+//!
+//! [`format_sniffer`] decodes input whose format isn't known in advance.
+
+// TODO: compile formats out with Cargo features (conditional compilation) rather than making each one
+// a separate crate. Probably wants a string-factory pattern, so that callers aren't hard-coded
+// against details of this library that might be compiled out.
+//
+// Formats that could be implemented:
+// - Entity Attestation Token (EAT), draft-ietf-rats-eat
+// - Conceptual Message Wrapper (CMW), draft-ietf-rats-msg-wrap
+// - Crypto4A QASM Attest
+// - nShield Warrants
+// - CSR Attestation, draft-ietf-lamps-csr-attestation
+// - tpm2_attest_certify, per the TPM2 spec
+// - WebAuthn, a framework whose proprietary payload formats also need support: Android, Passkey, Yubico
+// - Windows Hello
+// - AR4SI, draft-ietf-rats-ar4si-08
+
 use std::error::Error;
 use std::fmt;
 use std::fmt::{Display, Formatter};

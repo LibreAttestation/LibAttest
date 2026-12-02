@@ -1,3 +1,8 @@
+//! # Plain JSON
+//!
+//! A format proprietary to this library, mainly useful for debugging and testing:
+//! [`PlainJsonBlob`].
+
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use indexmap::IndexMap;

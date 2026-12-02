@@ -43,6 +43,13 @@
 //!                                           Attestation
 //!                                           Result
 //! ~~~
+//!
+//! [`Verifier`] currently supports PKIX Evidence only. It checks canonical DER structure, signatures,
+//! signer identity, AK certificate key usage and EKU, and certification paths. It does not evaluate
+//! nonces or appraise claims, and does not check revocation (CRL or OCSP).
+//!
+//! The `id-kp-attestationKey` EKU is still a placeholder OID (see
+//! [`crate::formats::pkixattest`]), which limits interoperability until the draft assigns it.
 
 pub mod attestation_results;
 

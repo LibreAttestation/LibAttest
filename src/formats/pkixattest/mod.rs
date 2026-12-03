@@ -1,5 +1,89 @@
-//! Implements:
-//! draft-ietf-rats-pkix-key-attestation-08
+//! # PKIX Key Attestation
+//!
+//! The ASN.1 model, strict parser, Evidence builder, signing and verification for
+//! [draft-ietf-rats-pkix-key-attestation-08](https://www.ietf.org/archive/id/draft-ietf-rats-pkix-key-attestation-08.txt).
+//!
+//! ## Signing
+//!
+//! Signers are registered on the [`PkixEvidenceBuilder`] before the TBS is frozen, so that the
+//! Evidence can name every signing key in a `transaction.ak-spki` claim. [`PkixEvidenceBuilder::add_signer`]
+//! adds one per signer. [`PkixEvidenceBuilder::sign`] then signs with every signer that has a key.
+//! A signer registered without a key is pending: its signature can be made elsewhere, for example
+//! in an offboard HSM, and attached with [`SignedPkixEvidence::add_external_signature`].
+//!
+//! ```
+//! use attest::crypto::x509::{create_test_ca_certificate, issue_certificate};
+//! use attest::formats::pkixattest::{x509_extensions, Ak, AkSigner, PkixEvidenceBuilder, SignedPkixEvidence};
+//! use attest::formats::ClaimValue;
+//! use attest::{Signer, SigningAlg, SigningKey};
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256))?;
+//! # let ca = create_test_ca_certificate(&ca_key, "CN=Test CA")?;
+//! # let key1 = SigningKey::generate(SigningAlg::Ecdsa(256))?;
+//! # let cert1 = issue_certificate(&ca, &ca_key, "CN=Test Attester",
+//! #     &key1.subject_public_key_info_der()?, &x509_extensions())?;
+//! # let hsm = SigningKey::generate(SigningAlg::Ecdsa(256))?;  // stands in for an offboard HSM
+//! # let spki2 = hsm.subject_public_key_info_der()?;
+//!
+//! let mut builder = PkixEvidenceBuilder::new();
+//! builder.add_claim_by_name("key_identifier".to_string(), Some(ClaimValue::String("k1".to_string())))?;
+//!
+//! // A certified AK whose key is local, and an uncertified AK whose key is held elsewhere.
+//! builder.add_signer(AkSigner::from_certificate(cert1, vec![]).with_key(&key1))?;
+//! builder.add_signer(AkSigner::from_spki(spki2.clone()).with_key_id(b"hsm-ak".to_vec()))?;
+//!
+//! let mut signed = builder.sign()?;  // signs with key1; the signer for spki2 is pending
+//! assert_eq!(signed.pending_signers(), vec![Ak::Spki(spki2.clone())]);
+//! assert!(signed.encode().is_err());  // PendingSigners: half-signed Evidence can't be emitted
+//!
+//! // Every signer signs the TBS, so tbs_der() is what the HSM signs.
+//! let value = hsm.sign(&signed.tbs_der()?)?;
+//! signed.add_external_signature(&Ak::Spki(spki2), &hsm.algorithm_identifier_der(), &value)?;
+//!
+//! let der = signed.encode()?;
+//! # SignedPkixEvidence::from_der(&der, None, None)?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! - A signer is identified by its AK's SPKI. SPKIs must be unique among the builder's `ak-spki`
+//!   claims, whatever their source ([`PkixAttestError::DuplicateSigner`]). `add_signer` leaves the
+//!   builder unchanged on any error.
+//! - Signature blocks are emitted in registration order, whatever order external signatures
+//!   arrive in.
+//! - `add_external_signature` is a supported pathway for algorithms LibAttest does not implement.
+//!   It records the signature as given and does not verify it; a broken value is for a Verifier
+//!   to reject.
+//! - `sign()` consumes the builder, so the frozen TBS can't change afterwards. On any error nothing
+//!   is produced and the builder is gone; the keys are not kept in its result.
+//! - [`SignedPkixEvidence`] is not built from JSON: use [`PkixEvidenceBuilder::from_json_with_types`],
+//!   `add_signer` and `sign()`. [`Attester::pkix_builder`](crate::attester::Attester::pkix_builder)
+//!   returns a builder holding an Attester's claims.
+//!
+//! ## Verification
+//!
+//! [`SignedPkixEvidence::verify`] checks every signature block, the AK certificates' key usage and
+//! EKU, and their certification paths. It does not check revocation or freshness, and does not
+//! appraise claims; callers remain responsible for application-level policy. Most callers use
+//! [`Verifier`](crate::verifier::Verifier), which wraps it.
+//!
+//! ## Placeholder OIDs
+//!
+//! - **Evidence root.** The draft leaves `id-evidence` unassigned. [`oids::ID_EVIDENCE`]
+//!   (`1.3.6.1.5.5.99999`) is a provisional local placeholder, not an IANA assignment and not
+//!   suitable for production interoperability. It is fixed in the library; there is no runtime
+//!   override or OID rebasing. When the draft assigns a root, update [`oids`] as a whole.
+//!   Custom claims may use caller-defined OIDs; those are kept as supplied, not rebased.
+//! - **`id-kp-attestationKey`.** The draft assigns no OID. [`oids::ATTESTATION_KEY_EKU_OID`]
+//!   (`1.3.6.1.4.1.32473.100.9999`, on the RFC 5612 documentation arc) is a placeholder used by
+//!   [`x509_extensions`] and the verifier. It must be replaced when the final value is assigned.
+//!
+//! ## Element and claim names
+//!
+//! The API uses the draft's Element and Claim terminology: [`PkixEvidenceBuilder::add_element`],
+//! [`PkixEvidenceBuilder::add_claim_by_name`], [`PkixEvidenceBuilder::add_claim_by_oid`]. OID
+//! constants are named after the draft's ASN.1 identifiers, upper-cased with underscores
+//! (`id-evidence-claim-key-identifier` is [`oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER`]).
 
 
 // TODO: Really? We want all these public?

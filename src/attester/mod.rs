@@ -42,6 +42,17 @@
 //!                                           Attestation
 //!                                           Result
 //! ~~~
+//!
+//! [`Attester`] takes in claims and encodes them into a supported format. It can serve an Attester
+//! or an Endorser.
+//!
+//! The generic API assumes that every attestation format is a set of claims, each a key-value pair:
+//! a [`ClaimType`] (the name of the claim) and a [`ClaimValue`] (a string, bytes, boolean, integer,
+//! time, array or null). They are defined in [`crate::formats`] and re-exported here.
+//!
+//! The Attester doesn't sign. For PKIX Evidence, [`Attester::pkix_builder`] returns a builder holding
+//! the Attester's claims, on which the caller registers signers and signs: see
+//! [`crate::formats::pkixattest`].
 
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::formats;

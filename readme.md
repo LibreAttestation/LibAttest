@@ -54,6 +54,19 @@ While RATS Roles are generic across different remote attestation technologies, t
 This library aims to support a wide range of publicly standardized formats as well as a selection of proprietary formats.
 
 As with Roles, all Formats are included in the full library and CLI builds, but custom builds can choose only a subset of message formats to include.
+## Building
+
+Building requires Rust 1.88 or newer and the local checkout at
+`../../bouncycastle/bc-rust` relative to this repository. The Cargo dependencies
+use that checkout directly, so another environment must provide it at the same
+relative path or adjust the dependency source.
+
+## Documentation
+
+Library documentation is in the code: run `cargo doc --open`. Each module's overview is its `//!`
+doc comment, and its examples are compiled and run by `cargo test` as doctests. The command-line
+tool is documented in [`src/cli/readme.md`](src/cli/readme.md).
+
 ## Running the tests
 
 ```

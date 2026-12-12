@@ -23,15 +23,15 @@
 // - Windows Hello
 // - AR4SI, draft-ietf-rats-ar4si-08
 
-use std::error::Error;
-use std::fmt;
-use std::fmt::{Display, Formatter};
-use crate::formats::pkixattest::{ParseError, PkixAttestError, PkixEvidenceBuilder, SignedPkixEvidence};
+use crate::formats::pkixattest::{PkixEvidenceBuilder, SignedPkixEvidence};
 use crate::formats::plainjson::PlainJsonBlob;
 
 pub mod pkixattest;
 pub mod plainjson;
 pub mod format_sniffer;
+mod errors;
+
+pub use errors::FormatError;
 
 /// A format for representing Evidence.
 pub trait EvidenceFormat: Sized {
@@ -56,32 +56,6 @@ pub trait EvidenceFormat: Sized {
     /// Get the metadata for this format.
     fn format_metadata() -> FormatMetadata<'static>;
 }
-
-#[derive(Debug, Eq, PartialEq)]
-pub enum FormatError {
-    EncodingError(String),
-    PkixAttestError(PkixAttestError),
-    /// Received PKIX Evidence could not be parsed.
-    PkixParseError(ParseError),
-}
-
-impl From<PkixAttestError> for FormatError {
-    fn from(error: PkixAttestError) -> Self {
-        Self::PkixAttestError(error)
-    }
-}
-
-impl Display for FormatError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EncodingError(msg) => write!(f, "encoding error: {msg}"),
-            Self::PkixAttestError(e) => write!(f, "{e}"),
-            Self::PkixParseError(e) => write!(f, "{e}"),
-        }
-    }
-}
-
-impl Error for FormatError {}
 
 /// An attestation wire format, selected when encoding or decoding evidence, or (as a set) when
 /// creating keys, CSRs or certificates; see [`EvidenceFormat::x509_ak_extensions`].

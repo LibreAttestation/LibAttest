@@ -1,11 +1,14 @@
 # Questions for the draft authors
 
 Points in draft-ietf-rats-pkix-key-attestation (the CMS profile on the `cms` branch of
-`ietf-rats-wg/key-attestation`, commit `beb7202`) that are ambiguous, contradictory, or hard to implement as written.
+`ietf-rats-wg/key-attestation`, commit `b80ef90`) that are ambiguous, contradictory, or hard to implement as written.
 They came up while planning `pkixattest_cms`. Each entry says what LibAttest does until the draft answers.
 
 Section names refer to the draft. "Lenient" and "Strict" are LibAttest's two parsing modes; see
 `implementation_plan.md` §3.
+
+Question numbers are stable, because the plan refers to them. Questions 5, 7 and 8 are withdrawn: they concerned
+multiple `SignerInfo`s and the `ak-spki` claim, which the draft dropped in `35c8941` (2026-12-10).
 
 ## Conformance and the profile
 
@@ -43,7 +46,7 @@ may still reject them, or drop the permission.
 
 ### 3. Unknown unsigned attributes
 
-*CMS SignedData Profile* (within each `SignerInfo`) says `unsignedAttrs` MUST contain only countersignatures. But
+*CMS SignedData Profile* (within the `SignerInfo`) says `unsignedAttrs` MUST contain only countersignatures. But
 *Countersignatures* says Verifiers that don't implement countersignatures MUST ignore `unsignedAttrs` altogether, so
 such a Verifier accepts any unsigned attribute. Must a Verifier that *does* implement countersignatures reject other
 unsigned attributes, or may it ignore them as it may ignore unrecognized signed attributes?
@@ -60,54 +63,73 @@ generic parser ignore them. It doesn't say whether any other profile rule applie
 
 ## Signers
 
-### 5. Every `SignerInfo` must verify, even with an unsupported algorithm
-
-*Verification Procedures:* "A Verifier MUST check every `SignerInfo` … and MUST reject the Evidence if any
-`SignerInfo` fails verification." A Verifier that doesn't implement one of the algorithms in hybrid Evidence
-must therefore reject it. For example, a classical-only Verifier given ECDSA + ML-DSA Evidence. *Multiple Signers*
-gives algorithm agility as the reason multiple `SignerInfo`s are allowed, and this rule seems to defeat that
-purpose: an Attester can't add a PQ signature without locking out Verifiers that don't support it yet.
-
-**Suggestion:** if this is intended, say so, and explain how algorithm migration is meant to work. If not, require
-every *supported* `SignerInfo` to verify, and at least one to be supported.
-
-**LibAttest:** implements the text as written. Per-signer reports are exposed, so a caller can apply the looser
-rule itself.
-
 ### 6. `subjectKeyIdentifier` has two meanings
 
 *Signer Identification and Certificates* allows a SKID `sid` both to name an included certificate (through its
 SKI extension) and to name an out-of-band key. It doesn't say which interpretation a Verifier tries first, or what
 happens when a SKID matches an included certificate *and* a known out-of-band key.
 
-**LibAttest:** tries included certificates first. A SKID matching more than one included certificate is malformed.
+**LibAttest:** tries included certificates first. A SKID may match several included certificates, such as a
+renewed certificate for the same AK. SCv2 selects among them when present; otherwise every one that verifies the
+signature and path-validates is a valid candidate, and the first in `certificates` order is used (question 9). The
+out-of-band key resolver is consulted only when no included certificate matches.
 
-### 7. Matching an uncertified signer to its `ak-spki` claim
+### 9. Unsigned `certificates` are a denial-of-service vector
 
-*Verification Procedures* requires the Verifier to match each `SignerInfo`'s AK SPKI to an `ak-spki` claim. For an
-uncertified signer, nothing links its SKID to a particular claim. The Verifier must either learn the SPKI out of
-band, or try every claim's key against the signature.
+`SignedData.certificates` isn't covered by any signature, so anyone who handles the Evidence in transit can append
+certificates to it without invalidating it. The draft doesn't say how a Verifier should treat this, and both obvious
+readings cause problems:
 
-**Suggestion:** require the SKID of an uncertified AK to be derived from its SPKI, for example by one of the RFC 7093
-methods. A Verifier can then select the claim directly.
+- **One certificate per SKID.** A Verifier that rejects a SKID matching several included certificates also rejects
+  legitimate Evidence from an AK that was certified more than once (a renewal, or two CAs). It also lets anyone in
+  the path make valid Evidence fail by appending one certificate with a copied SKI.
+- **Try every match.** A Verifier that tries each matching certificate until one verifies and path-validates does
+  extra work for each appended certificate: a signature verification, plus path building when the key matches.
 
-**LibAttest:** the mandatory `KeyIdResolver` may return several candidate keys, and LibAttest uses the one that
-verifies the signature. The stock resolver returns the pinned key whose derived SKID matches, or else every pinned
-key. A key from an `ak-spki` claim is never trusted by itself.
+Appended intermediates have the same effect on path building. That is a known property of CMS, but the draft
+introduces the SKID case, so it should address it.
 
-### 8. Same Attester for a mix of certified and uncertified signers
+**Suggestion:** add a Security Considerations paragraph: `certificates` is unauthenticated; Verifiers SHOULD bound
+the number of certificates they consider per signer and in total; a Verifier MAY reject Evidence that exceeds its
+bound. Producers that include several certificates for the same AK SHOULD include `signing-certificate-v2`, which
+binds each signer to one certificate and removes the search, or use `issuerAndSerialNumber`.
 
-*Multiple Signers* and *Verification Procedures* give the same-Attester rule for certified signers (same subject
-DN), and for uncertified ones (out of band, SHOULD). They don't cover Evidence that mixes the two.
+**LibAttest:** tries every matching certificate, up to 8 per SKID, and treats more as malformed. SCv2, when present,
+selects the certificate directly. Whether Evidence passes doesn't depend on certificate order.
 
-**LibAttest:** when the key resolver reports an Attester identity for the uncertified signers, it must be
-byte-identical to the DER of the certified signers' subject `Name`, or the Evidence fails. When it reports none, the resolver is taken
-to vouch implicitly that its keys belong to one Attester; the Evidence passes, and the report says the same Attester
-was established implicitly.
+## Countersignatures
+
+### 10. A countersignature covers the AK signature, not the Evidence
+
+*Countersignatures* uses the RFC 5652 §11.4 `countersignature` attribute. That attribute is a `SignerInfo` whose
+`message-digest` is the digest of the countersigned `SignerInfo`'s `signature` octets. It is an unsigned attribute of
+that `SignerInfo`. So an Endorser's countersignature covers the AK signature value, and through it the `eContent` and
+the AK's `signedAttrs`.
+
+It does **not** cover:
+
+- any `unsignedAttrs`, including other countersignatures;
+- `certificates`, so it doesn't bind the AK certificate chain the Endorser saw.
+
+The draft also says it defines no processing rules for countersignatures, and that implementations using them SHOULD
+add a signed attribute to the countersignature's `SignerInfo` that tells the Verifier the countersignature's type.
+It doesn't say what that attribute looks like, so a generic Verifier can't tell an endorsement from a clustering
+assertion, and can't tell what a valid one is meant to claim. (The 2026-12-08 meeting notes record that the authors
+disagree about the intended purpose of countersignatures.)
+
+**Suggestion:** decide what an endorsement is meant to cover. If it is meant to cover the Evidence together with its
+certificates, a `countersignature` attribute is the wrong mechanism. An outer `SignedData` layer, whose `eContent` is
+the complete inner `ContentInfo` (as in the ESS "triple wrapping" of RFC 2634), would cover them all, at the cost of a
+second envelope and its own content type. Stripping that outer layer still couldn't be detected, the same as stripping
+a countersignature today. If the attribute stays, define at least one countersignature type attribute.
+
+**LibAttest:** implements the draft as written. The countersignature is verified against the `SignerInfo` it is
+attached to and reported (`implementation_plan.md` Phase 4). Countersignatures never affect LibAttest's result, and the
+type attribute is returned to the caller uninterpreted, so the caller applies its own policy.
 
 ## Algorithms and attributes
 
-### 9. Digest algorithm per signature algorithm
+### 11. Digest algorithm per signature algorithm
 
 The profile doesn't say which `digestAlgorithm` goes with which signature algorithm.
 
@@ -116,7 +138,7 @@ give a table.
 
 **LibAttest:** ECDSA P-256 → SHA-256, P-384 → SHA-384, P-521 → SHA-512; RSA-PSS → SHA-256; ML-DSA → SHA-512.
 
-### 10. `cmsAlgorithmProtect`
+### 12. `cmsAlgorithmProtect`
 
 OpenSSL adds the RFC 6211 `cmsAlgorithmProtect` attribute by default, and it protects against algorithm
 substitution. It isn't among the attributes *Signed Attributes* lists. So stock-library output carries an attribute
@@ -124,10 +146,10 @@ the profile doesn't list, and a strict Verifier — the kind *Simple to Implemen
 
 **Suggestion:** list `cmsAlgorithmProtect` in *Signed Attributes* as MAY, so stock output is not rejected for it.
 
-**LibAttest:** treats it as an unrecognized attribute. The sample corpus records how stock OpenSSL output fares in
-each mode.
+**LibAttest:** treats it as an unrecognized attribute. How stock OpenSSL output fares in each mode will be measured
+by the sample corpus, a follow-up to the current implementation plan.
 
-### 11. `signing-time` MUST NOT and stock CMS libraries
+### 13. `signing-time` MUST NOT and stock CMS libraries
 
 `openssl cms -sign` adds `signing-time` by default, so its output is non-conformant unless the caller knows to
 suppress it. (LibAttest's Lenient mode ignores `signing-time`, since the Evidence's time is `transaction.timestamp`;
@@ -139,8 +161,8 @@ HSM "can use existing CMS implementations": they can verify, but stock tools won
 
 ## Editorial
 
-### 12. Typos and stale cross-references
+### 14. Typos and stale cross-references
 
-- *Simple to Implement* says Verifiers outside an HSM "can use existing CMS implementations". Given questions 10
-  and 11, that holds for verifying, not for generating conformant Evidence.
+- *Simple to Implement* says Verifiers outside an HSM "can use existing CMS implementations". Given questions 12
+  and 13, that holds for verifying, not for generating conformant Evidence.
 - *Countersignatures*: "counter signatures" and "counter-signature" alongside "countersignature".

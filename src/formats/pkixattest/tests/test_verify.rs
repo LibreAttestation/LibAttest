@@ -106,7 +106,7 @@ fn a_malformed_embedded_key_for_a_supported_algorithm_is_malformed() {
 }
 
 #[test]
-fn an_unsupported_signature_algorithm_is_unsupported_but_a_bad_signature_is_malformed() {
+fn an_unsupported_signature_algorithm_is_unsupported_but_a_bad_signature_is_invalid() {
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
     let signed = signed_by_spki(&key);
 
@@ -127,7 +127,7 @@ fn an_unsupported_signature_algorithm_is_unsupported_but_a_bad_signature_is_malf
     tampered.signatures[0].signature_value = value.into();
     let (passed, reports) = verify_with_no_trust(&reparse!(tampered));
     assert!(!passed);
-    assert_eq!(reports[0].status, SignatureStatus::Malformed);
+    assert_eq!(reports[0].status, SignatureStatus::InvalidSignature);
     assert_eq!(reports[0].status_msg.as_deref(), Some("Signature failed to validate"));
 }
 

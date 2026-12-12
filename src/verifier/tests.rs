@@ -173,7 +173,7 @@ fn a_bad_signature_block_invalidates_evidence_even_if_another_is_valid() {
     verifier.add_trust_anchors(vec![ak.root]);
     let (passed, report) = verifier.verify();
     assert!(!passed);
-    assert_eq!(report.signatures[0].status, SignatureStatus::Malformed);
+    assert_eq!(report.signatures[0].status, SignatureStatus::InvalidSignature);
     assert_eq!(report.signatures[1].status, SignatureStatus::Ok);
 }
 

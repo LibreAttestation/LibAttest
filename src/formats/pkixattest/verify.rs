@@ -19,7 +19,12 @@ use crate::formats::pkixattest::asn1::SignatureBlock;
 pub enum SignatureStatus {
     /// The success state. All other states represent an error.
     Ok,
+    /// The Evidence or the signer's key or certificate is unusable, so the signature could not be
+    /// checked properly. Points to a producer bug or corrupted transport.
     Malformed,
+    /// The signature was checked and is wrong for this content under the signer's key. Points to
+    /// tampering or a substituted key: unlike `Malformed`, a security event.
+    InvalidSignature,
     /// The signature could not be checked because this library does not support its algorithm, or
     /// the algorithm of the AK's key. This says nothing about whether the signature is good.
     Unsupported,
@@ -269,7 +274,7 @@ impl SignedPkixEvidence<'_> {
                     SignatureStatus::Unsupported,
                     format!("Signature algorithm {} is not supported", sig_block.algorithm_name()),
                 ),
-                _ => (SignatureStatus::Malformed, "Signature failed to validate".to_string()),
+                _ => (SignatureStatus::InvalidSignature, "Signature failed to validate".to_string()),
             };
             return BlockResult::new(SignatureReport {
                 signer: None,

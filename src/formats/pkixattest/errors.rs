@@ -1,178 +1,184 @@
 use std::fmt;
 use crate::crypto::CryptoError;
 use crate::formats::pkixattest::asn1;
+use crate::formats::pkixattest::parser::UnrecognizedItem;
 
-/// An error from building, signing or encoding PKIX Evidence (draft-ietf-rats-pkix-key-attestation-08).
+/// An error from building, signing, encoding or decoding PKIX Evidence
+/// (draft-ietf-rats-pkix-key-attestation-08).
 ///
-/// Errors from parsing received Evidence are [`ParseError`](super::ParseError)s.
+/// A variant exists only where a caller would act differently on it; the detail (what was wrong
+/// and where) is in the message. Tests that must tell two failures of one variant apart match a
+/// substring of its message.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PkixAttestError {
-    /// The Element or Claim type that you attempted to add already exists and duplicates are not allowed.
-    DuplicateNotAllowed,
+    /// A builder or signing call was given input that cannot be used, for example a duplicate
+    /// claim, an invalid claim value, a key that does not match its certificate, or an empty key
+    /// ID. The caller fixes the input.
+    InvalidInput(String),
 
-    /// A Claim config's canonical or alternate name conflicts with another known Claim name.
-    DuplicateClaimName,
+    /// A claim type that the registry does not know. The caller may skip the claim.
+    ClaimTypeUnknown(String),
 
-    /// An Element config's name conflicts with the name of another known Element type.
-    DuplicateElementName,
+    /// Received Evidence is not valid DER, is not canonical DER, has trailing data, or contains a
+    /// certificate that does not parse. The input is corrupt.
+    InvalidEncoding(String),
 
-    /// A Claim was added to an Element type to which it cannot belong.
-    ClaimElementMismatch,
+    /// Received Evidence is well-formed, but violates a requirement of the draft.
+    ProfileViolation(String),
 
-    /// The provided element type is not known; its configuration may need to be loaded first.
-    ElementTypeUnknown,
+    /// Evidence contains an element or claim that this decoding does not recognize and was asked
+    /// to reject. Every Strict decoder does; with the `allow_lenient_parsing` feature, another
+    /// `Strictness` can accept and report such items instead.
+    Unrecognized(UnrecognizedItem),
 
-    /// The provided Claim is not in the list of known Claims; its configuration may need to be loaded first.
-    ClaimTypeUnknown,
+    /// The Evidence cannot be encoded while a registered signer is still waiting for its
+    /// signature. Attach the missing signatures with
+    /// [`SignedPkixEvidence::add_external_signature`](super::SignedPkixEvidence::add_external_signature).
+    Incomplete(String),
 
-    /// A claim that takes a value was given none.
-    MissingClaimValue,
-
-    /// A claim's value does not match the type registered for its claim type, or is otherwise invalid
-    /// (for example a malformed SubjectPublicKeyInfo).
-    InvalidClaimValue,
-
-    /// A value that must be DER is not a single, well-formed DER encoding: the value of a claim
-    /// whose type is not registered, or a DER `AlgorithmIdentifier` passed in by a caller.
-    InvalidDerValue,
-
-    /// An element or claim type is not a valid object identifier for this format.
-    InvalidObjectIdentifier,
-
-    /// The platform's FIPS 140 level claim is not between 1 and 4.
-    InvalidFipsLevel,
-
-    /// The platform's Common Criteria EAL claim is not a valid `EAL1`–`EAL7` level, for a scheme
-    /// that uses EAL levels.
-    InvalidCcEalLevel,
-
-    /// A key element claims `device-bound` together with a claim that contradicts it: not local,
-    /// extractable, or not never-extractable.
-    ContradictoryDeviceBound,
-
-    /// An element has no claims.
-    EmptyElement,
-
-    /// The Evidence has no elements.
-    NoReportedElements,
-
-    /// A key element has no `key_identifier` claim, which is mandatory.
-    MissingKeyIdentifier,
-
-    /// Two key elements have the same `key_identifier`.
-    DuplicateKeyIdentifier,
-
-    /// Every AK leaf certificate included in the Evidence must have the same subject DN (RFC 5280 §7.1 matching).
-    MultipleAKCertificateDNsMustMatch,
-
-    /// An evidence structure failed validation for a reason that has no more specific error here,
-    /// for example a problem with a signature block.
-    EvidenceValidation(asn1::EvidenceValidationError),
-
-    /// Failed to DER-encode the TBS evidence.
-    TbsEncoding,
-
-    /// Failed to DER-encode the evidence.
-    EvidenceEncoding,
-
-    /// An invalid or non-canonical DER certificate was supplied.
-    InvalidCertificate,
-
-    /// A supplied key ID was empty.
-    EmptyKeyId,
-
-    /// The signer returned an empty signature.
-    EmptySignature,
-
-    /// `add_signer` was given an AK whose SPKI is already the value of an `ak-spki` claim in the
-    /// builder, whether from an earlier signer or from a claim added in any other way.
-    DuplicateSigner,
-
-    /// `add_signer` was given a key whose public key is not the SPKI of the AK it is for.
-    SignerKeyMismatch,
-
-    /// `sign()` was called on a builder with no registered signers.
-    NoSigners,
-
-    /// The SPKI names no signer of this Evidence, or a signer that already has its signature.
-    UnknownSigner,
-
-    /// The Evidence cannot be encoded while a registered signer is still waiting for its signature.
-    PendingSigners,
-
-    /// An error from the cryptographic layer while creating or validating a signature.
-    Crypto(CryptoError),
+    /// A local signer failed, or returned an empty signature.
+    Signer(String),
 }
 
-impl From<CryptoError> for PkixAttestError {
-    fn from(error: CryptoError) -> Self {
-        Self::Crypto(error)
+/// Constructors for the messages that more than one place raises, so that each text exists once.
+/// Each is a [`PkixAttestError::InvalidInput`], except `claim_type_unknown`, `pending_signers`,
+/// `crypto_signer` and `profile_violation`, which are the variant they are named for.
+impl PkixAttestError {
+    pub(crate) fn duplicate_not_allowed() -> Self {
+        Self::InvalidInput("This element or claim type is already present, and duplicates are not allowed.".into())
+    }
+
+    pub(crate) fn claim_element_mismatch() -> Self {
+        Self::InvalidInput("The claim cannot belong to this element type.".into())
+    }
+
+    pub(crate) fn element_type_unknown() -> Self {
+        Self::InvalidInput("The element type is not known; its configuration may need to be loaded first.".into())
+    }
+
+    pub(crate) fn claim_type_unknown() -> Self {
+        Self::ClaimTypeUnknown("The claim type is not known; its configuration may need to be loaded first.".into())
+    }
+
+    pub(crate) fn invalid_claim_value() -> Self {
+        Self::InvalidInput("The claim value is not valid for its claim type.".into())
+    }
+
+    pub(crate) fn invalid_der_value() -> Self {
+        Self::InvalidInput("The value is not a single, well-formed DER encoding.".into())
+    }
+
+    pub(crate) fn invalid_object_identifier() -> Self {
+        Self::InvalidInput("The element or claim type is not a valid object identifier.".into())
+    }
+
+    pub(crate) fn empty_element() -> Self {
+        Self::InvalidInput("An element must contain at least one claim.".into())
+    }
+
+    pub(crate) fn tbs_encoding() -> Self {
+        Self::InvalidInput("Failed to DER-encode the TBS Evidence.".into())
+    }
+
+    pub(crate) fn evidence_encoding() -> Self {
+        Self::InvalidInput("Failed to DER-encode the Evidence.".into())
+    }
+
+    pub(crate) fn empty_signature() -> Self {
+        Self::InvalidInput("The signer returned an empty signature.".into())
+    }
+
+    pub(crate) fn no_reported_elements() -> Self {
+        Self::InvalidInput("The Evidence must contain at least one element.".into())
+    }
+
+    pub(crate) fn missing_claim_value() -> Self {
+        Self::InvalidInput("The claim requires a value, but none was given.".into())
+    }
+
+    pub(crate) fn empty_key_id() -> Self {
+        Self::InvalidInput("The key ID must not be empty.".into())
+    }
+
+    pub(crate) fn signer_key_mismatch() -> Self {
+        Self::InvalidInput("The signing key does not match the AK's SubjectPublicKeyInfo.".into())
+    }
+
+    pub(crate) fn duplicate_signer() -> Self {
+        Self::InvalidInput("The signer's SPKI is already the value of an ak-spki claim in the Evidence.".into())
+    }
+
+    pub(crate) fn no_signers() -> Self {
+        Self::InvalidInput("No signers are registered; call add_signer first.".into())
+    }
+
+    pub(crate) fn unknown_signer() -> Self {
+        Self::InvalidInput("No pending signer of this Evidence has the given AK public key.".into())
+    }
+
+    /// The one [`PkixAttestError::Incomplete`].
+    pub(crate) fn pending_signers() -> Self {
+        Self::Incomplete("One or more signers have not yet provided a signature.".into())
+    }
+
+    /// A cryptographic failure while checking a builder's or signer's input.
+    pub(crate) fn crypto_input(error: CryptoError) -> Self {
+        Self::InvalidInput(format!("A cryptographic operation failed: {error}."))
+    }
+
+    /// A local signer's key failed to sign.
+    pub(crate) fn crypto_signer(error: CryptoError) -> Self {
+        Self::Signer(format!("A cryptographic operation failed: {error}."))
+    }
+
+    /// A requirement of the draft that decoded Evidence violates.
+    pub(crate) fn profile_violation(error: asn1::EvidenceValidationError) -> Self {
+        Self::ProfileViolation(format!("invalid PKIX Evidence: {error:?}"))
     }
 }
 
+/// The error of the builder: [`asn1::EvidenceValidationError`] is rendered as an
+/// [`PkixAttestError::InvalidInput`]. Decoding renders it as a
+/// [`PkixAttestError::ProfileViolation`] instead.
 impl From<asn1::EvidenceValidationError> for PkixAttestError {
     fn from(error: asn1::EvidenceValidationError) -> Self {
         use asn1::EvidenceValidationError as Validation;
-        match error {
-            Validation::NoReportedElements => Self::NoReportedElements,
-            Validation::EmptyElement => Self::EmptyElement,
-            Validation::InvalidObjectIdentifier => Self::InvalidObjectIdentifier,
-            Validation::InvalidClaimValue => Self::InvalidClaimValue,
-            Validation::ClaimElementMismatch => Self::ClaimElementMismatch,
-            Validation::InvalidFipsLevel => Self::InvalidFipsLevel,
-            Validation::InvalidCcEalLevel => Self::InvalidCcEalLevel,
-            Validation::ContradictoryDeviceBound => Self::ContradictoryDeviceBound,
-            Validation::MissingKeyIdentifier => Self::MissingKeyIdentifier,
-            Validation::DuplicateKeyIdentifier => Self::DuplicateKeyIdentifier,
-            Validation::DuplicateElement | Validation::DuplicateClaim => Self::DuplicateNotAllowed,
-            other => Self::EvidenceValidation(other),
-        }
+        let message = match error {
+            Validation::NoReportedElements => "The Evidence must contain at least one element.",
+            Validation::EmptyElement => "An element must contain at least one claim.",
+            Validation::InvalidObjectIdentifier => "The element or claim type is not a valid object identifier.",
+            Validation::InvalidClaimValue => "The claim value is not valid for its claim type.",
+            Validation::ClaimElementMismatch => "The claim cannot belong to this element type.",
+            Validation::InvalidFipsLevel => "The FIPS 140 level must be between 1 and 4.",
+            Validation::InvalidCcEalLevel => "The Common Criteria EAL level must be one of EAL1 to EAL7.",
+            Validation::ContradictoryDeviceBound => {
+                "A device-bound key cannot also be non-local, extractable, or not never-extractable."
+            }
+            Validation::MissingKeyIdentifier => "Mandatory claim \"key_identifier\" is missing.",
+            Validation::DuplicateKeyIdentifier => {
+                "Two key elements have the same identifier; each \"key_identifier\" must be unique."
+            }
+            Validation::DuplicateElement | Validation::DuplicateClaim => {
+                "This element or claim type is already present, and duplicates are not allowed."
+            }
+            other => return Self::InvalidInput(format!("The Evidence failed validation: {other:?}.")),
+        };
+        Self::InvalidInput(message.to_string())
     }
 }
 
 impl fmt::Display for PkixAttestError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::DuplicateNotAllowed => "This element or claim type is already present, and duplicates are not allowed.",
-            Self::DuplicateClaimName => "The claim name conflicts with the name of another known claim.",
-            Self::DuplicateElementName => "The element name conflicts with the name of another known element type.",
-            Self::ClaimElementMismatch => "The claim cannot belong to this element type.",
-            Self::ElementTypeUnknown => "The element type is not known; its configuration may need to be loaded first.",
-            Self::ClaimTypeUnknown => "The claim type is not known; its configuration may need to be loaded first.",
-            Self::MissingClaimValue => "The claim requires a value, but none was given.",
-            Self::InvalidClaimValue => "The claim value is not valid for its claim type.",
-            Self::InvalidDerValue => "The value is not a single, well-formed DER encoding.",
-            Self::InvalidObjectIdentifier => "The element or claim type is not a valid object identifier.",
-            Self::InvalidFipsLevel => "The FIPS 140 level must be between 1 and 4.",
-            Self::InvalidCcEalLevel => "The Common Criteria EAL level must be one of EAL1 to EAL7.",
-            Self::ContradictoryDeviceBound => {
-                "A device-bound key cannot also be non-local, extractable, or not never-extractable."
-            }
-            Self::EmptyElement => "An element must contain at least one claim.",
-            Self::NoReportedElements => "The Evidence must contain at least one element.",
-            Self::MissingKeyIdentifier => "Mandatory claim \"key_identifier\" is missing.",
-            Self::DuplicateKeyIdentifier => {
-                "Two key elements have the same identifier; each \"key_identifier\" must be unique."
-            }
-            Self::MultipleAKCertificateDNsMustMatch => {
-                "The subjects of all AK certificates included in the Evidence must match."
-            }
-            Self::EvidenceValidation(error) => return write!(formatter, "The Evidence failed validation: {error:?}."),
-            Self::TbsEncoding => "Failed to DER-encode the TBS Evidence.",
-            Self::EvidenceEncoding => "Failed to DER-encode the Evidence.",
-            Self::InvalidCertificate => "The certificate is invalid or not canonical DER.",
-            Self::EmptyKeyId => "The key ID must not be empty.",
-            Self::EmptySignature => "The signer returned an empty signature.",
-            Self::DuplicateSigner => {
-                "The signer's SPKI is already the value of an ak-spki claim in the Evidence."
-            }
-            Self::SignerKeyMismatch => "The signing key does not match the AK's SubjectPublicKeyInfo.",
-            Self::NoSigners => "No signers are registered; call add_signer first.",
-            Self::UnknownSigner => "No pending signer of this Evidence has the given AK public key.",
-            Self::PendingSigners => "One or more signers have not yet provided a signature.",
-            Self::Crypto(error) => return write!(formatter, "A cryptographic operation failed: {error}."),
-        };
-        formatter.write_str(message)
+        match self {
+            Self::InvalidInput(message)
+            | Self::ClaimTypeUnknown(message)
+            | Self::InvalidEncoding(message)
+            | Self::ProfileViolation(message)
+            | Self::Incomplete(message)
+            | Self::Signer(message) => formatter.write_str(message),
+            Self::Unrecognized(item) => write!(formatter, "unrecognized {item}"),
+        }
     }
 }
 

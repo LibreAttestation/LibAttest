@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `attesttool attest` and `attesttool verify`, end to end through the binary: every sample claims
-# file in src/cli/sample_claims is attested as PKIX Evidence under a freshly made test CA, and the
+# file in cli/sample_claims is attested as PKIX Evidence under a freshly made test CA, and the
 # Evidence must verify against that CA -- and stop verifying when the Evidence is tampered with,
 # the trust anchor is wrong or missing, or the verification time is outside the certificates'
 # validity.

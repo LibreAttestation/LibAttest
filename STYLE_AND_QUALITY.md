@@ -9,7 +9,39 @@ Library documentation lives in the code, never in a separate `readme.md` per mod
 - Refer to items with intra-doc links (``[`Type::method`]``), not bare backticked names. `src/lib.rs` denies `rustdoc::broken_intra_doc_links`, so renaming or removing an item breaks `cargo doc` until its docs are fixed.
 - Notes about the code that aren't documentation (TODOs, wish lists, plans) are `//` comments or plan files, not `//!`.
 
-A `readme.md` is only for what isn't library API: the top-level `readme.md` (building, layout, testing) and `src/cli/readme.md` (the command-line tool).
+A `readme.md` is only for what isn't library API: the top-level `readme.md` (building, layout, testing) and `cli/readme.md` (the command-line tool).
+
+# Error types
+
+Add an error variant only when a caller would programmatically act differently on it: retry, fix its input, relax a policy, add trust, or give up.
+Everything else is one variant with a `String` message that carries the detail (what was wrong and where), which covers errors that are fatal and require human intervention.
+Don't add rule identifiers, rule enums or location fields: they become API that callers depend on, and they multiply variants that callers handle identically. Tests that need to tell two failures of the same variant apart match a substring of the message.
+When in doubt, use fewer variants; splitting one later is a compatible change for callers that match it with a wildcard, merging two is not.
+Error type enums should be marked `#[non_exhaustive]`.
+
+# Cargo features
+
+**Feature-gated code.** Code behind a Cargo feature, and especially behind `allow_lenient_parsing`, lives in its own functions, mods or files (for example `profile/lenient.rs` or a `mod lenient_profile` within `profile.rs`). Put `#[cfg(feature = "…")]` on whole modules, functions, impl blocks or fields, rarely on statements inside a function body unless they are calling a gated function or mod. The build without the feature must read as complete, straight-line code that an auditor can review without mentally removing gated lines. If a function needs a different body with the feature, write two `#[cfg]`-selected functions or delegate to a gated helper, rather than interleaving `#[cfg]` blocks. A Strict function must not be implemented by calling gated code: share the common part in an ungated helper that both call.
+
+**Features change the API, not behaviour.** Enabling or disabling a Cargo feature may add or remove public items, but an item that exists in both builds behaves identically in both. A feature never changes what an ungated function accepts, returns or rejects. Code that depends on a gated item therefore fails to compile without the feature, instead of silently behaving differently.
+
+**Every gated public item says so.** Its doc comment ends with "Only available with the `allow_lenient_parsing` feature." (rustdoc on stable has no automatic feature badges). Docs of ungated items don't use intra-doc links to gated items, since `cargo doc --no-default-features` would break on them; write the name in plain backticks.
+
+**`from_x` and `from_x_with` come in pairs.** A decoder `from_x(…)` is always Strict. If the caller can choose, `from_x_with(…, strictness, …)` takes the shared `Strictness` as its argument after the input, and exists only with `allow_lenient_parsing`. `from_pem` / `from_pem_with`, `EvidenceFormat::decode` / `decode_with`, `decode_as` / `decode_as_with` and `Verifier::new` / `new_with` follow the same pattern, so every caller gets the same choice in the same shape.
+
+# Tests
+
+Keep the test suite light and fast. Test one exemplar of each class of bug: when several inputs would fail the same way through the same code path, test one of them.
+Use fixed fixtures rather than generating keys or PKIs in tests, one algorithm unless the code under test differs by algorithm.
+Tests are deterministic and offline.
+To find missing coverage, run `cargo mutants`: a mutant that survives shows code no test exercises, and is the signal to either add a test there or investigate whether that is dead, untriggerable code.
+Don't add tests speculatively, or to cover inputs that exercise the same code as an existing test.
+
+# Byte comparison
+
+Compare byte strings for equality with `bouncycastle_utils::ct::ct_eq_bytes`, never `==`, `!=` or a hash map keyed on the bytes: digests, keys, key IDs, names and identifiers alike, secret or not.
+A lookup compares against every candidate rather than stopping at the first match.
+Test assertions are exempt.
 
 # CLI
 

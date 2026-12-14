@@ -4,8 +4,7 @@
 
 use super::*;
 use crate::crypto::x509::{Certificate, create_csr, create_test_ca_certificate, issue_certificate, parse_certificates};
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use crate::codecs;
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 use bouncycastle_core::traits::SignaturePrivateKey;
 use bouncycastle_mldsa::{
@@ -32,7 +31,7 @@ const ECDSA_ALGS: [SigningAlg; 4] = [
 const RSA_2048_PKCS8_B64: &str = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDArqu7yjerWHiHiA0HUxeT7bALRB53/zJx2OQlzCz7oi01tE49NuvvRhkfqEHDaIAZC8KGaBxV64U7nwqGTBKp/VCXlNv4NLR+4RCSiggEM8mAUoU+8Kq6yX4bpW9A2sW4Ovk1nXAASTWYAjClxhvg78GbEb5+/LaJO/2AxUhrAAGoT7CHGlN4aHyvuU8Dm5H+mg2Ck0UUdsZ5c1K+IivsWc0LpWGhSZjNIG3Q9zLfNwvrXIgfNmNKklG3fVApoCXtV6Z77bHciRxreZReGxUM5hUu8JGvP2lEQ/r96zC9FOIGkJDs2euLq7Oc6lPMxUZ6uwzY9qPvPAz6YTqE2vD5AgMBAAECggEAA9HSnLPlsPNdhvjxooIJVx418wXkLBEhMQmRfZWpFJ9Ckdcjr+n3+Qkk3rBJXB7PtJoQ6UovZEf5dFTy8qDtGR/o6kBXW08W1DxmRYllSZ60hriGugMvrJPpozxUfW7OJENNr7w8Z/0LihpiWCmaYYtPMAxE1aPxLbzvNGTKH+OEzEokit76KkihwQLOBqedyclx3F/WNpw4yeMQQkoMxmh7xcW750+onGjHce/k6+vbSzlLJR+nF1PrzK1K8PnJ4qInms0ZbAZvHYARPhTKWMZFAEgc4lMP5oPExPKRIGHls58mPwa33Ie6C1OSS8/J8BLF1DiNnyB1PcMRu1X3WwKBgQD0dpeam6GdT/OmALabODOZAyCYbteXIkuaWtv6uqFv4grWqjdyBSgSq5XzDEgTXVltxm7rW1wk5jp+R1BigPW9xSiXMzfOnGWxzp9PoqA3912tXy5amcjyOhldWKmDjUTBF2lLwf7e/ml8JM1ptuEGcPmk9QU8GxkgxPW6wnyONwKBgQDJxoDH2kqgsaSMy3j9iCbCrnKpsStjos2o1JAGM5Z2hd+HOiZOg1stHfM1CTC+ZfYTPc4LbLKxaC7hV/xl55PfQX8t1dsvQRYWhLX/FDYbiTXzpA6Sbbf48iA/YWfCFYCR32LOHW4zjSz0GcToXjEmFmx2xNUYJwNKF5qxkNZiTwKBgDnictdbDpOPQOQHuzVZw23xvaAabtYMetZbuUbPNjal0Wcu+t32tpxlIKZiPBbJvckueUklYtYh5avM+w2393gt3QSgThCQG8xUXoieu01FN1s79F/jlh80/piJy+moY6VNA9O6Zb0rhJKurCzh7rp1uccDdW/cAsEtofnM321VAoGAPmkOxkJH2QJ5Yi9BgjINwyPQRZqOUCg4MqNk1PY58PkhlaMv3BMXLZJY+quYDxxci8EPLUt2zhbqgTsEz8RcYa7RlqzSOgCIw3hTDs4CmmvLa0vwUexr/i1uOgx32nlqJjSRTC2gO4PMRsh9tl4EF8LR0764JttSUiWQ7KFfHlMCgYEAlhD1pjTXmJS913xT83iZjbBzAHWFMlQii7q1fYjrNvjRmnSH19ZsbInNVI4VORoKq6QrgxlVGuNsLFV+h/ZwYwFQR96rOsc+io35Y+z4L5j2z4HWHaFINn9FGtQXKzbxr6ZTJRxDY9nHiJzdy8xOwwMMzfdwz4wdhxdpweqdRew=";
 
 fn rsa_2048_key() -> SigningKey {
-    let der = BASE64_STANDARD.decode(RSA_2048_PKCS8_B64).unwrap();
+    let der = codecs::base64::decode(RSA_2048_PKCS8_B64).unwrap();
     SigningKey::import(SigningAlg::RsaPss(2048), &der).unwrap()
 }
 
@@ -48,7 +47,7 @@ fn mock_extensions() -> ExtensionRequests {
 fn pem(der: &[u8]) -> String {
     format!(
         "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
-        BASE64_STANDARD.encode(der)
+        codecs::base64::encode(&der)
     )
 }
 

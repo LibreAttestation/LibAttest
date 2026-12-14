@@ -34,7 +34,7 @@
 //!
 //! let mut signed = builder.sign()?;  // signs with key1; the signer for spki2 is pending
 //! assert_eq!(signed.pending_signers(), vec![Ak::Spki(spki2.clone())]);
-//! assert!(signed.encode().is_err());  // PendingSigners: half-signed Evidence can't be emitted
+//! assert!(signed.encode().is_err());  // Incomplete: half-signed Evidence can't be emitted
 //!
 //! // Every signer signs the TBS, so tbs_der() is what the HSM signs.
 //! let value = hsm.sign(&signed.tbs_der()?)?;
@@ -47,7 +47,7 @@
 //! ```
 //!
 //! - A signer is identified by its AK's SPKI. SPKIs must be unique among the builder's `ak-spki`
-//!   claims, whatever their source ([`PkixAttestError::DuplicateSigner`]). `add_signer` leaves the
+//!   claims, whatever their source ([`PkixAttestError::InvalidInput`]). `add_signer` leaves the
 //!   builder unchanged on any error.
 //! - Signature blocks are emitted in registration order, whatever order external signatures
 //!   arrive in.
@@ -59,6 +59,15 @@
 //! - [`SignedPkixEvidence`] is not built from JSON: use [`PkixEvidenceBuilder::from_json_with_types`],
 //!   `add_signer` and `sign()`. [`Attester::pkix_builder`](crate::attester::Attester::pkix_builder)
 //!   returns a builder holding an Attester's claims.
+//!
+//! ## Strictness
+//!
+//! [`SignedPkixEvidence::from_der`] and [`SignedPkixEvidence::from_pem`] are Strict: an element or claim that
+//! the registries do not recognize is [`PkixAttestError::Unrecognized`]. With the `allow_lenient_parsing`
+//! feature, `from_der_with` and `from_pem_with` take a `Strictness`, and `unrecognized()` lists what a decoder
+//! that accepts such items skipped. For this format `StrictIgnoreUnrecognized` and `Lenient` behave the same.
+//! Evidence you generate is always Strict: in a debug build, [`SignedPkixEvidence::encode`] decodes its own
+//! output with [`SignedPkixEvidence::from_der`], under the same registries.
 //!
 //! ## Verification
 //!
@@ -93,9 +102,9 @@ pub mod oids;
 pub use errors::PkixAttestError;
 pub use known_claims::KnownClaimTypes;
 pub use known_elements::{ElementConfig, KnownElementTypes};
-pub use parser::{ParseError, UnrecognizedItem};
+pub use parser::UnrecognizedItem;
 pub use pkix_evidence::{Ak, AkSigner, ClaimValueType, Element, PkixEvidenceBuilder, SignedPkixEvidence};
-pub use verify::{KeyIdResolver, SignatureReport, SignatureStatus};
+pub use verify::{SignatureReport, SignatureStatus};
 
 pub(crate) mod asn1;
 mod json;
@@ -183,8 +192,10 @@ fn check_signer_subject<'c>(
     candidate: &CryptoCertificate,
 ) -> Result<(), PkixAttestError> {
     for previous in existing {
-        if !previous.subject_matches(candidate)? {
-            return Err(PkixAttestError::MultipleAKCertificateDNsMustMatch);
+        if !previous.subject_matches(candidate).map_err(PkixAttestError::crypto_input)? {
+            return Err(PkixAttestError::InvalidInput(
+                "The subjects of all AK certificates included in the Evidence must match.".to_string(),
+            ));
         }
     }
     Ok(())

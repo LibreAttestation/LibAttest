@@ -183,13 +183,13 @@ impl Attester {
                 ClaimType::String(t) => {
                     match pkixattest.add_claim_by_name(t.clone(), Some(claim.v.clone())) {
                         Ok(()) => Ok(()),
-                        Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown) => {
+                        Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown(unknown)) => {
                             // Try it as a dotted OID string instead
                             if t.contains('.') {
                                 formats::pkixattest::oids::parse_oid(t)
                                     .and_then(|oid| pkixattest.add_claim_by_oid(&oid, Some(claim.v.clone())))
                             } else {
-                                Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown)
+                                Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown(unknown))
                             }
                         }
                         Err(error) => Err(error),

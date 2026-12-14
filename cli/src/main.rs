@@ -53,6 +53,8 @@ enum OutputEncoding {
     Raw,
     Hex,
     Base64,
+    /// One PEM block labelled `EVIDENCE`. On output, only signed Evidence has one; on input, it is detected.
+    Pem,
 }
 
 fn map_format(format: &Option<SupportedFormat>) -> Option<formats::SupportedFormat> {
@@ -136,13 +138,18 @@ enum Subcommands {
         /// identifier. At most once per signer. Suppresses the derived SPKI, not the certificate.
         key_id: Vec<String>,
 
-        #[arg(short = 'x', conflicts_with = "base64")]
+        #[arg(short = 'x', conflicts_with_all = ["base64", "pem"])]
         /// Encode the output as lowercase hexadecimal.
         hex: bool,
 
-        #[arg(short = 'b', conflicts_with = "hex")]
+        #[arg(short = 'b', conflicts_with_all = ["hex", "pem"])]
         /// Encode the output as Base64.
         base64: bool,
+
+        #[arg(short = 'p', long, conflicts_with_all = ["hex", "base64", "tbs_only"])]
+        /// Write the signed Evidence as PEM: one block labelled EVIDENCE. Only signed pkix-attest
+        /// Evidence has a PEM form, so this is an error with plain JSON.
+        pem: bool,
 
         #[command(subcommand)]
         command: Option<AttestCommands>,
@@ -169,9 +176,10 @@ enum Subcommands {
         display_no_verify: bool,
 
         #[arg(short, long)]
-        /// Evidence file. Reads from stdin by default. The encoding is detected: input that decodes
-        /// as hexadecimal is hex, otherwise input that decodes as Base64 is Base64, otherwise it is
-        /// raw DER. Whitespace in hex or Base64 input is ignored.
+        /// Evidence file. Reads from stdin by default. The encoding is detected: input that begins
+        /// with "-----BEGIN " is PEM (one block labelled EVIDENCE, holding signed Evidence), otherwise
+        /// input that decodes as hexadecimal is hex, otherwise input that decodes as Base64 is Base64,
+        /// otherwise it is raw DER. Whitespace in hex or Base64 input is ignored.
         in_file: Option<String>,
         
         #[arg(long = "ak-key", value_name = "FILE", conflicts_with_all = ["ak_cert", "ca_certs"])]
@@ -321,6 +329,7 @@ fn main() {
             verbose,
             hex,
             base64,
+            pem,
             tbs_only,
             ..
         }) => {
@@ -328,6 +337,8 @@ fn main() {
                 OutputEncoding::Hex
             } else if *base64 {
                 OutputEncoding::Base64
+            } else if *pem {
+                OutputEncoding::Pem
             } else {
                 OutputEncoding::Raw
             };

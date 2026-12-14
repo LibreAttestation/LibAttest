@@ -1,5 +1,4 @@
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use attest::codecs::base64;
 use bouncycastle_core::traits::SignaturePrivateKey;
 use bouncycastle_mldsa::{MLDSA44, MLDSA44_SK_LEN, MLDSATrait};
 use std::io::Write;
@@ -154,7 +153,7 @@ fn pkix_without_tbs_only_requires_a_signing_key() {
 }
 
 fn sample_without_key_identifier() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/cli/sample_claims/pkixattest/single_key_attestation.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/sample_claims/pkixattest/single_key_attestation.json");
     let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     json["claims"].as_object_mut().unwrap().remove("key_identifier").expect("sample has key_identifier");
     json.to_string()
@@ -300,7 +299,7 @@ fn verify_ak_key_and_ak_cert_inputs() {
     let spki_der = certificate.subject_public_key_info_der().unwrap();
     std::fs::write(dir.join("ak.spki"), &spki_der).unwrap();
     let pem = |label: &str, der: &[u8]| {
-        let body = BASE64_STANDARD.encode(der);
+        let body = base64::encode(der);
         let lines = body.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap()).collect::<Vec<_>>();
         format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
     };
@@ -613,7 +612,7 @@ fn api_encoded_tbs_evidence_round_trips_through_the_cli() {
     let hex: String = tbs_der.iter().map(|byte| format!("{byte:02x}")).collect();
     let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], hex.as_bytes());
     assert_eq!(json(&output)["evidence"], expected_evidence);
-    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], BASE64_STANDARD.encode(&tbs_der).as_bytes());
+    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], base64::encode(&tbs_der).as_bytes());
     assert_eq!(json(&output)["evidence"], expected_evidence);
 
     // `--display` performs verification, which an unsigned TbsEvidence cannot undergo.
@@ -647,7 +646,7 @@ fn shell_tests_pass() {
     // at the moment; the machinery stays so that a broken suite can be listed without hiding it.
     const KNOWN_BROKEN: &[(&str, &str)] = &[];
 
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli/tests");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut scripts: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|entry| entry.ok())

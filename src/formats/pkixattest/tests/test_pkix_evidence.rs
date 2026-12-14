@@ -4,7 +4,7 @@
 //! can do all of this without crate-private access.
 
 use attest::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate, SubjectPublicKey, TrustedKeysAndCerts};
-use attest::crypto::{CryptoError, PublicKey};
+use attest::crypto::PublicKey;
 use attest::formats::pkixattest::{
     oids, x509_extensions, Ak, AkSigner, PkixAttestError, PkixEvidenceBuilder, SignedPkixEvidence,
 };
@@ -15,6 +15,16 @@ use rasn::prelude::{ObjectIdentifier, Oid};
 /// Structured JSON parsed with the built-in types, as a builder that can borrow keys.
 fn from_json<'k>(json: &str) -> Result<PkixEvidenceBuilder<'static, 'k>, FormatError> {
     PkixEvidenceBuilder::from_json_with_types(json, None, None)
+}
+
+/// The error is an `InvalidInput` whose message contains `expected`.
+fn assert_invalid_input<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: &str) {
+    assert!(matches!(&result, Err(PkixAttestError::InvalidInput(message)) if message.contains(expected)), "{result:?}");
+}
+
+/// The error is an `Incomplete` (a signer is still pending).
+fn assert_incomplete<T: std::fmt::Debug>(result: Result<T, PkixAttestError>) {
+    assert!(matches!(&result, Err(PkixAttestError::Incomplete(message)) if message.contains("signers")), "{result:?}");
 }
 
 fn signing_fixtures(dn: &str) -> (SigningKey, Certificate) {
@@ -88,7 +98,7 @@ fn test_reject_duplicate_claim() {
     let res1 = pkix.add_claim_by_name("key_extractable".to_string(), Some(ClaimValue::Bool(false)));
     assert!(res1.is_ok());
     let res2 = pkix.add_claim_by_name("key_extractable".to_string(), Some(ClaimValue::Bool(true)));
-    assert!(matches!(res2, Err(PkixAttestError::DuplicateNotAllowed)));
+    assert_invalid_input(res2, "duplicates are not allowed");
     assert_eq!(pkix.elements().len(), 1);
     assert_eq!(pkix.elements()[0].claims().len(), 1);
 }
@@ -97,7 +107,7 @@ fn test_reject_duplicate_claim() {
 fn test_add_claim_unknown_name() {
     let mut pkix = PkixEvidenceBuilder::new();
     let res = pkix.add_claim_by_name("nonexistent_claim".to_string(), None);
-    assert!(matches!(res, Err(PkixAttestError::ClaimTypeUnknown)));
+    assert!(matches!(res, Err(PkixAttestError::ClaimTypeUnknown(message)) if message.contains("claim type is not known")));
 }
 
 #[test]
@@ -253,21 +263,21 @@ fn test_add_signer_rejects_bad_signers_and_leaves_the_builder_unchanged() {
 
     let rejections = [
         // A second certificate with a different subject DN.
-        (AkSigner::from_certificate(c2.clone(), Vec::new()).with_key(&k2), PkixAttestError::MultipleAKCertificateDNsMustMatch),
+        (AkSigner::from_certificate(c2.clone(), Vec::new()).with_key(&k2), "subjects of all AK certificates"),
         // A key that does not match the certificate.
         (
             AkSigner::from_certificate(c1.clone(), Vec::new()).with_key(&k2),
-            PkixAttestError::Crypto(CryptoError::CertificateKeyMismatch),
+            "certificate's public key does not match",
         ),
         // The same SPKI twice.
-        (AkSigner::from_spki(spki_of(&k1)).with_key(&k1), PkixAttestError::DuplicateSigner),
+        (AkSigner::from_spki(spki_of(&k1)).with_key(&k1), "already the value of an ak-spki claim"),
         // A key that does not match the SPKI.
-        (AkSigner::from_spki(spki_of(&k2)).with_key(&k1), PkixAttestError::SignerKeyMismatch),
-        (AkSigner::from_spki(spki_of(&k2)).with_key_id(Vec::new()), PkixAttestError::EmptyKeyId),
-        (AkSigner::from_spki(vec![1, 2, 3]), PkixAttestError::InvalidClaimValue),
+        (AkSigner::from_spki(spki_of(&k2)).with_key(&k1), "signing key does not match"),
+        (AkSigner::from_spki(spki_of(&k2)).with_key_id(Vec::new()), "key ID must not be empty"),
+        (AkSigner::from_spki(vec![1, 2, 3]), "claim value is not valid"),
     ];
     for (signer, expected) in rejections {
-        assert_eq!(builder.add_signer(signer), Err(expected));
+        assert_invalid_input(builder.add_signer(signer), expected);
         assert_eq!(builder.to_tbs_evidence().unwrap(), before, "a failed add_signer leaves the builder unchanged");
     }
     assert_eq!(ak_spki_claims(&builder), 1);
@@ -275,7 +285,7 @@ fn test_add_signer_rejects_bad_signers_and_leaves_the_builder_unchanged() {
 
 #[test]
 fn test_sign_requires_a_signer() {
-    assert_eq!(base_builder().sign().map(|_| ()), Err(PkixAttestError::NoSigners));
+    assert_invalid_input(base_builder().sign().map(|_| ()), "No signers are registered");
 }
 
 #[test]
@@ -288,10 +298,9 @@ fn test_two_signers_give_two_ak_spki_claims_and_two_valid_signatures() {
     let signed = builder.sign().unwrap();
 
     let spkis: Vec<_> = signed
-        .tbs()
-        .reported_elements
+        .elements()
         .iter()
-        .flat_map(|element| element.claims.iter())
+        .flat_map(|element| element.claims().to_vec())
         .filter(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI)
         .map(|claim| claim.value.as_bytes().to_vec())
         .collect();
@@ -310,7 +319,6 @@ fn test_two_signers_give_two_ak_spki_claims_and_two_valid_signatures() {
 
 #[test]
 fn test_add_signer_collides_with_ak_spki_claims_from_other_sources() {
-    use base64::Engine;
     let (key, _) = signing_fixtures("CN=AK");
     let spki = spki_of(&key);
 
@@ -318,11 +326,14 @@ fn test_add_signer_collides_with_ak_spki_claims_from_other_sources() {
     by_name
         .add_claim_by_name(
             "ak-spki".to_string(),
-            Some(ClaimValue::String(base64::engine::general_purpose::STANDARD.encode(&spki))),
+            Some(ClaimValue::String(attest::codecs::base64::encode(&spki))),
         )
         .unwrap();
     let before = by_name.to_tbs_evidence().unwrap();
-    assert_eq!(by_name.add_signer(AkSigner::from_spki(spki.clone()).with_key(&key)), Err(PkixAttestError::DuplicateSigner));
+    assert_invalid_input(
+        by_name.add_signer(AkSigner::from_spki(spki.clone()).with_key(&key)),
+        "already the value of an ak-spki claim",
+    );
     assert_eq!(by_name.to_tbs_evidence().unwrap(), before);
 
     let mut by_oid = base_builder();
@@ -330,7 +341,7 @@ fn test_add_signer_collides_with_ak_spki_claims_from_other_sources() {
         .add_claim_by_oid(&oids::ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI, Some(ClaimValue::Bytes(spki.clone())))
         .unwrap();
     let before = by_oid.to_tbs_evidence().unwrap();
-    assert_eq!(by_oid.add_signer(AkSigner::from_spki(spki)), Err(PkixAttestError::DuplicateSigner));
+    assert_invalid_input(by_oid.add_signer(AkSigner::from_spki(spki)), "already the value of an ak-spki claim");
     assert_eq!(by_oid.to_tbs_evidence().unwrap(), before);
 }
 
@@ -364,9 +375,12 @@ fn test_external_signature_and_pending_signers() {
     let mut signed = builder.sign().unwrap();
 
     assert_eq!(signed.pending_signers(), vec![Ak::Spki(external_spki.clone())]);
-    assert_eq!(signed.encode(), Err(PkixAttestError::PendingSigners));
-    assert_eq!(signed.evidence().map(|_| ()), Err(PkixAttestError::PendingSigners));
-    assert!(matches!(EvidenceFormat::encode(&signed), Err(FormatError::PkixAttestError(PkixAttestError::PendingSigners))));
+    assert_incomplete(signed.encode());
+    assert_incomplete(signed.evidence());
+    assert!(matches!(
+        EvidenceFormat::encode(&signed),
+        Err(FormatError::PkixAttestError(PkixAttestError::Incomplete(_)))
+    ));
 
     // Every signer signs the TBS, so the external signer's message is tbs_der().
     let message = signed.tbs_der().unwrap();
@@ -376,27 +390,24 @@ fn test_external_signature_and_pending_signers() {
 
     // Bad attempts leave the object unchanged.
     let before = signed.pending_signers();
-    assert_eq!(signed.add_external_signature(&ak, &algorithm, &[]), Err(PkixAttestError::EmptySignature));
-    assert_eq!(signed.add_external_signature(&ak, &[1, 2], &value), Err(PkixAttestError::InvalidDerValue));
-    assert_eq!(
+    assert_invalid_input(signed.add_external_signature(&ak, &algorithm, &[]), "empty signature");
+    assert_invalid_input(signed.add_external_signature(&ak, &[1, 2], &value), "well-formed DER");
+    // The local signer is not pending.
+    assert_invalid_input(
         signed.add_external_signature(&Ak::Spki(spki_of(&local)), &algorithm, &value),
-        Err(PkixAttestError::UnknownSigner),
-        "the local signer is not pending"
+        "No pending signer",
     );
-    assert_eq!(
+    // A malformed SPKI names no signer.
+    assert_invalid_input(
         signed.add_external_signature(&Ak::Spki(vec![1, 2]), &algorithm, &value),
-        Err(PkixAttestError::InvalidClaimValue),
-        "a malformed SPKI names no signer"
+        "claim value is not valid",
     );
     assert_eq!(signed.pending_signers(), before);
 
     signed.add_external_signature(&ak, &algorithm, &value).unwrap();
     assert!(signed.pending_signers().is_empty());
-    assert_eq!(
-        signed.add_external_signature(&ak, &algorithm, &value),
-        Err(PkixAttestError::UnknownSigner),
-        "a signer can be completed only once"
-    );
+    // A signer can be completed only once.
+    assert_invalid_input(signed.add_external_signature(&ak, &algorithm, &value), "No pending signer");
 
     // Registration order, not arrival order.
     let first_spki = signed.signatures()[0].sid.subject_public_key_info.as_ref().unwrap();
@@ -466,6 +477,62 @@ fn evidence_format_encode_decode_round_trips() {
     assert_eq!(der, signed.encode().unwrap());
     let back = <SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der).unwrap();
     assert_eq!(back.signature_count(), 1);
-    assert_eq!(back.tbs(), signed.tbs());
+    assert_eq!(back.elements(), signed.elements());
     assert!(<SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der[..der.len() - 1]).is_err());
+}
+
+#[test]
+fn pem_round_trips_signed_evidence_and_rejects_a_bare_payload() {
+    use attest::formats::{decode_as, AttestationData, SupportedFormat};
+    use attest::verifier::Verifier;
+
+    let json = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"1"}]}"#;
+    let (key, cert) = signing_fixtures("CN=AK");
+    let mut builder = from_json(json).unwrap();
+    let tbs_der = EvidenceFormat::encode(&builder).unwrap();
+    add_certified(&mut builder, &key, &cert, None).unwrap();
+    let signed = builder.sign().unwrap();
+
+    let pem = signed.to_pem().unwrap();
+    assert!(pem.starts_with("-----BEGIN EVIDENCE-----\n") && pem.ends_with("-----END EVIDENCE-----\n"), "{pem}");
+    assert_eq!(EvidenceFormat::encode_pem(&signed).unwrap(), pem);
+    let back = SignedPkixEvidence::from_pem(&pem, None, None).unwrap();
+    assert_eq!(back.encode().unwrap(), signed.encode().unwrap());
+    assert!(matches!(
+        decode_as(pem.as_bytes(), SupportedFormat::PkixAttest),
+        Ok(AttestationData::SignedPkixEvidence(_))
+    ));
+    assert!(Verifier::new(pem.clone().into_bytes(), Some(SupportedFormat::PkixAttest)).is_ok());
+
+    // The unsigned payload has no PEM form, and inside a PEM block it is rejected.
+    assert!(matches!(EvidenceFormat::encode_pem(&from_json(json).unwrap()), Err(FormatError::Pem(_))));
+    let bare = attest::codecs::pem::encode("EVIDENCE", &tbs_der);
+    assert!(matches!(
+        decode_as(bare.as_bytes(), SupportedFormat::PkixAttest),
+        Err(FormatError::Pem(message)) if message.contains("unsigned")
+    ));
+    assert!(Verifier::new(bare.into_bytes(), Some(SupportedFormat::PkixAttest)).is_err());
+}
+
+/// The sniffer, and `Verifier::new` with no format, which sniffs, exist only with the feature.
+#[cfg(feature = "allow_lenient_parsing")]
+#[test]
+fn pem_is_sniffed_when_signed_and_not_when_a_bare_payload() {
+    use attest::formats::format_sniffer::decode_with_sniffer;
+    use attest::formats::AttestationData;
+    use attest::verifier::Verifier;
+
+    let json = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"1"}]}"#;
+    let (key, cert) = signing_fixtures("CN=AK");
+    let mut builder = from_json(json).unwrap();
+    let tbs_der = EvidenceFormat::encode(&builder).unwrap();
+    add_certified(&mut builder, &key, &cert, None).unwrap();
+    let pem = builder.sign().unwrap().to_pem().unwrap();
+
+    assert!(matches!(decode_with_sniffer(pem.clone().into_bytes()), Some(AttestationData::SignedPkixEvidence(_))));
+    assert!(Verifier::new(pem.into_bytes(), None).is_ok());
+
+    let bare = attest::codecs::pem::encode("EVIDENCE", &tbs_der);
+    assert!(decode_with_sniffer(bare.clone().into_bytes()).is_none());
+    assert!(Verifier::new(bare.into_bytes(), None).is_err());
 }

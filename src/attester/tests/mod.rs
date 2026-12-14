@@ -120,14 +120,16 @@ fn pkix_attester_reports_unknown_and_invalid_claims() {
         assert!(
             matches!(
                 encode_pkix_claim(string_claim(name, ClaimValue::Null)),
-                Err(FormatError::PkixAttestError(PkixAttestError::ClaimTypeUnknown))
+                Err(FormatError::PkixAttestError(PkixAttestError::ClaimTypeUnknown(message)))
+                    if message.contains("claim type is not known")
             ),
             "{name}"
         );
     }
     assert!(matches!(
         encode_pkix_claim(string_claim("vendor", ClaimValue::Bool(true))),
-        Err(FormatError::PkixAttestError(PkixAttestError::InvalidClaimValue))
+        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
+            if message.contains("claim value is not valid")
     ));
 }
 
@@ -136,7 +138,8 @@ fn pkix_attester_propagates_tbs_validation_errors() {
     let result = encode_pkix_claim(string_claim("key_expiry", ClaimValue::Time(1_700_000_000)));
     assert!(matches!(
         result,
-        Err(FormatError::PkixAttestError(PkixAttestError::MissingKeyIdentifier))
+        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
+            if message.contains("key_identifier")
     ));
 }
 
@@ -155,7 +158,8 @@ fn pkix_attester_preserves_builder_duplicate_checks() {
     }
     assert!(matches!(
         attester.encode_unsigned(&SupportedFormat::PkixAttest),
-        Err(FormatError::PkixAttestError(PkixAttestError::DuplicateNotAllowed))
+        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
+            if message.contains("duplicates are not allowed")
     ));
 }
 
@@ -173,7 +177,8 @@ fn pkix_attester_layers_added_claims_onto_explicit_elements() {
 fn pkix_attester_rejects_empty_explicit_elements() {
     assert!(matches!(
         Attester::try_from_json(r#"{ "platform": {} }"#.to_string()),
-        Err(FormatError::PkixAttestError(PkixAttestError::EmptyElement))
+        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
+            if message.contains("at least one claim")
     ));
 }
 

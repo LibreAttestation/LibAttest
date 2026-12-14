@@ -1,6 +1,9 @@
 # LibAttest CLI
 
-This module holds the command-line wrapper.
+The command-line wrapper, in its own crate (package and binary `attesttool`) in the workspace of the library. Build
+and run it with `cargo build -p attesttool` / `cargo run -p attesttool -- ...` (or `--workspace`): the workspace has
+no `default-members`, so a plain `cargo build` at the root builds only the library. The CLI always enables the
+library's `allow_lenient_parsing` feature and decodes with `Strictness::Lenient`.
 
 ## Attester
 
@@ -8,6 +11,15 @@ This module holds the command-line wrapper.
 `rsa2048`, `rsa3072`, `rsa4096`, `p224`, `p256`, `p384`, and `p521`.
 RSA profiles use RSA-PSS with SHA-256; ECDSA profiles use the curve-specific
 SHA-2 digest.
+
+Signed Evidence is checked before it is written: `attest` decodes its own output with the library's Strict
+`SignedPkixEvidence::from_der` and fails, writing nothing, if that is rejected.
+
+The output is raw DER by default. `-x` writes it as lowercase hex, `-b` as Base64, and
+`-p` / `--pem` as PEM: one block labelled `EVIDENCE` (RFC 7468: 64-column lines, LF
+line endings, a final newline). These three options exclude each other. Only signed
+pkix-attest Evidence has a PEM form, so `--pem` is an error with `--tbs-only` or with
+plain JSON.
 
 Private-key files are unencrypted PKCS#8 DER. ML-DSA imports also accept an
 exact 32-byte raw seed for the selected parameter set; standalone raw expanded
@@ -24,8 +36,13 @@ attesttool verify [-f pkix-attest] [-i FILE]
 ```
 
 - Input is read from stdin unless `-i FILE` is supplied. Its encoding is
-  detected: hexadecimal if it decodes as hex, otherwise Base64 if it decodes as
-  Base64, otherwise raw DER. Whitespace in hex or Base64 input is ignored.
+  detected: PEM if it begins with `-----BEGIN ` (after any whitespace), otherwise
+  hexadecimal if it decodes as hex, otherwise Base64 if it decodes as Base64,
+  otherwise raw DER. Whitespace in hex or Base64 input is ignored. PEM must be
+  exactly one block labelled `EVIDENCE` holding signed Evidence, with nothing
+  but whitespace around it; any other label, several blocks, or an unsigned
+  payload is an error (exit 2), reported as such. `-v` names the detected
+  encoding.
 - `--ca-certs` is a bag of CA certificates (DER, PEM, or a PEM bundle) used
   for path building; each is accepted as a trust anchor. It may be repeated.
   Trust anchors are not inferred from the Evidence.
@@ -52,6 +69,9 @@ attesttool verify [-f pkix-attest] [-i FILE]
 
   Ambiguous forms such as `11/14/2026`, and times before 1970, are rejected
   with exit code 2.
+- Evidence is decoded Lenient (there is no strictness option). Elements and claims that this tool does not
+  recognize are accepted, and reported twice: as `Warning: ignored unrecognized ...` lines on stderr, and in the
+  JSON report under `ignored`, with dotted OIDs. The report's `strictness` says how the Evidence was decoded.
 - The JSON report always goes to stdout; diagnostics and optional progress go
   to stderr.
 - Exit code `0` means verified, `1` means verification failed, and `2` means
@@ -72,14 +92,14 @@ One of the missing features is that we can produce a pkixattest with only an emb
 
 ## Shell tests
 
-`src/cli/tests/test_*.sh` exercise the binary end to end. `test_pkix_round_trip.sh`
-attests every file in `src/cli/sample_claims` under a fresh test CA, once per
+`cli/tests/test_*.sh` exercise the binary end to end. `test_pkix_round_trip.sh`
+attests every file in `cli/sample_claims` under a fresh test CA, once per
 signing algorithm. It then checks that `attesttool verify` accepts the Evidence,
 and that it rejects tampered Evidence, a wrong or missing trust anchor, and
 malformed input. Run all of them, building first, with:
 
 ```
-$ src/cli/tests/test_all.sh
+$ cli/tests/test_all.sh
 ```
 
 Set `ATTESTTOOL` to test another binary (nothing is built). Set

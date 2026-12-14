@@ -3,6 +3,7 @@ use crate::crypto::{Signer, SigningAlg, SigningKey};
 use crate::formats::pkixattest::{AkSigner, PkixEvidenceBuilder, asn1, x509_extensions};
 use crate::formats::{ClaimValue, SupportedFormat};
 
+use crate::formats::FormatError;
 use super::*;
 
 struct Ak {
@@ -129,34 +130,34 @@ fn key_id_resolver_supplies_the_key_or_certificate() {
 
     // Key: the resolver is called with the key ID from the evidence.
     let mut verifier = make_verifier(&evidence);
-    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let (seen_in_cb, spki_in_cb) = (seen.clone(), spki.clone());
     verifier.set_key_id_resolver(move |kid| {
-        seen_in_cb.borrow_mut().push(kid.to_vec());
-        (Some(PublicKey::from_spki_der(&spki_in_cb).unwrap()), None)
+        seen_in_cb.lock().unwrap().push(kid.to_vec());
+        Some(ResolvedKey::Uncertified(spki_in_cb.clone()))
     });
     let (passed, report) = verifier.verify();
     assert!(passed, "{report:?}");
-    assert_eq!(*seen.borrow(), vec![b"kid".to_vec()]);
+    assert_eq!(*seen.lock().unwrap(), vec![b"kid".to_vec()]);
 
     // Certificate: trusted without a trust anchor, and it names the signer.
     let mut verifier = make_verifier(&evidence);
     let cert = ak.certificate.clone();
-    verifier.set_key_id_resolver(move |_| (None, Some(cert.clone())));
+    verifier.set_key_id_resolver(move |_| Some(ResolvedKey::Certified(cert.clone())));
     let (passed, report) = verifier.verify();
     assert!(passed, "{report:?}");
     assert_eq!(report.signatures[0].signer.as_deref(), Some("CN=Verifier AK"));
 
     // A key ID the resolver does not know.
     let mut verifier = make_verifier(&evidence);
-    verifier.set_key_id_resolver(|_| (None, None));
+    verifier.set_key_id_resolver(|_| None);
     assert!(!verifier.verify().0);
 
     // A resolved key that did not make the signature.
     let other = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
     let other_spki = other.subject_public_key_info_der().unwrap();
     let mut verifier = make_verifier(&evidence);
-    verifier.set_key_id_resolver(move |_| (Some(PublicKey::from_spki_der(&other_spki).unwrap()), None));
+    verifier.set_key_id_resolver(move |_| Some(ResolvedKey::Uncertified(other_spki.clone())));
     assert!(!verifier.verify().0);
 }
 
@@ -212,4 +213,88 @@ fn encodes_json_results_and_rejects_other_formats() {
     let result: serde_json::Value = serde_json::from_slice(&report.encode(ResultEncoding::Json).unwrap()).unwrap();
     assert_eq!(result["success"], true);
     assert!(result["signatures"].is_array());
+}
+
+/// DER of Evidence with a platform claim of an unknown type and an element of an unknown type. The signature
+/// is a placeholder: these tests are about decoding.
+fn unrecognized_evidence_der() -> Vec<u8> {
+    use rasn::prelude::{Any, Integer, Oid};
+    let claim_type = Oid::new(&[1, 3, 6, 1, 4, 1, 99999, 2]).unwrap().to_owned();
+    let element_type = Oid::new(&[1, 3, 6, 1, 4, 1, 99999, 1]).unwrap().to_owned();
+    let claim = || asn1::ReportedClaim::new(claim_type.clone(), Any::new(vec![0x01, 0x01, 0xff]));
+    let platform = asn1::ReportedElement::new(
+        crate::formats::pkixattest::oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
+        vec![claim()],
+    );
+    let unknown = asn1::ReportedElement::new(element_type, vec![claim()]);
+    let tbs = asn1::TbsEvidence::new(Integer::from(1), vec![platform, unknown]);
+    let sid = asn1::SignerIdentifier::new(Some(vec![1].into()), None, None);
+    let algorithm = rasn::der::decode(&[0x30, 0x04, 0x06, 0x02, 0x2a, 0x03]).unwrap();
+    let signature = asn1::SignatureBlock::new(sid, algorithm, vec![0x55].into());
+    rasn::der::encode(&asn1::Evidence::new(tbs, vec![signature], None)).unwrap()
+}
+
+#[test]
+fn new_is_strict_and_rejects_unrecognized_items() {
+    let result = Verifier::new(unrecognized_evidence_der(), Some(SupportedFormat::PkixAttest));
+    assert!(
+        matches!(&result, Err(VerifierError::Decode(FormatError::PkixAttestError(
+            crate::formats::pkixattest::PkixAttestError::Unrecognized(_)
+        )))),
+        "{:?}",
+        result.err()
+    );
+}
+
+#[cfg(not(feature = "allow_lenient_parsing"))]
+#[test]
+fn no_format_is_an_error_without_the_sniffer() {
+    let ak = create_ak("CN=Verifier AK");
+    let der = rasn::der::encode(&make_evidence(&ak.key, Some(&ak.certificate), None)).unwrap();
+    assert!(matches!(Verifier::new(der, None), Err(VerifierError::FormatRequired)));
+}
+
+#[cfg(feature = "allow_lenient_parsing")]
+#[test]
+fn no_format_is_sniffed_and_then_decoded_with_the_requested_strictness() {
+    let ak = create_ak("CN=Verifier AK");
+    let der = rasn::der::encode(&make_evidence(&ak.key, Some(&ak.certificate), None)).unwrap();
+    assert_eq!(Verifier::new(der.clone(), None).unwrap().strictness(), Strictness::Strict);
+    assert_eq!(Verifier::new_with(der, None, Strictness::Lenient).unwrap().strictness(), Strictness::Lenient);
+
+    // The sniffer finds the format, but the requested strictness still applies to the decoding.
+    assert!(Verifier::new(unrecognized_evidence_der(), None).is_err());
+    assert!(Verifier::new_with(unrecognized_evidence_der(), None, Strictness::Strict).is_err());
+    assert!(Verifier::new_with(unrecognized_evidence_der(), None, Strictness::StrictIgnoreUnrecognized).is_ok());
+
+    // Plain JSON is sniffed, and then not supported.
+    let json = br#"{"claims":{"hwmodel":"m"},"signature":null}"#.to_vec();
+    assert!(matches!(Verifier::new(json, None), Err(VerifierError::UnsupportedFormat)));
+}
+
+#[cfg(feature = "allow_lenient_parsing")]
+#[test]
+fn the_report_says_how_the_evidence_was_decoded_and_what_was_ignored() {
+    let ak = create_ak("CN=Verifier AK");
+    let evidence = make_evidence(&ak.key, Some(&ak.certificate), None);
+    let mut verifier = make_verifier(&evidence);
+    verifier.add_trust_anchors(vec![ak.root]);
+    let (_, report) = verifier.verify();
+    assert_eq!(report.strictness, Strictness::Strict);
+    assert!(report.ignored.is_empty());
+
+    let verifier =
+        Verifier::new_with(unrecognized_evidence_der(), Some(SupportedFormat::PkixAttest), Strictness::Lenient).unwrap();
+    let (passed, report) = verifier.verify();
+    assert!(!passed, "the placeholder signature cannot verify");
+    assert_eq!(report.ignored.len(), 2);
+    let json: serde_json::Value = serde_json::from_slice(&report.encode(ResultEncoding::Json).unwrap()).unwrap();
+    assert_eq!(json["strictness"], "Lenient");
+    assert_eq!(
+        json["ignored"],
+        serde_json::json!([
+            {"type": "claim", "element_type": "1.3.6.1.5.5.99999.0.1", "claim_type": "1.3.6.1.4.1.99999.2"},
+            {"type": "element", "element_type": "1.3.6.1.4.1.99999.1"}
+        ])
+    );
 }

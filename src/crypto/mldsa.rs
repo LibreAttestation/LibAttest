@@ -5,6 +5,7 @@ use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 use bouncycastle_core::signature_key::{SigningKey, VerifyingKey};
 use bouncycastle_core::traits::{SignaturePrivateKey, SignaturePublicKey};
 use bouncycastle_rng::DefaultRNG;
+use bouncycastle_utils::ct;
 use bouncycastle_mldsa::{
     MLDSA_SEED_LEN, MLDSA44, MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65,
     MLDSA65_PK_LEN, MLDSA65_SK_LEN, MLDSA65PrivateKey, MLDSA65PublicKey, MLDSA87, MLDSA87_PK_LEN, MLDSA87_SK_LEN,
@@ -129,12 +130,12 @@ impl Key {
         let inner = Self::from_expanded(algorithm, &expanded)?;
         if let PrivateEncoding::Both(seed) = encoding {
             let generated = Self::from_seed(algorithm, &seed)?;
-            if Self::expanded_bytes(&generated) != expanded {
+            if !ct::ct_eq_bytes(&Self::expanded_bytes(&generated), &expanded) {
                 return Err(CryptoError::InvalidPrivateKey);
             }
         }
         if let Some(public_key) = info.public_key {
-            if Self::public_key_bytes(&inner) != public_key {
+            if !ct::ct_eq_bytes(&Self::public_key_bytes(&inner), public_key) {
                 return Err(CryptoError::InvalidPrivateKey);
             }
         }

@@ -18,6 +18,7 @@
 //! Every element is optional, and `key` may repeat. Unlike the flat generic form, this form is
 //! strict: unknown fields, unknown claim names and unsupported value types are errors.
 
+use crate::codecs;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
@@ -26,7 +27,7 @@ use super::asn1::{self, ReportedClaim};
 use super::known_claims::KnownClaimTypes;
 use super::known_elements::KnownElementTypes;
 use super::pkix_evidence::{ClaimValueType, PkixEvidenceBuilder};
-use bouncycastle_base64 as base64;
+use crate::codecs::base64;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Utf8String};
 use crate::formats::{ClaimValue, FormatError};
 
@@ -81,16 +82,13 @@ fn to_claims(
     map: &IndexMap<String, Value>,
     claim_types: &KnownClaimTypes,
 ) -> Result<Vec<(String, ClaimValue)>, FormatError> {
-    use ::base64::Engine as _;
-
     map.iter()
         .map(|(name, value)| {
             let value_type = claim_types.get_by_name(name).map(|config| config.valuetype);
             let value = match (value_type, value) {
                 (Some(ClaimValueType::Bytes), Value::String(b64)) => ClaimValue::Bytes(
-                    ::base64::engine::general_purpose::STANDARD
-                        .decode(b64.as_bytes())
-                        .map_err(|e| FormatError::EncodingError(format!("claim \"{name}\": invalid base64: {e}")))?,
+                    base64::decode(b64)
+                        .map_err(|e| FormatError::EncodingError(format!("claim \"{name}\": {e}")))?,
                 ),
                 (Some(ClaimValueType::Time), value) => parse_time(name, value)?,
                 (Some(ClaimValueType::KeyPurposes), Value::Array(purposes)) => ClaimValue::Array(
@@ -177,7 +175,7 @@ pub(crate) fn claim_json_value(value_type: &ClaimValueType, value: &Any) -> Resu
 }
 
 fn decode_claim<T: rasn::Decode>(der: &[u8]) -> Result<T, String> {
-    let (value, remainder) = rasn::der::decode_with_remainder::<T>(der).map_err(|error| error.to_string())?;
+    let (value, remainder) = codecs::der::decode_with_remainder::<T>(der).map_err(|error| error.to_string())?;
     if remainder.is_empty() {
         Ok(value)
     } else {
@@ -241,7 +239,7 @@ pub(crate) fn render_signatures(
     signatures: &[asn1::SignatureBlock],
     intermediates: &[rasn_pkix::Certificate],
 ) -> Result<Value, FormatError> {
-    let der = |value: &dyn Fn() -> Result<Vec<u8>, rasn::error::EncodeError>, what: &str| {
+    let der = |value: &dyn Fn() -> Result<Vec<u8>, codecs::CodecError>, what: &str| {
         value()
             .map(|bytes| Value::String(base64::encode(&bytes)))
             .map_err(|e| FormatError::EncodingError(format!("{what}: {e}")))
@@ -256,11 +254,11 @@ pub(crate) fn render_signatures(
         if let Some(spki) = &block.sid.subject_public_key_info {
             sid.insert(
                 "subjectPublicKeyInfo".into(),
-                der(&|| rasn::der::encode(spki), "signer SPKI")?,
+                der(&|| codecs::der::encode(spki), "signer SPKI")?,
             );
         }
         if let Some(cert) = &block.sid.certificate {
-            sid.insert("certificate".into(), der(&|| rasn::der::encode(cert), "signer certificate")?);
+            sid.insert("certificate".into(), der(&|| codecs::der::encode(cert), "signer certificate")?);
         }
 
         let mut algorithm = serde_json::Map::new();
@@ -287,7 +285,7 @@ pub(crate) fn render_signatures(
     if !intermediates.is_empty() {
         let certs = intermediates
             .iter()
-            .map(|cert| der(&|| rasn::der::encode(cert), "intermediate certificate"))
+            .map(|cert| der(&|| codecs::der::encode(cert), "intermediate certificate"))
             .collect::<Result<Vec<_>, _>>()?;
         root.insert("intermediateCertificates".into(), Value::Array(certs));
     }

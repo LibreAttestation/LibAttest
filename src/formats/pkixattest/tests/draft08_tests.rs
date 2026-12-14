@@ -9,6 +9,11 @@ use crate::formats::ClaimValue;
 use rasn::prelude::{Any, Integer, ObjectIdentifier, Oid};
 use rasn_pkix::SubjectPublicKeyInfo;
 
+/// The error is an `InvalidInput` whose message contains `expected`.
+fn assert_invalid_input<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: &str) {
+    assert!(matches!(&result, Err(PkixAttestError::InvalidInput(message)) if message.contains(expected)), "{result:?}");
+}
+
 const SPKI_DER: &[u8] = &[0x30, 0x0a, 0x30, 0x04, 0x06, 0x02, 0x2a, 0x03, 0x03, 0x02, 0x00, 0xaa];
 const CERT_DER: &[u8] = &[
     0x30, 0x45, 0x30, 0x39, 0x02, 0x01, 0x01, 0x30, 0x04, 0x06, 0x02, 0x2a, 0x03, 0x30, 0x00, 0x30, 0x1e, 0x17, 0x0d,
@@ -116,46 +121,26 @@ fn spki_and_key_purposes_use_structured_der() {
 #[test]
 fn builder_rejects_missing_wrong_and_invalid_values() {
     let mut builder = PkixEvidenceBuilder::new();
-    assert_eq!(
-        builder.add_claim_by_name("key_identifier".into(), None),
-        Err(PkixAttestError::MissingClaimValue)
-    );
-    assert_eq!(
-        builder.add_claim_by_name("key_identifier".into(), Some(ClaimValue::Null)),
-        Err(PkixAttestError::InvalidClaimValue)
-    );
-    assert_eq!(
-        builder.add_claim_by_name("hwmodel".into(), Some(ClaimValue::Bool(true))),
-        Err(PkixAttestError::InvalidClaimValue)
-    );
-    assert_eq!(
+    let invalid = "claim value is not valid";
+    assert_invalid_input(builder.add_claim_by_name("key_identifier".into(), None), "requires a value");
+    assert_invalid_input(builder.add_claim_by_name("key_identifier".into(), Some(ClaimValue::Null)), invalid);
+    assert_invalid_input(builder.add_claim_by_name("hwmodel".into(), Some(ClaimValue::Bool(true))), invalid);
+    assert_invalid_input(
         builder.add_claim_by_name("key_spki".into(), Some(ClaimValue::Bytes(vec![0x04, 0x00]))),
-        Err(PkixAttestError::InvalidClaimValue)
+        invalid,
     );
-    assert_eq!(
-        builder.add_claim_by_name(
-            "key_purpose".into(),
-            Some(ClaimValue::Array(vec![ClaimValue::String("not-an-oid".into())]))
-        ),
-        Err(PkixAttestError::InvalidClaimValue)
-    );
-    assert_eq!(
-        builder.add_claim_by_name(
-            "key_purpose".into(),
-            Some(ClaimValue::Array(vec![ClaimValue::String("1.40.1".into())]))
-        ),
-        Err(PkixAttestError::InvalidClaimValue)
-    );
-    assert_eq!(
-        builder.add_claim_by_name(
-            "key_purpose".into(),
-            Some(ClaimValue::Array(vec![ClaimValue::String("1".into())]))
-        ),
-        Err(PkixAttestError::InvalidClaimValue)
-    );
-    assert_eq!(
+    for purpose in ["not-an-oid", "1.40.1", "1"] {
+        assert_invalid_input(
+            builder.add_claim_by_name(
+                "key_purpose".into(),
+                Some(ClaimValue::Array(vec![ClaimValue::String(purpose.into())])),
+            ),
+            invalid,
+        );
+    }
+    assert_invalid_input(
         builder.add_claim_by_name("key_expiry".into(), Some(ClaimValue::Time(u64::MAX))),
-        Err(PkixAttestError::InvalidClaimValue)
+        invalid,
     );
     assert!(builder.elements().is_empty());
 }
@@ -231,9 +216,9 @@ fn duplicate_policies_apply_to_claims_and_elements() {
     builder
         .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(false)))
         .unwrap();
-    assert_eq!(
+    assert_invalid_input(
         builder.add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true))),
-        Err(PkixAttestError::DuplicateNotAllowed)
+        "duplicates are not allowed",
     );
     builder.set_replace_if_dup(true);
     builder
@@ -254,12 +239,9 @@ fn duplicate_policies_apply_to_claims_and_elements() {
         )
         .unwrap();
     builder.add_element(transaction.clone()).unwrap();
-    assert_eq!(
-        builder.add_element(transaction),
-        Err(PkixAttestError::DuplicateNotAllowed)
-    );
+    assert_invalid_input(builder.add_element(transaction), "duplicates are not allowed");
     let empty = builder.new_element_from_string("platform".into()).unwrap();
-    assert_eq!(builder.add_element(empty), Err(PkixAttestError::EmptyElement));
+    assert_invalid_input(builder.add_element(empty), "at least one claim");
 }
 
 #[test]
@@ -282,9 +264,9 @@ fn repeated_identifiers_and_distinct_attestation_keys_are_allowed() {
     assert_eq!(builder.elements()[0].claims().len(), 2);
     assert_eq!(builder.elements()[1].claims().len(), 2);
     assert!(builder.to_tbs_evidence().is_ok());
-    assert_eq!(
+    assert_invalid_input(
         builder.add_claim_by_name("ak-spki".into(), Some(ClaimValue::Bytes(SPKI_DER.to_vec()))),
-        Err(PkixAttestError::DuplicateNotAllowed)
+        "duplicates are not allowed",
     );
 }
 
@@ -464,7 +446,7 @@ fn custom_claim_aliases_are_rejected_when_they_shadow_known_names() {
     let before = registry_snapshot(&claims);
     let mut custom = claims.get_by_name("key_identifier").unwrap();
     custom.alt_names = vec!["key-alias".into(), "vendor".into()];
-    assert_eq!(claims.add(custom), Err(PkixAttestError::DuplicateClaimName));
+    assert_invalid_input(claims.add(custom), "claim name conflicts");
     assert_eq!(registry_snapshot(&claims), before);
     assert!(claims.get_by_name("key-alias").is_none());
 
@@ -533,10 +515,10 @@ fn claim_config_registration_uses_shared_name_collision_checker() {
         let mut claims = KnownClaimTypes::builtin();
         let config = custom_config(name, index as u32 + 1, aliases);
         let new_oid = config.oid.clone();
-        assert_eq!(
-            claims.add(config),
-            Err(PkixAttestError::DuplicateClaimName),
-            "{name} {aliases:?}"
+        let result = claims.add(config);
+        assert!(
+            matches!(&result, Err(PkixAttestError::InvalidInput(message)) if message.contains("claim name conflicts")),
+            "{name} {aliases:?}: {result:?}"
         );
         assert!(claims.get_by_oid(&new_oid).is_none(), "{name} {aliases:?} was added anyway");
     }
@@ -547,9 +529,9 @@ fn claim_config_registration_uses_shared_name_collision_checker() {
 
     let mut existing_alias = KnownClaimTypes::builtin();
     existing_alias.add(custom_config("first", 101, &["shared"])).unwrap();
-    assert_eq!(
+    assert_invalid_input(
         existing_alias.add(custom_config("second", 102, &["shared"])),
-        Err(PkixAttestError::DuplicateClaimName)
+        "claim name conflicts",
     );
 }
 
@@ -566,16 +548,16 @@ fn claim_config_replacement_is_collision_checked_before_mutation() {
     let before = registry_snapshot(&claims);
     let mut conflicting_replacement = claims.get_by_name("renamed-key-identifier").unwrap();
     conflicting_replacement.alt_names = vec!["vendor".into()];
-    assert_eq!(claims.add(conflicting_replacement), Err(PkixAttestError::DuplicateClaimName));
+    assert_invalid_input(claims.add(conflicting_replacement), "claim name conflicts");
     assert_eq!(registry_snapshot(&claims), before);
 }
 
 #[test]
 fn timestamp_alias_preserves_validation_and_duplicate_rules() {
     let mut invalid = PkixEvidenceBuilder::new();
-    assert_eq!(
+    assert_invalid_input(
         invalid.add_claim_by_name("iat".into(), Some(ClaimValue::Int(0))),
-        Err(PkixAttestError::InvalidClaimValue)
+        "claim value is not valid",
     );
 
     let mut duplicate = PkixEvidenceBuilder::new();
@@ -583,9 +565,9 @@ fn timestamp_alias_preserves_validation_and_duplicate_rules() {
     duplicate
         .add_claim_by_name("timestamp".into(), Some(ClaimValue::Time(0)))
         .unwrap();
-    assert_eq!(
+    assert_invalid_input(
         duplicate.add_claim_by_name("iat".into(), Some(ClaimValue::Time(1))),
-        Err(PkixAttestError::DuplicateNotAllowed)
+        "duplicates are not allowed",
     );
 }
 
@@ -629,10 +611,7 @@ fn known_oids_are_fixed_and_validation_uses_them() {
     incomplete
         .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true)))
         .unwrap();
-    assert_eq!(
-        incomplete.to_tbs_evidence(),
-        Err(PkixAttestError::MissingKeyIdentifier)
-    );
+    assert_invalid_input(incomplete.to_tbs_evidence(), "key_identifier");
 }
 
 #[test]

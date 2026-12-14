@@ -1,0 +1,307 @@
+//! Building the CMS Evidence payload and registering its signer, through the public API only.
+//!
+//! Cloned and adapted from `pkixattest`'s `test_pkix_evidence.rs`: an integration test, so that it
+//! shows an outside caller (such as an HSM integration) needs no crate-private access. Signing and
+//! verification tests come with those features (Phases 2 and 3).
+
+use attest::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate};
+use attest::formats::pkixattest_cms::{x509_extensions, AkSigner, PkixAttestError, PkixEvidenceBuilder};
+use attest::formats::pkixattest_cms::oids;
+use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
+use attest::{Signer, SigningAlg, SigningKey};
+use rasn::prelude::{ObjectIdentifier, Oid};
+
+/// Structured JSON parsed with the built-in types, as a builder that can borrow keys.
+fn from_json<'k>(json: &str) -> Result<PkixEvidenceBuilder<'static, 'k>, FormatError> {
+    PkixEvidenceBuilder::from_json_with_types(json, None, None)
+}
+
+/// The error is an `InvalidInput` whose message contains `expected`.
+fn assert_invalid_input<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: &str) {
+    assert!(matches!(&result, Err(PkixAttestError::InvalidInput(message)) if message.contains(expected)), "{result:?}");
+}
+
+fn signing_fixtures(dn: &str) -> (SigningKey, Certificate) {
+    let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    let cert = issue_certificate(&ca, &ca_key, dn, &key.subject_public_key_info_der().unwrap(), &x509_extensions())
+        .unwrap();
+    (key, cert)
+}
+
+/// A builder with one claim and no signer.
+fn base_builder<'k>() -> PkixEvidenceBuilder<'static, 'k> {
+    let mut pkix = PkixEvidenceBuilder::new();
+    pkix.add_claim_by_name("key_identifier".to_string(), Some(ClaimValue::String("k".to_string())))
+        .unwrap();
+    pkix
+}
+
+fn spki_of(key: &SigningKey) -> Vec<u8> {
+    key.subject_public_key_info_der().unwrap()
+}
+
+/// The DER of the builder's payload: what a `SignedData` would encapsulate.
+fn payload_der(builder: &PkixEvidenceBuilder<'_, '_>) -> Vec<u8> {
+    EvidenceFormat::encode(builder).unwrap()
+}
+
+// ---- claims ---------------------------------------------------------------------------------
+
+#[test]
+fn test_add_claim_by_name() {
+    let mut pkix = PkixEvidenceBuilder::new();
+    let res = pkix.add_claim_by_name("key_identifier".to_string(), Some(ClaimValue::String("test-key".to_string())));
+    assert!(res.is_ok());
+    assert_eq!(pkix.elements().len(), 1);
+    assert_eq!(pkix.elements()[0].claims().len(), 1);
+}
+
+#[test]
+fn test_reject_duplicate_claim() {
+    let mut pkix = PkixEvidenceBuilder::new();
+    let res1 = pkix.add_claim_by_name("key_extractable".to_string(), Some(ClaimValue::Bool(false)));
+    assert!(res1.is_ok());
+    let res2 = pkix.add_claim_by_name("key_extractable".to_string(), Some(ClaimValue::Bool(true)));
+    assert_invalid_input(res2, "duplicates are not allowed");
+    assert_eq!(pkix.elements().len(), 1);
+    assert_eq!(pkix.elements()[0].claims().len(), 1);
+}
+
+#[test]
+fn test_add_claim_unknown_name() {
+    let mut pkix = PkixEvidenceBuilder::new();
+    let res = pkix.add_claim_by_name("nonexistent_claim".to_string(), None);
+    assert!(matches!(res, Err(PkixAttestError::ClaimTypeUnknown(message)) if message.contains("claim type is not known")));
+}
+
+#[test]
+fn test_add_claim_various_claim_values() {
+    let mut pkix = PkixEvidenceBuilder::new();
+    assert!(pkix.add_claim_by_name("key_extractable".to_string(), Some(ClaimValue::Bool(false))).is_ok());
+    assert!(pkix.add_claim_by_name("key_expiry".to_string(), Some(ClaimValue::Time(1700000000))).is_ok());
+    assert!(pkix.add_claim_by_name("key_device_bound".to_string(), Some(ClaimValue::Bool(true))).is_ok());
+}
+
+#[test]
+fn test_add_claim_by_oid() {
+    let mut pkix = PkixEvidenceBuilder::new();
+    let res = pkix.add_claim_by_oid(&oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, Some(ClaimValue::String("my-key".to_string())));
+    assert!(res.is_ok());
+    assert_eq!(pkix.elements().len(), 1);
+    assert_eq!(pkix.elements()[0].claims().len(), 1);
+}
+
+// ---- JSON -----------------------------------------------------------------------------------
+
+#[test]
+fn test_from_json() {
+    let pkix = from_json(
+        r#"{ "platform": { "hwmodel": "eA==" },
+             "transaction": { "nonce": "AAEC" },
+             "key": [ { "key_identifier": "a" }, { "key_identifier": "b" } ] }"#,
+    )
+    .unwrap();
+    assert_eq!(pkix.elements().len(), 4); // platform, transaction, 2 keys
+    assert!(pkix.has_claim(&oids::ID_EVIDENCE_CLAIM_TRANSACTION_NONCE));
+    assert!(!pkix.has_claim(&oids::ID_EVIDENCE_CLAIM_KEY_SPKI));
+}
+
+#[test]
+fn test_from_json_is_strict() {
+    assert!(from_json(r#"{ "bogus": {} }"#).is_err());
+    assert!(from_json(r#"{ "key": [ { "no_such_claim": "x" } ] }"#).is_err());
+    assert!(from_json("not json").is_err());
+}
+
+#[test]
+fn evidence_format_json_round_trip() {
+    let json = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"1","key_extractable":false},{"key_identifier":"2"}]}"#;
+
+    let builder = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json(json).unwrap();
+    let out = builder.to_json().unwrap();
+    let a: serde_json::Value = serde_json::from_str(json).unwrap();
+    let b: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(a, b);
+
+    assert!(!<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::x509_ak_extensions().extended_key_usage.is_empty());
+    assert!(<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json("{\"bogus\":{}}").is_err());
+}
+
+#[test]
+fn from_json_base64_decodes_bytes_claims() {
+    let pkix = from_json(r#"{ "transaction": { "nonce": "AAEC" } }"#).unwrap();
+    let claim = &pkix.elements()[0].claims()[0];
+    assert_eq!(claim.value.as_bytes(), [0x04, 0x03, 0x00, 0x01, 0x02]); // OCTET STRING 00 01 02
+    assert!(from_json(r#"{ "transaction": { "nonce": "!!!" } }"#).is_err());
+}
+
+#[test]
+fn from_json_parses_time_claims() {
+    // Integer seconds and RFC 3339 are equivalent.
+    let a = from_json(r#"{ "transaction": { "timestamp": 1763726400 } }"#).unwrap();
+    let b = from_json(r#"{ "transaction": { "timestamp": "2025-11-21T12:00:00Z" } }"#).unwrap();
+    let c = from_json(r#"{ "transaction": { "timestamp": "2025-11-21T07:00:00-05:00" } }"#).unwrap();
+    assert_eq!(a.elements(), b.elements());
+    assert_eq!(a.elements(), c.elements());
+    // The "iat" alias works too.
+    assert!(from_json(r#"{ "transaction": { "iat": 1763726400 } }"#).is_ok());
+
+    // to_json writes integer seconds, which round-trips.
+    let out = EvidenceFormat::to_json(&a).unwrap();
+    assert_eq!(out, r#"{"transaction":{"timestamp":1763726400}}"#);
+    let again = from_json(&out).unwrap();
+    assert_eq!(again.elements(), a.elements());
+
+    for bad in [
+        r#"{ "transaction": { "timestamp": -1 } }"#,
+        r#"{ "transaction": { "timestamp": 1.5 } }"#,
+        r#"{ "transaction": { "timestamp": "yesterday" } }"#,
+        r#"{ "transaction": { "timestamp": "1969-12-31T23:59:59Z" } }"#,
+        r#"{ "transaction": { "timestamp": true } }"#,
+    ] {
+        assert!(from_json(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn key_purpose_takes_capability_names_asn1_names_and_dotted_oids() {
+    let sign_dotted = oids::ID_EVIDENCE_KEY_CAPABILITY_SIGN.to_string();
+    let json = format!(
+        r#"{{ "key": [ {{ "key_identifier": "k",
+             "key_purpose": ["sign", "VERIFY", "id-evidence-key-capability-derive", "{sign_dotted}", "1.2.3.4"] }} ] }}"#
+    );
+    let builder = from_json(&json).unwrap();
+
+    // What went on the wire: the capability OIDs, plus the custom one the draft allows.
+    let claim = builder.elements()[0]
+        .claims()
+        .iter()
+        .find(|c| c.claim_type == *oids::ID_EVIDENCE_CLAIM_KEY_PURPOSE)
+        .unwrap();
+    let purposes: Vec<ObjectIdentifier> = rasn::der::decode(claim.value.as_bytes()).unwrap();
+    let expected = [
+        oids::ID_EVIDENCE_KEY_CAPABILITY_SIGN.clone(),
+        oids::ID_EVIDENCE_KEY_CAPABILITY_VERIFY.clone(),
+        oids::ID_EVIDENCE_KEY_CAPABILITY_DERIVE.clone(),
+        oids::ID_EVIDENCE_KEY_CAPABILITY_SIGN.clone(),
+        Oid::new(&[1, 2, 3, 4]).unwrap().to_owned(),
+    ];
+    assert_eq!(purposes, expected);
+
+    // On the way out the draft's names are used, and OIDs the draft does not define stay dotted.
+    let out: serde_json::Value = serde_json::from_str(&EvidenceFormat::to_json(&builder).unwrap()).unwrap();
+    assert_eq!(out["key"][0]["key_purpose"], serde_json::json!(["sign", "verify", "derive", "sign", "1.2.3.4"]));
+
+    // ... and what comes out can be read back to the same evidence.
+    let again = from_json(&EvidenceFormat::to_json(&builder).unwrap()).unwrap();
+    assert_eq!(again.elements(), builder.elements());
+}
+
+#[test]
+fn key_purpose_rejects_unknown_names_and_non_strings() {
+    for bad in [
+        r#"{ "key": [ { "key_identifier": "k", "key_purpose": ["not-a-capability"] } ] }"#,
+        r#"{ "key": [ { "key_identifier": "k", "key_purpose": ["CKA_SIGN"] } ] }"#,
+        r#"{ "key": [ { "key_identifier": "k", "key_purpose": [4] } ] }"#,
+        r#"{ "key": [ { "key_identifier": "k", "key_purpose": "sign" } ] }"#,
+    ] {
+        assert!(from_json(bad).is_err(), "{bad}");
+    }
+    // An empty list is a valid, empty SEQUENCE OF.
+    assert!(from_json(r#"{ "key": [ { "key_identifier": "k", "key_purpose": [] } ] }"#).is_ok());
+}
+
+// ---- the signer -----------------------------------------------------------------------------
+
+#[test]
+fn test_add_signer_rejects_bad_signers_and_leaves_the_builder_unchanged() {
+    let (k1, _) = signing_fixtures("CN=AK");
+    let (k2, c2) = signing_fixtures("CN=Other");
+
+    let mut builder = base_builder();
+    let before = payload_der(&builder);
+
+    let rejections = [
+        // A key that does not match the certificate.
+        (
+            AkSigner::from_certificate(c2.clone(), Vec::new()).with_key(&k1),
+            "certificate's public key does not match",
+        ),
+        // A key that does not match the SPKI.
+        (AkSigner::from_spki(spki_of(&k2)).with_key(&k1), "signing key does not match"),
+        (AkSigner::from_spki(spki_of(&k2)).with_key_id(Vec::new()), "key ID must not be empty"),
+        (AkSigner::from_spki(vec![1, 2, 3]), "claim value is not valid"),
+    ];
+    for (signer, expected) in rejections {
+        assert_invalid_input(builder.add_signer(signer), expected);
+        assert_eq!(payload_der(&builder), before);
+    }
+
+    // None of those registered a signer, so a valid one is still accepted.
+    builder.add_signer(AkSigner::from_spki(spki_of(&k1)).with_key(&k1)).unwrap();
+}
+
+/// The Evidence has exactly one `SignerInfo`, so a second signer is refused, whichever AK it names.
+#[test]
+fn test_a_second_signer_is_rejected() {
+    let (k1, c1) = signing_fixtures("CN=AK");
+    let (k2, _) = signing_fixtures("CN=AK");
+
+    let mut builder = base_builder();
+    builder.add_signer(AkSigner::from_certificate(c1.clone(), Vec::new()).with_key(&k1)).unwrap();
+    for second in [
+        AkSigner::from_spki(spki_of(&k2)).with_key(&k2),
+        // Even the same AK again.
+        AkSigner::from_certificate(c1, Vec::new()).with_key(&k1),
+    ] {
+        assert_invalid_input(builder.add_signer(second), "exactly one SignerInfo");
+    }
+}
+
+/// Unlike in `pkixattest`, registering a signer does not put the AK's SPKI into the payload, and the
+/// `ak-spki` claim does not exist.
+#[test]
+fn test_add_signer_does_not_change_the_payload() {
+    let (key, cert) = signing_fixtures("CN=AK");
+    let mut builder = base_builder();
+    let before = payload_der(&builder);
+    builder.add_signer(AkSigner::from_certificate(cert, Vec::new()).with_key(&key)).unwrap();
+    assert_eq!(payload_der(&builder), before);
+    assert_eq!(builder.elements().len(), 1);
+
+    // A builder with no transaction element in its registry can still take a signer.
+    let mut elements = attest::formats::pkixattest_cms::KnownElementTypes::new();
+    elements
+        .add(attest::formats::pkixattest_cms::ElementConfig::new("device", oid(&[1, 3, 6, 1, 4, 1, 99999, 1]), false))
+        .unwrap();
+    let mut custom = PkixEvidenceBuilder::new_with_types(Some(&elements), None);
+    custom.add_signer(AkSigner::from_spki(spki_of(&key)).with_key(&key)).unwrap();
+
+    let mut by_name = PkixEvidenceBuilder::new();
+    let spki = ClaimValue::Bytes(spki_of(&key));
+    assert!(matches!(by_name.add_claim_by_name("ak-spki".to_string(), Some(spki)), Err(PkixAttestError::ClaimTypeUnknown(_))));
+}
+
+fn oid(arcs: &[u32]) -> ObjectIdentifier {
+    Oid::new(arcs).unwrap().to_owned()
+}
+
+#[test]
+fn evidence_format_encode_decode_round_trips() {
+    let json = r#"{"platform":{"vendor":"Acme"},"transaction":{"nonce":"AAEC"},"key":[{"key_identifier":"1"}]}"#;
+
+    // Builder <-> PkixEvidence payload DER.
+    let builder = from_json(json).unwrap();
+    let payload_der = EvidenceFormat::encode(&builder).unwrap();
+    assert_eq!(payload_der, rasn::der::encode(&builder.to_payload_evidence().unwrap()).unwrap());
+    let decoded = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&payload_der).unwrap();
+    assert_eq!(decoded.elements(), builder.elements());
+    assert!(<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&payload_der[..payload_der.len() - 1]).is_err());
+    let mut trailing = payload_der.clone();
+    trailing.push(0);
+    assert!(<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&trailing).is_err());
+    // Empty evidence can't be encoded.
+    assert!(EvidenceFormat::encode(&PkixEvidenceBuilder::new()).is_err());
+}

@@ -3,8 +3,7 @@
 //! The local CA exists for testing only. It keeps no issuance database and is not a production CA.
 
 use super::{CryptoError, ExtensionRequests, KeyUsageBit, PublicKey, Signer, SigningAlg};
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use bouncycastle_utils::ct;
 use bouncycastle_core::traits::RNG;
 use bouncycastle_mldsa::{MLDSA44_PK_LEN, MLDSA65_PK_LEN, MLDSA87_PK_LEN};
 use der::asn1::{BitString, ObjectIdentifier, OctetString, SetOfVec, UtcTime};
@@ -26,7 +25,8 @@ use x509_cert::name::Name;
 use x509_cert::request::{CertReq, CertReqInfo, ExtensionReq};
 use x509_cert::serial_number::SerialNumber;
 use x509_cert::time::{Time, Validity};
-use super::der_util::{decode_der_exact, is_canonical_der};
+use crate::codecs;
+use crate::codecs::der::{decode_der_exact, is_canonical_der};
 
 // TODO: surely these exist in the X.509 library and don't need to be hard-coded here?
 const OID_BASIC_CONSTRAINTS: &str = "2.5.29.19";
@@ -78,7 +78,7 @@ impl Certificate {
             }
         }
         let reencoded = inner.to_der().map_err(|e| invalid(e.to_string()))?;
-        if reencoded != der {
+        if !ct::ct_eq_bytes(&reencoded, der) {
             return Err(invalid("non-canonical DER encoding".into()));
         }
         Ok(Self {
@@ -96,7 +96,7 @@ impl Certificate {
         if !is_canonical_der::<rasn_pkix::Certificate>(self.der()) {
             return Err(CryptoError::Encoding(err_msg));
         }
-        decode_der_exact::<rasn_pkix::Certificate>(self.der()).ok_or(CryptoError::Encoding(err_msg))
+        decode_der_exact::<rasn_pkix::Certificate>(self.der()).map_err(|_| CryptoError::Encoding(err_msg))
     }
 
     /// Complete DER `SubjectPublicKeyInfo` of the certified key.
@@ -259,17 +259,18 @@ impl Certificate {
     }
 
     pub(crate) fn serial_number_matches(&self, serial: &x509_cert::serial_number::SerialNumber) -> bool {
-        &self.inner.tbs_certificate.serial_number == serial
+        ct::ct_eq_bytes(self.inner.tbs_certificate.serial_number.as_bytes(), serial.as_bytes())
     }
 
     pub(crate) fn verify_signed_by(&self, issuer: &Certificate) -> Result<(), CryptoError> {
-        if self.inner.tbs_certificate.signature != self.inner.signature_algorithm {
+        let tbs_algorithm_der = self.inner.tbs_certificate.signature.to_der().map_err(encoding)?;
+        let algorithm_der = self.inner.signature_algorithm.to_der().map_err(encoding)?;
+        if !ct::ct_eq_bytes(&tbs_algorithm_der, &algorithm_der) {
             return Err(CryptoError::InvalidCertificate(
                 "TBSCertificate and Certificate signature algorithms differ".into(),
             ));
         }
         let tbs_der = self.inner.tbs_certificate.to_der().map_err(encoding)?;
-        let algorithm_der = self.inner.signature_algorithm.to_der().map_err(encoding)?;
         let signature = self.inner.signature.as_bytes().ok_or(CryptoError::InvalidSignature)?;
         let public_key = super::PublicKey::from_spki_der(&issuer.subject_public_key_info_der()?)?;
         public_key.verify(&algorithm_der, &tbs_der, signature)
@@ -385,7 +386,7 @@ pub(super) fn signing_alg_from_spki(spki: &SubjectPublicKeyInfoOwned) -> Result<
     match oid.as_str() {
         OID_RSA_ENCRYPTION => {
             if let Some(parameters) = &spki.algorithm.parameters {
-                if parameters.to_der().map_err(encoding)? != [0x05, 0x00] {
+                if !ct::ct_eq_bytes(&parameters.to_der().map_err(encoding)?, &[0x05, 0x00]) {
                     return Err(CryptoError::InvalidCertificate(
                         "unsupported RSA SPKI parameters".into(),
                     ));
@@ -467,14 +468,26 @@ fn public_keys_match(
             })?;
             let signer_key = rsa::RsaPublicKey::from_public_key_der(&signer_der)
                 .map_err(|e| CryptoError::CertificateKeyComparison(format!("invalid RSA signer public key: {e}")))?;
-            Ok(certificate_key.n() == signer_key.n() && certificate_key.e() == signer_key.e())
+            // `&`, not `&&`: both comparisons are always made.
+            Ok(ct::ct_eq_bytes(&certificate_key.n().to_bytes_be(), &signer_key.n().to_bytes_be())
+                & ct::ct_eq_bytes(&certificate_key.e().to_bytes_be(), &signer_key.e().to_bytes_be()))
         }
         SigningAlg::Ecdsa(_) => {
-            Ok(ec_uncompressed_point(certificate_spki, algorithm)? == ec_uncompressed_point(signer_spki, algorithm)?)
+            Ok(ct::ct_eq_bytes(
+                &ec_uncompressed_point(certificate_spki, algorithm)?,
+                &ec_uncompressed_point(signer_spki, algorithm)?,
+            ))
         }
-        SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => Ok(certificate_spki.algorithm
-            == signer_spki.algorithm
-            && certificate_spki.subject_public_key.as_bytes() == signer_spki.subject_public_key.as_bytes()),
+        SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
+            let same_key = match (
+                certificate_spki.subject_public_key.as_bytes(),
+                signer_spki.subject_public_key.as_bytes(),
+            ) {
+                (Some(certificate_key), Some(signer_key)) => ct::ct_eq_bytes(certificate_key, signer_key),
+                (certificate_key, signer_key) => certificate_key.is_none() && signer_key.is_none(),
+            };
+            Ok(same_key & (certificate_spki.algorithm == signer_spki.algorithm))
+        }
     }
 }
 
@@ -598,9 +611,7 @@ fn parse_pem_blocks(text: &str, labels: &[&'static str]) -> Result<Vec<(&'static
             }
             Some((label, buffer)) => {
                 if line.strip_prefix("-----END ").and_then(|l| l.strip_suffix("-----")) == Some(*label) {
-                    let der = BASE64_STANDARD
-                        .decode(buffer.as_bytes())
-                        .map_err(|_| invalid("malformed PEM base64"))?;
+                    let der = codecs::base64::decode(buffer).map_err(|_| invalid("malformed PEM base64"))?;
                     blocks.push((*label, der));
                     body = None;
                 } else if line.starts_with("-----") {

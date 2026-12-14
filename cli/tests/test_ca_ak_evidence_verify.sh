@@ -3,7 +3,7 @@
 #
 #   1. `attesttool attest create-ak --create-test-ca`   -> test CA + AK certificate (ca.crt, ak.crt)
 #   2. `attesttool attest -f pkix-attest -i <sample>`    -> PKIX Evidence over each file in
-#                                                           src/cli/sample_claims (incl. pkixattest/)
+#                                                           cli/sample_claims (incl. pkixattest/)
 #   3. `attesttool verify --ca-certs ca.crt`             -> exit 0
 #
 # What is asserted is `verify`'s exit code (0 verified, 1 verification failed, 2 input error), never

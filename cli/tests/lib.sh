@@ -16,8 +16,8 @@
 set -u
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$TESTS_DIR/../../.." && pwd)"
-SAMPLE_CLAIMS="$REPO_ROOT/src/cli/sample_claims"
+REPO_ROOT="$(cd "$TESTS_DIR/../.." && pwd)"
+SAMPLE_CLAIMS="$REPO_ROOT/cli/sample_claims"
 ATTESTTOOL="${ATTESTTOOL:-$REPO_ROOT/target/debug/attesttool}"
 
 if [ ! -x "$ATTESTTOOL" ]; then

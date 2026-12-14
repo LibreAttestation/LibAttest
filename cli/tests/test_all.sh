@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds attesttool, then runs every src/cli/tests/test_*.sh against target/debug/attesttool and
+# Builds attesttool, then runs every cli/tests/test_*.sh against target/debug/attesttool and
 # reports the totals.
 #
-#     src/cli/tests/test_all.sh
+#     cli/tests/test_all.sh
 #
 # Each test file is independent and exits non-zero if any of its tests failed; this script only
 # counts files. Set ATTESTTOOL to test a binary somewhere else, in which case nothing is built.
@@ -11,11 +11,11 @@
 set -u
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$TESTS_DIR/../../.." && pwd)"
+REPO_ROOT="$(cd "$TESTS_DIR/../.." && pwd)"
 
 if [ -z "${ATTESTTOOL:-}" ]; then
-    echo "=== cargo build --bin attesttool"
-    cargo build --bin attesttool --manifest-path "$REPO_ROOT/Cargo.toml" || exit 2
+    echo "=== cargo build -p attesttool"
+    cargo build -p attesttool --manifest-path "$REPO_ROOT/Cargo.toml" || exit 2
     echo
 fi
 

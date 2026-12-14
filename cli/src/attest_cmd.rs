@@ -2,9 +2,8 @@ use crate::{AvailableSims, OutputEncoding, hsm_sim};
 use attest::attester::Attester;
 use attest::formats;
 use attest::formats::EvidenceFormat;
-use attest::formats::pkixattest::AkSigner;
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use attest::formats::pkixattest::{AkSigner, SignedPkixEvidence};
+use attest::codecs;
 use std::{
     fs,
     io::{self, Write},
@@ -148,10 +147,7 @@ fn decode_hex_arg(text: &str) -> Result<Vec<u8>, String> {
     if text.is_empty() || text.len() % 2 != 0 || !text.is_ascii() {
         return Err("key ID must be a non-empty even-length hex string".into());
     }
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).map_err(|_| "key ID is not valid hex".to_string()))
-        .collect()
+    codecs::hex::decode(text).map_err(|_| "key ID is not valid hex".to_string())
 }
 
 /// Loads one signer: its private key, and an [`AkSigner`] describing its AK without the key
@@ -217,8 +213,8 @@ fn load_signer<'k>(spec: &SignerSpec) -> Result<(attest::SigningKey, AkSigner<'k
 
 /// Signs with every signer. Each key file is read once, and every key is kept in memory until
 /// the Evidence is signed. Nothing is returned (and so nothing is written) unless every signer
-/// succeeds.
-fn sign_pkix(attester: &mut Attester, opts: &SigningOptions) -> Result<Vec<u8>, String> {
+/// succeeds. The result is DER, or with `pem` the PEM text of [`EvidenceFormat::encode_pem`].
+fn sign_pkix(attester: &mut Attester, opts: &SigningOptions, pem: bool) -> Result<Vec<u8>, String> {
     let specs = build_signers(&opts.opts)?;
     // Validate every key ID up front, before any key is loaded.
     for (n, spec) in specs.iter().enumerate() {
@@ -242,7 +238,14 @@ fn sign_pkix(attester: &mut Attester, opts: &SigningOptions) -> Result<Vec<u8>, 
         builder.add_signer(ak_signer.with_key(key)).map_err(|e| format!("signer {}: {e}", n + 1))?;
     }
     let signed = builder.sign().map_err(|e| e.to_string())?;
-    EvidenceFormat::encode(&signed).map_err(|e| e.to_string())
+    let der = EvidenceFormat::encode(&signed).map_err(|e| e.to_string())?;
+    // Act as the draft's Presenter check: what is written must pass a Strict decoder.
+    SignedPkixEvidence::from_der(&der, None, None)
+        .map_err(|e| format!("the Evidence that was just generated fails Strict decoding: {e}"))?;
+    if pem {
+        return EvidenceFormat::encode_pem(&signed).map(String::into_bytes).map_err(|e| e.to_string());
+    }
+    Ok(der)
 }
 
 pub fn parse_input(
@@ -290,12 +293,17 @@ pub fn parse_input(
 /// given; signing options are ignored for plain JSON.
 fn emit(attester: &mut Attester, fmt: formats::SupportedFormat, output_encoding: OutputEncoding, signing: SigningOptions) {
     let is_pkix = matches!(fmt, formats::SupportedFormat::PkixAttest);
+    let pem = matches!(output_encoding, OutputEncoding::Pem);
+    if pem && (!is_pkix || signing.tbs_only) {
+        eprintln!("Error: --pem is only supported for signed Evidence: use --format pkix-attest, without --tbs-only.");
+        std::process::exit(1);
+    }
     if !is_pkix && signing.tbs_only {
         eprintln!("Error: --tbs-only is only supported with --format pkix-attest.");
         std::process::exit(1);
     }
     if is_pkix && !signing.tbs_only {
-        match sign_pkix(attester, &signing) {
+        match sign_pkix(attester, &signing, pem) {
             Ok(r) => output(r, &fmt, output_encoding),
             Err(e) => {
                 eprintln!("Error: {e}");
@@ -313,10 +321,16 @@ fn emit(attester: &mut Attester, fmt: formats::SupportedFormat, output_encoding:
     };
 }
 
+/// Writes `data` in `output_encoding`. For `Pem`, `data` already is the PEM text, which ends in a newline.
 fn output(data: Vec<u8>, fmt: &formats::SupportedFormat, output_encoding: OutputEncoding) {
     match output_encoding {
-        OutputEncoding::Hex => println!("{}", encode_hex(&data)),
-        OutputEncoding::Base64 => println!("{}", BASE64_STANDARD.encode(&data)),
+        OutputEncoding::Hex => println!("{}", codecs::hex::encode(&data)),
+        OutputEncoding::Base64 => println!("{}", codecs::base64::encode(&data)),
+        OutputEncoding::Pem => {
+            if let Err(error) = io::stdout().lock().write_all(&data) {
+                eprintln!("Error writing output: {error}");
+            }
+        }
         OutputEncoding::Raw => match fmt {
             formats::SupportedFormat::PlainJSON => {
                 println!("{}", String::from_utf8(data).unwrap());
@@ -328,14 +342,4 @@ fn output(data: Vec<u8>, fmt: &formats::SupportedFormat, output_encoding: Output
             }
         },
     }
-}
-
-fn encode_hex(data: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(data.len() * 2);
-    for byte in data {
-        encoded.push(HEX[(byte >> 4) as usize] as char);
-        encoded.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    encoded
 }

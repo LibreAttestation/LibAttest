@@ -380,14 +380,14 @@ pub(crate) fn parse_key_purpose(value: &str) -> Result<ObjectIdentifier, PkixAtt
 pub(crate) fn parse_oid(value: &str) -> Result<ObjectIdentifier, PkixAttestError> {
     let arcs = value
         .split('.')
-        .map(|arc| arc.parse::<u32>().map_err(|_| PkixAttestError::InvalidClaimValue))
+        .map(|arc| arc.parse::<u32>().map_err(|_| PkixAttestError::invalid_claim_value()))
         .collect::<Result<Vec<_>, _>>()?;
     if !valid_oid_arcs(&arcs) {
-        return Err(PkixAttestError::InvalidClaimValue);
+        return Err(PkixAttestError::invalid_claim_value());
     }
     Oid::new(&arcs)
         .map(|oid| oid.to_owned())
-        .ok_or(PkixAttestError::InvalidClaimValue)
+        .ok_or(PkixAttestError::invalid_claim_value())
 }
 
 pub(crate) fn valid_oid_arcs(arcs: &[u32]) -> bool {

@@ -52,22 +52,32 @@
 //! [`crate::formats::pkixattest`]), which limits interoperability until the draft assigns it.
 
 pub mod attestation_results;
+#[cfg(feature = "allow_lenient_parsing")]
+mod lenient;
 
 use std::fmt;
 
 use crate::crypto::{CryptoError, PublicKey};
-use crate::formats::{EvidenceFormat, FormatError, SupportedFormat};
-use crate::formats::pkixattest::{ParseError, SignedPkixEvidence};
-pub use crate::formats::pkixattest::KeyIdResolver;
+use crate::formats::{decode_signed_pkixattest, FormatError, SupportedFormat};
+use crate::formats::pkixattest::SignedPkixEvidence;
+pub use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
+use bouncycastle_utils::ct;
 
 pub use attestation_results::{ResultEncoding, SignatureStatus, VerificationReport};
+#[cfg(feature = "allow_lenient_parsing")]
+use lenient::resolve_format;
+#[cfg(feature = "allow_lenient_parsing")]
+pub use crate::formats::Strictness;
 use crate::crypto::x509::{public_key_spki_der, Certificate, TrustedKeysAndCerts, SubjectPublicKey};
 
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum VerifierError {
     UnsupportedFormat,
-    Parse(ParseError),
-    /// Any other failure to decode the Evidence.
+    /// No format was given, and this build cannot sniff one: the `allow_lenient_parsing` feature is off. Pass
+    /// `Some(format)`.
+    FormatRequired,
+    /// The Evidence could not be decoded. The [`FormatError`] says why.
     Decode(FormatError),
     InvalidAkKey(CryptoError),
 }
@@ -76,7 +86,9 @@ impl fmt::Display for VerifierError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnsupportedFormat => formatter.write_str("only PkixAttest Evidence verification is supported"),
-            Self::Parse(error) => write!(formatter, "{error}"),
+            Self::FormatRequired => formatter.write_str(
+                "the Evidence format must be given: this build has no format sniffer (the allow_lenient_parsing feature is off)",
+            ),
             Self::Decode(error) => write!(formatter, "{error}"),
             Self::InvalidAkKey(error) => write!(formatter, "invalid AK public key: {error}"),
         }
@@ -99,24 +111,32 @@ pub struct Verifier {
 }
 
 impl Verifier {
-    /// Parse one PkixAttest Evidence value. With no format provided, PkixAttest is assumed; no
-    /// format sniffing or fallback parser is attempted.
+    /// Parse one PkixAttest Evidence value, DER or PEM (input that begins with `-----BEGIN ` is PEM). This is
+    /// Strict: an element or claim that the built-in registries do not recognize is an error.
+    ///
+    /// With no format provided, what happens depends on the `allow_lenient_parsing` feature. With it, the format
+    /// is sniffed from `bytes`, and then decoded Strict. Without it there is no sniffer, and the result is
+    /// [`VerifierError::FormatRequired`]. This is the one ungated function whose result depends on the feature,
+    /// because the format sniffer is a lenient parser.
     pub fn new(bytes: Vec<u8>, format: Option<SupportedFormat>) -> Result<Self, VerifierError> {
-        if matches!(format, Some(SupportedFormat::PlainJSON)) {
+        let format = resolve_format(&bytes, format)?;
+        if matches!(format, SupportedFormat::PlainJSON) {
             return Err(VerifierError::UnsupportedFormat);
         }
-        let parsed = <SignedPkixEvidence<'static> as EvidenceFormat>::decode(&bytes).map_err(|error| match error {
-            FormatError::PkixParseError(parse_error) => VerifierError::Parse(parse_error),
-            other => VerifierError::Decode(other),
-        })?;
-        Ok(Self {
-            evidence: ParsedEvidence::PkixAttest(parsed),
+        let parsed = decode_signed_pkixattest(&bytes).map_err(VerifierError::Decode)?;
+        Ok(Self::from_evidence(ParsedEvidence::PkixAttest(parsed)))
+    }
+
+    /// A Verifier for decoded Evidence, with no trust configured.
+    fn from_evidence(evidence: ParsedEvidence) -> Self {
+        Self {
+            evidence,
             ak_keys: Vec::new(),
             ak_certificates: Vec::new(),
             trust_anchors: Vec::new(),
             key_id_resolver: None,
             verification_time: now_unix_seconds(),
-        })
+        }
     }
 
     /// Pins a bare AK public key (DER SubjectPublicKeyInfo or PEM `PUBLIC KEY`; certificates are
@@ -126,7 +146,10 @@ impl Verifier {
     pub fn add_ak_key(&mut self, key: Vec<u8>) -> Result<(), VerifierError> {
         let spki_der = public_key_spki_der(&key).map_err(VerifierError::InvalidAkKey)?;
         let public_key = PublicKey::from_spki_der(&spki_der).map_err(VerifierError::InvalidAkKey)?;
-        if !self.ak_keys.iter().any(|existing| existing.spki_der == spki_der) {
+        // Compare against every key, rather than stopping at the first match.
+        let already_pinned =
+            self.ak_keys.iter().fold(false, |found, existing| found | ct::ct_eq_bytes(&existing.spki_der, &spki_der));
+        if !already_pinned {
             self.ak_keys.push(SubjectPublicKey { spki_der, public_key });
         }
         Ok(())
@@ -139,11 +162,9 @@ impl Verifier {
     pub fn add_ak_certificates(&mut self, certificates: Vec<Certificate>) {
         for certificate in certificates {
             // Don't re-add duplicates.
-            if self
-                .ak_certificates
-                .iter()
-                .any(|existing| existing.der() == certificate.der())
-            {
+            if self.ak_certificates.iter().fold(false, |found, existing| {
+                found | ct::ct_eq_bytes(existing.der(), certificate.der())
+            }) {
                 continue;
             }
             self.ak_certificates.push(certificate);
@@ -155,11 +176,9 @@ impl Verifier {
     /// Cannot be combined with [`Self::add_ak_key`].
     pub fn add_trust_anchors(&mut self, certificates: Vec<Certificate>) {
         for certificate in certificates {
-            if !self
-                .trust_anchors
-                .iter()
-                .any(|existing| existing.der() == certificate.der())
-            {
+            if !self.trust_anchors.iter().fold(false, |found, existing| {
+                found | ct::ct_eq_bytes(existing.der(), certificate.der())
+            }) {
                 self.trust_anchors.push(certificate);
             }
         }
@@ -170,7 +189,7 @@ impl Verifier {
     /// See [`KeyIdResolver`] for the trust implications: **returned keys are trusted as-is**.
     pub fn set_key_id_resolver<F>(&mut self, resolver: F)
     where
-        F: Fn(&[u8]) -> (Option<PublicKey>, Option<Certificate>) + 'static,
+        F: Fn(&[u8]) -> Option<ResolvedKey> + Send + Sync + 'static,
     {
         self.key_id_resolver = Some(Box::new(resolver));
     }
@@ -192,15 +211,23 @@ impl Verifier {
                     self.verification_time,
                 );
 
-                (verified, VerificationReport {
-                    success: verified,
-                    signatures: signature_reports,
-                })
+                (verified, self.report(verified, signature_reports))
             }
         }
-
-
     }
+
+    /// The report of a verification of this Verifier's Evidence.
+    #[cfg(not(feature = "allow_lenient_parsing"))]
+    fn report(&self, success: bool, signatures: Vec<attestation_results::SignatureReport>) -> VerificationReport {
+        VerificationReport { success, signatures }
+    }
+}
+
+/// The format to decode `bytes` as: the one given. Without the `allow_lenient_parsing` feature there is no sniffer
+/// to find one.
+#[cfg(not(feature = "allow_lenient_parsing"))]
+fn resolve_format(_bytes: &[u8], format: Option<SupportedFormat>) -> Result<SupportedFormat, VerifierError> {
+    format.ok_or(VerifierError::FormatRequired)
 }
 
 fn now_unix_seconds() -> u64 {

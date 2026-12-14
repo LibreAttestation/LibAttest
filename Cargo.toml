@@ -1,3 +1,8 @@
+[workspace]
+members = ["cli"]
+# No `default-members`: building the whole workspace unifies features, so including the CLI (which enables
+# `allow_lenient_parsing`) would turn the feature on in `cargo test --no-default-features`.
+
 [package]
 name = "libattest"
 version = "0.1.0"
@@ -23,9 +28,7 @@ rand_core = { version = "0.6.4", features = ["getrandom"] }
 sha2 = "0.10.9"
 signature = "2.2.0"
 x509-cert = { version = "0.2.5", default-features = false, features = ["std", "pem"] }
-clap = { version = "4.5.48", features = ["derive"] }
 rasn = { version = "0.27.3"}
-base64 = { version = "0.22.1"} #TODO: remove this and use exclusively bouncycastle-base64
 rasn-pkix = "0.27.3"
 serde_json = "1.0.145"
 serde = { version = "1.0.228", features = ["derive"] }
@@ -34,14 +37,6 @@ indexmap = {version = "2.11.4", features = ["serde"]}
 
 [lib]
 name = "attest"
-
-[[bin]]
-name = "attesttool"
-path = "src/cli/main.rs"
-
-[[test]]
-name = "cli_output_tests"
-path = "src/cli/tests/cli_output_tests.rs"
 
 [[test]]
 name = "test_custom_claim_types"
@@ -52,11 +47,23 @@ name = "test_pkix_evidence"
 path = "src/formats/pkixattest/tests/test_pkix_evidence.rs"
 
 [[test]]
+name = "builder_tests"
+path = "src/formats/pkixattest_cms/tests/builder_tests.rs"
+
+[[test]]
+name = "custom_claim_tests"
+path = "src/formats/pkixattest_cms/tests/custom_claim_tests.rs"
+
+[[test]]
 name = "test_verify"
 path = "src/formats/pkixattest/tests/test_verify.rs"
 
 [features]
-default = []
+default = ["allow_lenient_parsing"]
+# Lenient parsers are more complex and often hide vulnerabilities. Disabling this feature yields a build
+# with smaller compiled code, less complex internal logic, and fewer footguns in the public API.
+# See "Feature flags" in the crate documentation.
+allow_lenient_parsing = []
 # TODO: go tag the formats with features
 # TODO: a feature 'json' that removes the serde_json import and all code that uses it.
 # TODO: a feature 'alloc'

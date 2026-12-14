@@ -7,7 +7,8 @@ They came up while planning `pkixattest_cms`. Each entry says what LibAttest doe
 Section names refer to the draft. "Lenient" and "Strict" are LibAttest's two parsing modes; see
 `implementation_plan.md` §3.
 
-Question numbers are stable, because the plan refers to them. Questions 5, 7 and 8 are withdrawn: they concerned
+Question numbers are stable, because the plan refers to them. Questions 15 to 17 were added in Phase 1 (the model and
+profile checks). Questions 5, 7 and 8 are withdrawn: they concerned
 multiple `SignerInfo`s and the `ak-spki` claim, which the draft dropped in `35c8941` (2026-12-10).
 
 ## Conformance and the profile
@@ -127,6 +128,20 @@ a countersignature today. If the attribute stays, define at least one countersig
 attached to and reported (`implementation_plan.md` Phase 4). Countersignatures never affect LibAttest's result, and the
 type attribute is returned to the caller uninterpreted, so the caller applies its own policy.
 
+### 16. Does a countersignature's value have to be DER?
+
+*CMS SignedData Profile* says "The complete `ContentInfo` MUST be DER encoded", and `countersignature` attributes
+sit inside it as unsigned attributes. *Countersignatures* also says "Verifiers that do not implement countersignatures
+MUST ignore `unsignedAttrs`". A Verifier that ignores a value still has to step over it, so it has to find its end,
+and a BER encoding (indefinite length, non-minimal lengths) can't be skipped safely by a strict DER parser. The two
+sentences disagree about whether Evidence with a BER countersignature is non-conforming, or conforming and ignorable.
+
+**Suggestion:** say whether an ignored `unsignedAttrs` value must still be DER.
+
+**LibAttest:** the value of every attribute, the `countersignature` ones included, must be exactly one well-formed DER
+TLV (definite, minimal lengths), or the Evidence is rejected (`InvalidEncoding`) in every mode. The contents are not
+decoded: a countersignature that is DER but is not a `SignerInfo` is accepted, and is not an unrecognized item.
+
 ## Algorithms and attributes
 
 ### 11. Digest algorithm per signature algorithm
@@ -158,6 +173,31 @@ HSM "can use existing CMS implementations": they can verify, but stock tools won
 
 **Suggestion:** an implementation note naming the attributes common libraries add by default (`signing-time`,
 `cmsAlgorithmProtect`, `smimeCapabilities`).
+
+### 15. How is "the digest algorithm of the `SignerInfo`" matched in `digestAlgorithms`?
+
+*CMS SignedData Profile*: "`digestAlgorithms` MUST contain the digest algorithm of the `SignerInfo`". An
+`AlgorithmIdentifier` for SHA-2 may be encoded with absent or with NULL parameters (RFC 5754 says producers omit them,
+and receivers should accept both). The draft doesn't say whether an entry that differs from `SignerInfo.digestAlgorithm`
+only in that is "the digest algorithm". Whether entries beyond that one are an error is also left to "SHOULD NOT".
+
+**Suggestion:** say that the two `AlgorithmIdentifier` values are compared as encoded, or by OID.
+
+**LibAttest:** the whole `AlgorithmIdentifier` must encode to the same bytes, so a NULL-parameters entry beside an
+absent-parameters `digestAlgorithm` is a `ProfileViolation` (MUST). Any other entry is accepted in every mode and
+listed by `unrecognized()`.
+
+### 17. How many values does a signed attribute have?
+
+*Signed Attributes* requires "exactly one `content-type` attribute" and "exactly one `message-digest` attribute", and
+SHOULD have "exactly one `signing-certificate-v2` attribute". It says nothing about the number of values in each
+attribute's `SET OF AttributeValue`. RFC 5652 sections 11.1 and 11.2 require a single value for `content-type` and
+`message-digest`; RFC 5035 doesn't say so for `signing-certificate-v2`, and forbids more than one instance of the
+attribute, which the draft makes a SHOULD.
+
+**LibAttest:** each of the three must have exactly one value (`ProfileViolation` otherwise, `signing-certificate-v2`
+included, since a second value would be a second signer identity); a second `signing-certificate-v2` attribute is
+accepted, and each is decoded.
 
 ## Editorial
 

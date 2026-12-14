@@ -81,6 +81,10 @@ impl PkixAttestError {
         Self::InvalidInput("Failed to DER-encode the Evidence payload.".into())
     }
 
+    pub(crate) fn evidence_encoding() -> Self {
+        Self::InvalidInput("Failed to DER-encode the Evidence.".into())
+    }
+
     pub(crate) fn no_reported_elements() -> Self {
         Self::InvalidInput("The Evidence must contain at least one element.".into())
     }
@@ -147,7 +151,7 @@ impl fmt::Display for PkixAttestError {
             | Self::ProfileViolation(message)
             | Self::Incomplete(message)
             | Self::Signer(message) => formatter.write_str(message),
-            Self::Unrecognized(item) => write!(formatter, "unrecognized item: {item:?}"),
+            Self::Unrecognized(item) => write!(formatter, "unrecognized {item}"),
         }
     }
 }

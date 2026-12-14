@@ -4,6 +4,8 @@ use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString
 use rasn_pkix::SubjectPublicKeyInfo;
 use crate::attester::ClaimValue;
 use crate::formats::{FormatError, FormatMetadata};
+#[cfg(feature = "allow_lenient_parsing")]
+use crate::formats::Strictness;
 use crate::{formats, Signer};
 use crate::formats::pkixattest_cms::known_claims::{ClaimConfig, KnownClaimTypes, BUILTIN_CLAIM_TYPES};
 use crate::formats::pkixattest_cms::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
@@ -15,6 +17,11 @@ use crate::crypto::ExtensionRequests;
 use crate::codecs::der::{decode_der_exact, encode_any, is_canonical_der};
 use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::formats::pkixattest_cms::asn1::ReportedClaim;
+use crate::formats::pkixattest_cms::parser::{unrecognized_attribute_items, unrecognized_payload_items, UnrecognizedItem};
+use crate::formats::pkixattest_cms::profile::{self, ValidatedEvidence};
+
+#[cfg(feature = "allow_lenient_parsing")]
+mod lenient;
 
 const PKIX_ATTEST_CMS_METADATA: FormatMetadata = FormatMetadata {
     name: "PkixAttestCms",
@@ -440,6 +447,188 @@ fn ak_spki_der(ak: &Ak) -> Result<Vec<u8>, PkixAttestError> {
             &certificate.subject_public_key_info_der().map_err(PkixAttestError::crypto_input)?,
         ),
         Ak::Spki(der) => canonical_spki(der),
+    }
+}
+
+/// CMS-based PKIX Evidence: a `ContentInfo` holding a `SignedData` with exactly one `SignerInfo`, which
+/// encapsulates a `PkixEvidence`.
+///
+/// There is one way to get one so far: decode Evidence you received with [`PkixEvidence::from_der`] or
+/// [`PkixEvidence::from_pem`]. Signing, with `PkixEvidenceBuilder::sign`, comes in a later phase. Decoding checks
+/// the draft's CMS profile (see the module documentation), but does not verify the signature.
+///
+/// `'a` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this evidence borrows,
+/// used to decide which elements and claims are recognized.
+#[derive(Debug, Clone)]
+pub struct PkixEvidence<'a> {
+    signed_data: asn1::SignedData,
+    payload: asn1::PkixEvidence,
+    /// The `eContent` bytes, which are the DER of `payload`.
+    payload_der: Vec<u8>,
+    certificates: Vec<CryptoCertificate>,
+
+    known_element_types: &'a KnownElementTypes,
+    known_claim_types: &'a KnownClaimTypes,
+
+    /// The mode this Evidence was decoded with; Strict for Evidence that was built, not decoded.
+    #[cfg(feature = "allow_lenient_parsing")]
+    strictness: Strictness,
+}
+
+impl<'a> PkixEvidence<'a> {
+    /// The one place a `PkixEvidence` is constructed. Evidence that was built, or decoded by a Strict decoder, is
+    /// Strict.
+    fn new(
+        validated: ValidatedEvidence,
+        known_element_types: &'a KnownElementTypes,
+        known_claim_types: &'a KnownClaimTypes,
+    ) -> Self {
+        Self {
+            signed_data: validated.signed_data,
+            payload: validated.payload,
+            payload_der: validated.payload_der,
+            certificates: validated.certificates,
+            known_element_types,
+            known_claim_types,
+            #[cfg(feature = "allow_lenient_parsing")]
+            strictness: Strictness::Strict,
+        }
+    }
+
+    /// Decodes received PKIX Evidence. This is Strict: an attribute, element or claim that the profile does not
+    /// list or that the registries do not know is [`PkixAttestError::Unrecognized`], and so is a `signing-time`
+    /// attribute, which the draft forbids.
+    ///
+    /// The input must be canonical DER with no trailing data, and must satisfy the draft's CMS profile, including
+    /// exactly one `SignerInfo` and a valid `PkixEvidence`. The signature is not verified.
+    ///
+    /// `None` for either registry will use the built-in list.
+    pub fn from_der(
+        der: &[u8],
+        known_element_types: Option<&'a KnownElementTypes>,
+        known_claim_types: Option<&'a KnownClaimTypes>,
+    ) -> Result<Self, PkixAttestError> {
+        let validated = Self::decode_checked(der)?;
+        let known_element_types = known_element_types.unwrap_or(&BUILTIN_ELEMENT_TYPES);
+        let known_claim_types = known_claim_types.unwrap_or(&BUILTIN_CLAIM_TYPES);
+        if let Some(item) = Self::first_unrecognized(&validated, known_element_types, known_claim_types) {
+            return Err(PkixAttestError::Unrecognized(item));
+        }
+        Ok(Self::new(validated, known_element_types, known_claim_types))
+    }
+
+    /// Everything that every decoding mode requires of received Evidence: canonical DER with no trailing data,
+    /// and every rule of the CMS profile (see `profile.rs`).
+    fn decode_checked(der: &[u8]) -> Result<ValidatedEvidence, PkixAttestError> {
+        let invalid_encoding = |message: String| PkixAttestError::InvalidEncoding(message);
+        let (content_info, remainder) = codecs::der::decode_with_remainder::<asn1::ContentInfo>(der)
+            .map_err(|error| invalid_encoding(format!("invalid PKIX Evidence DER: {error}")))?;
+        if !remainder.is_empty() {
+            return Err(invalid_encoding("trailing data after PKIX Evidence".to_string()));
+        }
+
+        let canonical = codecs::der::encode(&content_info)
+            .map_err(|error| invalid_encoding(format!("invalid PKIX Evidence DER: {error}")))?;
+        if !ct::ct_eq_bytes(&canonical, der) {
+            return Err(invalid_encoding("PKIX Evidence is not canonical DER".to_string()));
+        }
+
+        profile::validate_profile(&content_info)
+    }
+
+    /// The first thing in `validated`, in document order, that a Strict decoder rejects: an element or claim that
+    /// the registries do not know, then an attribute that the profile does not list.
+    fn first_unrecognized(
+        validated: &ValidatedEvidence,
+        known_element_types: &KnownElementTypes,
+        known_claim_types: &KnownClaimTypes,
+    ) -> Option<UnrecognizedItem> {
+        let attributes = profile::only_signer_info(&validated.signed_data).into_iter().flat_map(unrecognized_attribute_items);
+        unrecognized_payload_items(&validated.payload, known_element_types, known_claim_types)
+            .chain(attributes)
+            .next()
+    }
+
+    /// Decodes received PKIX Evidence from PEM: exactly one block labelled `EVIDENCE` (see
+    /// [`formats::EVIDENCE_PEM_LABEL`]), with only whitespace around it, holding what [`Self::from_der`] accepts.
+    /// Anything else is [`PkixAttestError::InvalidEncoding`].
+    pub fn from_pem(
+        text: &str,
+        known_element_types: Option<&'a KnownElementTypes>,
+        known_claim_types: Option<&'a KnownClaimTypes>,
+    ) -> Result<Self, PkixAttestError> {
+        let der = Self::unwrap_pem(text)?;
+        Self::from_der(&der, known_element_types, known_claim_types)
+    }
+
+    /// The DER inside one `EVIDENCE` PEM block.
+    fn unwrap_pem(text: &str) -> Result<Vec<u8>, PkixAttestError> {
+        codecs::pem::decode(text.as_bytes(), formats::EVIDENCE_PEM_LABEL)
+            .map_err(|error| PkixAttestError::InvalidEncoding(error.0))
+    }
+
+    /// The Evidence as PEM: one block labelled `EVIDENCE`, with [`Self::to_der`]'s DER inside.
+    pub fn to_pem(&self) -> Result<String, PkixAttestError> {
+        Ok(codecs::pem::encode(formats::EVIDENCE_PEM_LABEL, &self.to_der()?))
+    }
+
+    pub fn known_element_types(&self) -> &'a KnownElementTypes {
+        self.known_element_types
+    }
+
+    pub fn known_claim_types(&self) -> &'a KnownClaimTypes {
+        self.known_claim_types
+    }
+
+    /// The Evidence's elements, in document order, as the [`Element`]s that [`PkixEvidenceBuilder::elements`]
+    /// gives for a builder, so claims are read the same way from both, for example to appraise a nonce after
+    /// verification.
+    ///
+    /// Elements and claims that this evidence's registries do not recognize are included as decoded (only the
+    /// decoders that accept them, which need the `allow_lenient_parsing` feature, can produce such Evidence). Each
+    /// element is a copy: changing it does not change the Evidence.
+    pub fn elements(&self) -> Vec<Element<'a>> {
+        self.payload
+            .reported_elements
+            .iter()
+            .map(|reported| Element {
+                oid: reported.element_type.clone(),
+                claims: reported.claims.clone(),
+                known_claim_types: self.known_claim_types,
+            })
+            .collect()
+    }
+
+    /// The `eContent`: the DER of the `PkixEvidence` that the `SignerInfo` signs, through its `message-digest`.
+    // Phase 3: the verifier digests it.
+    #[allow(dead_code)]
+    pub(crate) fn payload_der(&self) -> &[u8] {
+        &self.payload_der
+    }
+
+    /// The `SignerInfo`: the signature by the Attester's Attestation Key. Decoded Evidence always has it.
+    ///
+    /// `None` once Evidence can be built, while its signer is pending: a pending `SignerInfo` is never returned,
+    /// since it does not hold a signature yet.
+    pub fn signer_info(&self) -> Option<&asn1::SignerInfo> {
+        profile::only_signer_info(&self.signed_data)
+    }
+
+    /// The certificates of `SignedData.certificates`, in the order they were read: the AK certificate, if there is
+    /// one, and any intermediates and countersigners' certificates. None of them is trusted for being included.
+    pub fn certificates(&self) -> &[CryptoCertificate] {
+        &self.certificates
+    }
+
+    /// The assembled Evidence, as the `ContentInfo` that [`Self::to_der`] encodes.
+    pub fn evidence(&self) -> Result<asn1::ContentInfo, PkixAttestError> {
+        let content = codecs::der::encode_any(&self.signed_data).map_err(|_| PkixAttestError::evidence_encoding())?;
+        Ok(asn1::ContentInfo { content_type: oids::ID_SIGNED_DATA.clone(), content })
+    }
+
+    /// DER-encodes the complete Evidence. Repeatable.
+    pub fn to_der(&self) -> Result<Vec<u8>, PkixAttestError> {
+        codecs::der::encode(&self.evidence()?).map_err(|_| PkixAttestError::evidence_encoding())
     }
 }
 

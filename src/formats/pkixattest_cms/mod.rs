@@ -8,9 +8,10 @@
 //! This module is a self-contained sibling of the `pkixattest` module, which
 //! implements the earlier, pre-CMS envelope. The two share no code; the payload and the claim
 //! tables are copies of each other, apart from the `ak-spki` claim, which the CMS draft removed.
-//! What exists so far is the payload side: [`PkixEvidenceBuilder`] builds the `PkixEvidence`, and
-//! encodes it with [`EvidenceFormat::encode`](crate::formats::EvidenceFormat::encode). The
-//! `SignedData` envelope is not implemented yet, so there is no way to sign or verify Evidence.
+//! What exists so far is the payload side and decoding. [`PkixEvidenceBuilder`] builds the `PkixEvidence`, and
+//! encodes it with [`EvidenceFormat::encode`](crate::formats::EvidenceFormat::encode); [`PkixEvidence::from_der`]
+//! decodes received Evidence and checks it against the draft's CMS profile. Signing and verifying Evidence are not
+//! implemented yet.
 //!
 //! ```
 //! use attest::formats::pkixattest_cms::PkixEvidenceBuilder;
@@ -27,6 +28,27 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! ## Decoding received Evidence
+//!
+//! [`PkixEvidence::from_der`] and [`PkixEvidence::from_pem`] (one block labelled `EVIDENCE`) decode a `ContentInfo`
+//! and check it against the profile of the draft's section "CMS SignedData Profile": canonical DER, `SignedData`
+//! version 3, no `crls`, only `certificate` choices, exactly one `SignerInfo`, a `version` that fits the `sid`,
+//! `content-type` and `message-digest` signed attributes, and an `eContent` that is a valid `PkixEvidence`. A
+//! violation of one of those is [`PkixAttestError::ProfileViolation`]; input that is not DER, or does not decode as
+//! the type it should be, is [`PkixAttestError::InvalidEncoding`]. **Decoding does not verify the signature.**
+//!
+//! What the draft lets a receiver skip, `from_der` rejects with [`PkixAttestError::Unrecognized`]: signed attributes
+//! beyond `content-type`, `message-digest` and `signing-certificate-v2` (the forbidden `signing-time` is one),
+//! unsigned attributes other than `countersignature`, and elements and claims that the registries given to
+//! `from_der` do not have. Custom elements and claims are an extension point of the draft, so ones that the given
+//! registries do recognize are accepted. A `countersignature` is recognized by its attribute type, and its value is
+//! not decoded. An entry in `digestAlgorithms` beyond the `SignerInfo`'s is accepted.
+//!
+//! With the `allow_lenient_parsing` feature, `PkixEvidence::from_der_with` and `from_pem_with` take a
+//! `Strictness`. `StrictIgnoreUnrecognized` accepts unrecognized elements and claims, and `Lenient` also accepts
+//! unrecognized attributes. `PkixEvidence::unrecognized` lists what was accepted, `digestAlgorithms` entries
+//! included. See `draft-ambiguities.md` for the places where the draft's prose is unclear.
 //!
 //! ## The signer
 //!
@@ -60,7 +82,7 @@
 //! constants are named after the draft's ASN.1 identifiers, upper-cased with underscores
 //! (`id-evidence-claim-key-identifier` is [`oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER`]).
 
-// Phase 1-3 add the CMS model, profile validation, signing and verification (see the plan).
+// Phases 2 and 3 add signing and verification (see the plan).
 
 pub mod errors;
 pub mod oids;
@@ -69,7 +91,7 @@ pub use errors::PkixAttestError;
 pub use known_claims::KnownClaimTypes;
 pub use known_elements::{ElementConfig, KnownElementTypes};
 pub use parser::UnrecognizedItem;
-pub use pkix_evidence::{Ak, AkSigner, ClaimValueType, Element, PkixEvidenceBuilder};
+pub use pkix_evidence::{Ak, AkSigner, ClaimValueType, Element, PkixEvidence, PkixEvidenceBuilder};
 
 pub(crate) mod asn1;
 mod json;
@@ -77,6 +99,7 @@ pub mod known_claims;
 pub mod known_elements;
 mod pkix_evidence;
 pub(crate) mod parser;
+mod profile;
 
 use asn1::*;
 use crate::crypto::{ExtensionRequests, KeyUsageBit};

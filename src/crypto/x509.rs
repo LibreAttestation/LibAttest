@@ -258,6 +258,16 @@ impl Certificate {
         names_match(&self.inner.tbs_certificate.issuer, &self.inner.tbs_certificate.subject)
     }
 
+    /// The DER of the issuer `Name`, as it is in the certificate.
+    pub(crate) fn issuer_der(&self) -> Result<Vec<u8>, CryptoError> {
+        self.inner.tbs_certificate.issuer.to_der().map_err(encoding)
+    }
+
+    /// The DER `INTEGER` of the serial number, as it is in the certificate.
+    pub(crate) fn serial_number_der(&self) -> Result<Vec<u8>, CryptoError> {
+        self.inner.tbs_certificate.serial_number.to_der().map_err(encoding)
+    }
+
     pub(crate) fn serial_number_matches(&self, serial: &x509_cert::serial_number::SerialNumber) -> bool {
         ct::ct_eq_bytes(self.inner.tbs_certificate.serial_number.as_bytes(), serial.as_bytes())
     }

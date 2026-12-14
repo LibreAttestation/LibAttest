@@ -1,0 +1,153 @@
+//! The light CMS model needs no opaque slot for in-profile Evidence, and re-encodes it exactly.
+//!
+//! Signing does not exist yet, so the Evidence here is assembled from the model's own types, with dummy signature
+//! octets: decoding does not verify signatures. A certified sample (`issuerAndSerialNumber`, one certificate,
+//! `signing-certificate-v2`) and an uncertified one (`subjectKeyIdentifier`, no certificates) cover the two `sid`
+//! forms.
+
+use rasn::prelude::{Any, Integer, ObjectIdentifier, OctetString, Oid, SetOf};
+use rasn_pkix::AlgorithmIdentifier;
+use sha2::{Digest, Sha256};
+
+use crate::codecs::der::{decode_der_exact, encode, encode_any};
+use crate::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate};
+use crate::crypto::{Signer, SigningAlg, SigningKey};
+use crate::formats::pkixattest_cms::asn1::{
+    Attribute, ContentInfo, EncapsulatedContentInfo, EssCertIdV2, IssuerAndSerialNumber, SignedData, SignerIdentifier,
+    SignerInfo, SigningCertificateV2,
+};
+use crate::formats::pkixattest_cms::{oids, PkixEvidence, PkixEvidenceBuilder};
+use crate::formats::EvidenceFormat;
+
+const JSON: &str = r#"{
+    "platform": { "vendor": "Acme", "fipslevel": 2 },
+    "transaction": { "nonce": "AAEC", "timestamp": 1763726400 },
+    "key": [ { "key_identifier": "k1", "key_purpose": ["sign"] } ] }"#;
+
+fn sha256_identifier() -> AlgorithmIdentifier {
+    AlgorithmIdentifier { algorithm: oids::ID_SHA256.clone(), parameters: None }
+}
+
+fn attribute(oid: &ObjectIdentifier, value: Any) -> Attribute {
+    Attribute { attr_type: oid.clone(), attr_values: SetOf::from_vec(vec![value]) }
+}
+
+/// An AK certificate (issued by a throwaway CA, which is not included) and nothing else secret.
+pub(super) fn ak_certificate() -> Certificate {
+    let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
+    let ak = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    issue_certificate(&ca, &ca_key, "CN=Test Attester", &ak.subject_public_key_info_der().unwrap(), &crate::formats::pkixattest_cms::x509_extensions())
+        .unwrap()
+}
+
+/// In-profile `SignedData` with a dummy signature: certified, or identified by a key ID only.
+pub(super) fn sample_signed_data(certificate: Option<&Certificate>) -> SignedData {
+    let payload = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap().encode().unwrap();
+
+    let mut signed_attrs = vec![
+        attribute(&oids::ID_CONTENT_TYPE, encode_any(&oids::ID_CT_PKIX_EVIDENCE.clone()).unwrap()),
+        attribute(&oids::ID_MESSAGE_DIGEST, encode_any(&OctetString::from(Sha256::digest(&payload).to_vec())).unwrap()),
+    ];
+    let (version, sid, certificates) = match certificate {
+        Some(certificate) => {
+            let sid = IssuerAndSerialNumber {
+                issuer: Any::new(certificate.issuer_der().unwrap()),
+                serial_number: decode_der_exact::<Integer>(&certificate.serial_number_der().unwrap()).unwrap(),
+            };
+            let signing_certificate = SigningCertificateV2 {
+                certs: vec![EssCertIdV2 {
+                    hash_algorithm: sha256_identifier(),
+                    cert_hash: OctetString::from(Sha256::digest(certificate.der()).to_vec()),
+                    issuer_serial: None,
+                }],
+                policies: None,
+            };
+            signed_attrs.push(attribute(&oids::ID_AA_SIGNING_CERTIFICATE_V2, encode_any(&signing_certificate).unwrap()));
+            (1, SignerIdentifier::IssuerAndSerialNumber(sid), Some(SetOf::from_vec(vec![Any::new(certificate.der().to_vec())])))
+        }
+        None => (3, SignerIdentifier::SubjectKeyIdentifier(OctetString::from(vec![0x42; 20])), None),
+    };
+    let signer_info = SignerInfo {
+        version: Integer::from(version),
+        sid,
+        digest_algorithm: sha256_identifier(),
+        signed_attrs: Some(SetOf::from_vec(signed_attrs)),
+        signature_algorithm: AlgorithmIdentifier {
+            algorithm: Oid::new(&[1u32, 2, 840, 10045, 4, 3, 2]).unwrap().to_owned(),
+            parameters: None,
+        },
+        signature: OctetString::from(vec![0x5a; 64]),
+        unsigned_attrs: None,
+    };
+    SignedData {
+        version: Integer::from(3),
+        digest_algorithms: SetOf::from_vec(vec![sha256_identifier()]),
+        encap_content_info: EncapsulatedContentInfo {
+            e_content_type: oids::ID_CT_PKIX_EVIDENCE.clone(),
+            e_content: Some(OctetString::from(payload)),
+        },
+        certificates,
+        crls: None,
+        signer_infos: SetOf::from_vec(vec![signer_info]),
+    }
+}
+
+/// The DER of the `ContentInfo` around `signed_data`.
+pub(super) fn wrap(signed_data: &SignedData) -> Vec<u8> {
+    let content_info = ContentInfo { content_type: oids::ID_SIGNED_DATA.clone(), content: encode_any(signed_data).unwrap() };
+    encode(&content_info).unwrap()
+}
+
+#[test]
+fn in_profile_evidence_needs_no_opaque_slot_and_re_encodes_exactly() {
+    let certificate = ak_certificate();
+    for sample in [Some(&certificate), None] {
+        let der = wrap(&sample_signed_data(sample));
+        let evidence = PkixEvidence::from_der(&der, None, None).unwrap();
+
+        // The model re-encodes the input byte for byte, in DER order.
+        assert_eq!(evidence.to_der().unwrap(), der);
+
+        // Every opaque slot that the profile excludes is empty.
+        let signed_data = &evidence.evidence().unwrap();
+        assert_eq!(signed_data.content_type, *oids::ID_SIGNED_DATA);
+        let decoded: SignedData = decode_der_exact(signed_data.content.as_bytes()).unwrap();
+        assert!(decoded.crls.is_none());
+        for certificate in decoded.certificates.iter().flat_map(|certificates| certificates.to_vec()) {
+            assert_eq!(certificate.as_bytes()[0], 0x30, "only the certificate alternative");
+        }
+        let signer_info = evidence.signer_info().unwrap();
+        for attribute in signer_info.signed_attrs.iter().flat_map(|attributes| attributes.to_vec()) {
+            let signing_certificate_v2 = attribute.attr_type == *oids::ID_AA_SIGNING_CERTIFICATE_V2;
+            let known = attribute.attr_type == *oids::ID_CONTENT_TYPE || attribute.attr_type == *oids::ID_MESSAGE_DIGEST;
+            assert!(known || signing_certificate_v2, "unrecognized attribute {}", attribute.attr_type);
+            if signing_certificate_v2 {
+                let value: SigningCertificateV2 = decode_der_exact(attribute.attr_values.to_vec()[0].as_bytes()).unwrap();
+                assert!(value.policies.is_none());
+                assert!(value.certs.iter().all(|cert| cert.issuer_serial.is_none()));
+            }
+        }
+        assert!(signer_info.unsigned_attrs.is_none());
+
+        // The certificate in the Evidence is the one that was put in.
+        assert_eq!(evidence.certificates().len(), usize::from(sample.is_some()));
+        assert_eq!(evidence.elements().len(), 3);
+
+        // PEM carries the same DER.
+        assert_eq!(PkixEvidence::from_pem(&evidence.to_pem().unwrap(), None, None).unwrap().to_der().unwrap(), der);
+    }
+}
+
+/// With the choice of mode, in-profile Evidence has nothing to report in any of them.
+#[cfg(feature = "allow_lenient_parsing")]
+#[test]
+fn in_profile_evidence_reports_nothing_in_any_mode() {
+    use crate::formats::Strictness;
+    let der = wrap(&sample_signed_data(None));
+    for strictness in [Strictness::Strict, Strictness::StrictIgnoreUnrecognized, Strictness::Lenient] {
+        let evidence = PkixEvidence::from_der_with(&der, strictness, None, None).unwrap();
+        assert_eq!(evidence.strictness(), strictness);
+        assert!(evidence.unrecognized().is_empty());
+    }
+}

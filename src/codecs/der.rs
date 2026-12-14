@@ -43,7 +43,6 @@ pub(crate) fn is_canonical_der<T: rasn::Decode + rasn::Encode>(der: &[u8]) -> bo
 }
 
 /// Deepest nesting of constructed values that [`check_tlv`] follows.
-#[allow(dead_code)] // Phase 1.3 of the pkixattest_cms plan: the CMS opaque slots use `check_tlv`.
 const MAX_TLV_DEPTH: usize = 64;
 
 /// Checks, without a schema, that `bytes` is exactly one well-formed DER TLV and nothing else.
@@ -52,7 +51,6 @@ const MAX_TLV_DEPTH: usize = 64;
 /// minimally encoded, and the end-of-contents marker is not a value. Constructed values are checked recursively
 /// down to [`MAX_TLV_DEPTH`] levels. The contents of primitive values are not examined: whether a `BOOLEAN` is
 /// `0x00` or `0xFF`, say, takes a schema.
-#[allow(dead_code)] // Phase 1.3 of the pkixattest_cms plan: used on the CMS opaque slots; nothing calls it before.
 pub(crate) fn check_tlv(bytes: &[u8]) -> Result<(), CodecError> {
     let consumed = check_one_tlv(bytes, 0)?;
     if consumed != bytes.len() {
@@ -62,7 +60,6 @@ pub(crate) fn check_tlv(bytes: &[u8]) -> Result<(), CodecError> {
 }
 
 /// Checks the TLV at the start of `bytes`, and returns its total length.
-#[allow(dead_code)] // See `check_tlv`.
 fn check_one_tlv(bytes: &[u8], depth: usize) -> Result<usize, CodecError> {
     let malformed = |what: &str| Err(CodecError(format!("malformed DER: {what}")));
     if depth > MAX_TLV_DEPTH {

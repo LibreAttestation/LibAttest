@@ -114,6 +114,12 @@ pub(super) fn unrecognized_attribute_items(signer_info: &asn1::SignerInfo) -> im
     signed.chain(unsigned)
 }
 
+// TODO: (review question 3) Should there be a note when the older ESS `signing-certificate` (v1) attribute is used
+//   without `signing-certificate-v2`?
+//   The plan asks for the report to say that v2 is absent in that case.
+//   Today: v1 is an unrecognized signed attribute like any other, so Strict rejects it, and Lenient accepts it and
+//   lists only its OID (1.2.840.113549.1.9.16.2.12). Nothing says that v2 is missing.
+//   Suggestion: add the note to the verification result's `status_msg` in Phase 3, along with review question 2.
 /// The signed attributes that the profile lists: `content-type`, `message-digest` and `signing-certificate-v2`.
 /// `signing-time` is deliberately not one of them: the draft forbids it.
 fn is_recognized_signed_attribute(attr_type: &ObjectIdentifier) -> bool {

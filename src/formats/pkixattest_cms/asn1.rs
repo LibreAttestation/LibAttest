@@ -393,6 +393,11 @@ pub struct Attribute {
     pub attr_values: SetOf<Any>,
 }
 
+// TODO: (review question 2) Where should `policies`, and `issuerSerial` in `EssCertIdV2` below, be reported?
+//   The plan (decision 3 and Phase 3) says that when another producer sends them they are "reported, not checked".
+//   Today: they are accepted and nothing reports them; `UnrecognizedItem` has no variant for them.
+//   Suggestion: mention them in the verification result's `status_msg`, in Phase 3. The alternative is a new
+//   `UnrecognizedItem` variant, listed by `unrecognized()`.
 /// ASN.1 `SigningCertificateV2 ::= SEQUENCE { certs SEQUENCE OF ESSCertIDv2, policies ANY OPTIONAL }` (RFC 5035
 /// section 3), the value of the `signing-certificate-v2` attribute.
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]

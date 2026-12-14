@@ -164,6 +164,13 @@ fn check_one_signer_info(signed_data: &asn1::SignedData) -> Result<&asn1::Signer
 /// same bytes as the `SignerInfo`'s `digestAlgorithm`. Any other entry is accepted in every mode, and reported by
 /// `unrecognized()`.
 fn check_digest_algorithms(signed_data: &asn1::SignedData, signer_info: &asn1::SignerInfo) -> Result<(), PkixAttestError> {
+    // TODO: (review question 4) Is an exact match of the whole `AlgorithmIdentifier` right, or should it be by OID?
+    //   Today: if one of the two has NULL parameters and the other has none, they do not match, and the Evidence
+    //   is rejected in every mode.
+    //   But RFC 5754 section 2 has receivers accept both forms for SHA-2, so this could reject valid CMS from
+    //   other producers.
+    //   Suggestion: compare the `algorithm` OIDs only, here and in `unused_digest_algorithms` in
+    //   pkix_evidence/lenient.rs. See also draft-ambiguities.md question 15.
     let encode_algorithm = |algorithm| {
         encode(algorithm).map_err(|error| PkixAttestError::InvalidEncoding(format!("digest algorithm: {error}")))
     };
@@ -283,6 +290,12 @@ fn check_signed_attributes(signer_info: &asn1::SignerInfo) -> Result<(), PkixAtt
     let message_digest = single_attribute(&attributes, &oids::ID_MESSAGE_DIGEST, "message-digest")?;
     decode_canonical::<OctetString>(message_digest.as_bytes(), "the message-digest value", "an OCTET STRING")?;
 
+    // TODO: (review question 1) Should more than one `signing-certificate-v2` attribute be rejected?
+    //   Today: any number is accepted in every mode, and each one must decode. The draft only says the signed
+    //   attributes "SHOULD contain exactly one".
+    //   But RFC 5035 forbids more than one instance, and the draft says a Verifier "MUST check it according to
+    //   RFC 5035" when it is present.
+    //   Suggestion: reject a second one here as a `ProfileViolation`. See also draft-ambiguities.md question 17.
     for attribute in attributes.iter().filter(|attribute| attribute.attr_type == *oids::ID_AA_SIGNING_CERTIFICATE_V2) {
         let value = one_value(attribute, "signing-certificate-v2")?;
         decode_canonical::<asn1::SigningCertificateV2>(value.as_bytes(), "the signing-certificate-v2 value", "a SigningCertificateV2")?;

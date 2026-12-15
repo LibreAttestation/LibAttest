@@ -220,7 +220,7 @@ fn custom_evidence_is_accepted_but_unrecognized_under_the_built_in_registries_wh
     assert!(parsed.unrecognized().is_empty());
     let plain = SignedPkixEvidence::from_der_with(&der, Strictness::Lenient, None, None).unwrap();
     assert_eq!(plain.unrecognized().len(), 1);
-    assert!(matches!(plain.to_json(), Err(FormatError::EncodingError(_))));
+    assert!(matches!(plain.to_json(), Err(FormatError::InvalidEncoding(_))));
 }
 
 /// A claim needs a config, not a place in the builder's registry: it signs, and a receiver that has the config
@@ -311,7 +311,7 @@ fn structured_json_names_only_the_built_in_element_types() {
     let result =
         PkixEvidenceBuilder::from_json_with_types(r#"{ "device": { "serial": "A1" } }"#, Some(&elements), Some(&claims));
     match result {
-        Err(FormatError::EncodingError(message)) => assert!(message.contains("unknown field `device`"), "{message}"),
+        Err(FormatError::InvalidEncoding(message)) => assert!(message.contains("unknown field `device`"), "{message}"),
         other => panic!("expected an unknown-field error, got {:?}", other.map(|_| ())),
     }
 }

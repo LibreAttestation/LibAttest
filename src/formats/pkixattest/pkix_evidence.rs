@@ -902,10 +902,10 @@ impl<'a> SignedPkixEvidence<'a> {
 /// and a valid structure.
 fn decode_tbs(data: &[u8]) -> Result<asn1::TbsEvidence, FormatError> {
     if !is_canonical_der::<asn1::TbsEvidence>(data) {
-        return Err(FormatError::EncodingError("TbsEvidence is not canonical DER".to_string()));
+        return Err(FormatError::InvalidEncoding("TbsEvidence is not canonical DER".to_string()));
     }
     let tbs = decode_der_exact::<asn1::TbsEvidence>(data)
-        .map_err(|_| FormatError::EncodingError("TbsEvidence could not be decoded".to_string()))?;
+        .map_err(|_| FormatError::InvalidEncoding("TbsEvidence could not be decoded".to_string()))?;
     tbs.validate().map_err(PkixAttestError::profile_violation)?;
     Ok(tbs)
 }
@@ -979,7 +979,7 @@ impl<'a> formats::EvidenceFormat for SignedPkixEvidence<'a> {
     /// `PkixEvidenceBuilder::from_json`, [`PkixEvidenceBuilder::add_signer`] and
     /// [`PkixEvidenceBuilder::sign`].
     fn from_json(_json_blob: &str) -> Result<Self, FormatError> {
-        Err(FormatError::EncodingError(
+        Err(FormatError::InvalidEncoding(
             "signed Evidence cannot be built from JSON; use PkixEvidenceBuilder::from_json, add_signer and sign()"
                 .to_string(),
         ))

@@ -1,5 +1,6 @@
-//! Format sniffing: decoding input whose format isn't known in advance. A sniffer is a lenient parser by
-//! definition, since it guesses by trying decoders, so it decodes with [`Strictness::Lenient`].
+//! Format sniffing: decoding input whose format isn't known in advance.
+//! A sniffer is a lenient parser by definition, since it guesses by trying decoders,
+//! so it decodes with [`Strictness::Lenient`].
 //!
 //! Only available with the `allow_lenient_parsing` feature.
 
@@ -7,12 +8,10 @@ use crate::formats::{decode_signed_pkixattest_with, is_pem, AttestationData, Evi
 use crate::formats::pkixattest::{PkixEvidenceBuilder, SignedPkixEvidence};
 use crate::formats::plainjson::PlainJsonBlob;
 
-/// Tries every format in [`AttestationData`], returning the first one that decodes successfully,
+/// Tries every supported format in [`AttestationData`], returning the first one that decodes successfully,
 /// or None if none do.
 ///
-/// Input that begins with `-----BEGIN ` is PEM: it is unwrapped first, and then only signed Evidence is
-/// accepted, since that is what a PEM block holds ([`crate::formats::EVIDENCE_PEM_LABEL`]). A broken PEM block is
-/// `None`; use [`decode_as_with`](crate::formats::decode_as_with) for the error.
+///
 ///
 /// Decodes with [`Strictness::Lenient`], so unrecognized elements and claims are accepted. To check strictness
 /// after sniffing, decode again with [`decode_as`](crate::formats::decode_as) or
@@ -20,7 +19,8 @@ use crate::formats::plainjson::PlainJsonBlob;
 ///
 /// A word of caution: sniffers can be wrong, especially for formats with similar syntax. The
 /// formats are tried from most to least structured, so that a looser parser cannot claim data meant for a stricter
-/// one. If the application knows which format it expects, call that format's
+/// one.
+/// If the application knows which format it expects, it is always better to call that format's
 /// [`EvidenceFormat::decode_with`] directly.
 ///
 /// Only available with the `allow_lenient_parsing` feature.

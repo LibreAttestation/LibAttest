@@ -182,7 +182,7 @@ fn evidence_is_built_and_encoded_with_a_registry_started_empty() {
     // can't be rendered as structured JSON.
     let plain = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&der).unwrap();
     assert_eq!(plain.elements().len(), 1);
-    assert!(matches!(EvidenceFormat::to_json(&plain), Err(FormatError::EncodingError(_))));
+    assert!(matches!(EvidenceFormat::to_json(&plain), Err(FormatError::InvalidEncoding(_))));
 }
 
 #[test]
@@ -250,7 +250,7 @@ fn structured_json_names_only_the_built_in_element_types() {
     let result =
         PkixEvidenceBuilder::from_json_with_types(r#"{ "device": { "serial": "A1" } }"#, Some(&elements), Some(&claims));
     match result {
-        Err(FormatError::EncodingError(message)) => assert!(message.contains("unknown field `device`"), "{message}"),
+        Err(FormatError::InvalidEncoding(message)) => assert!(message.contains("unknown field `device`"), "{message}"),
         other => panic!("expected an unknown-field error, got {:?}", other.map(|_| ())),
     }
 }

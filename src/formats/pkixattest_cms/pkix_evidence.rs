@@ -660,10 +660,10 @@ impl<'a, 'k> formats::EvidenceFormat for PkixEvidenceBuilder<'a, 'k> {
     /// built-in types. Elements and claims that are not in the registries are kept as-is.
     fn decode(data: &[u8]) -> Result<Self, FormatError> {
         if !is_canonical_der::<asn1::PkixEvidence>(data) {
-            return Err(FormatError::EncodingError("PkixEvidence is not canonical DER".to_string()));
+            return Err(FormatError::InvalidEncoding("PkixEvidence is not canonical DER".to_string()));
         }
         let payload = decode_der_exact::<asn1::PkixEvidence>(data)
-            .map_err(|_| FormatError::EncodingError("PkixEvidence could not be decoded".to_string()))?;
+            .map_err(|_| FormatError::InvalidEncoding("PkixEvidence could not be decoded".to_string()))?;
         payload.validate().map_err(PkixAttestError::profile_violation)?;
 
         let mut builder = PkixEvidenceBuilder::new();

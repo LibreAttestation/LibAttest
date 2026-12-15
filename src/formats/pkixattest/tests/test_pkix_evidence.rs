@@ -507,11 +507,11 @@ fn pem_round_trips_signed_evidence_and_rejects_a_bare_payload() {
     assert!(SignedPkixEvidence::from_pem(&pem.replace("EVIDENCE", "CERTIFICATE"), None, None).is_err());
 
     // The unsigned payload has no PEM form, and inside a PEM block it is rejected.
-    assert!(matches!(EvidenceFormat::encode_pem(&from_json(json).unwrap()), Err(FormatError::Pem(_))));
+    assert!(matches!(EvidenceFormat::encode_pem(&from_json(json).unwrap()), Err(FormatError::InvalidEncoding(_))));
     let bare = attest::codecs::pem::encode("EVIDENCE", &tbs_der).unwrap();
     assert!(matches!(
         decode_as(bare.as_bytes(), SupportedFormat::PkixAttest),
-        Err(FormatError::Pem(message)) if message.contains("unsigned")
+        Err(FormatError::InvalidEncoding(message)) if message.contains("unsigned")
     ));
     assert!(Verifier::new(bare.into_bytes(), Some(SupportedFormat::PkixAttest)).is_err());
 }

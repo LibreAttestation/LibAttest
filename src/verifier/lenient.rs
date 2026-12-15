@@ -56,7 +56,7 @@ pub(super) fn resolve_format(bytes: &[u8], format: Option<SupportedFormat>) -> R
         Some(AttestationData::PkixEvidence(_) | AttestationData::SignedPkixEvidence(_)) => {
             Ok(SupportedFormat::PkixAttest)
         }
-        None => Err(VerifierError::Decode(FormatError::EncodingError(
+        None => Err(VerifierError::Decode(FormatError::InvalidEncoding(
             "the input is not in any recognized evidence format".to_string(),
         ))),
     }

@@ -92,20 +92,20 @@ impl formats::EvidenceFormat for PlainJsonBlob {
     /// Parses the same JSON shape that `to_json` and `encode` produce:
     /// `{"claims": {...}, "signature": ..., "certs": [...]}`.
     fn from_json(json_blob: &str) -> Result<Self, formats::FormatError> {
-        serde_json::from_str(json_blob).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+        serde_json::from_str(json_blob).map_err(|e| formats::FormatError::InvalidEncoding(e.to_string()))
     }
 
     fn to_json(&self) -> Result<String, formats::FormatError> {
-        serde_json::to_string(self).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+        serde_json::to_string(self).map_err(|e| formats::FormatError::InvalidEncoding(e.to_string()))
     }
 
     /// The JSON that `to_json` produces, as UTF-8 bytes.
     fn encode(&self) -> Result<Vec<u8>, formats::FormatError> {
-        PlainJsonBlob::encode(self).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+        PlainJsonBlob::encode(self).map_err(|e| formats::FormatError::InvalidEncoding(e.to_string()))
     }
 
     fn decode(data: &[u8]) -> Result<Self, formats::FormatError> {
-        serde_json::from_slice(data).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+        serde_json::from_slice(data).map_err(|e| formats::FormatError::InvalidEncoding(e.to_string()))
     }
 
     /// Plain JSON has no unrecognized items to skip, so this is `decode` in every mode.

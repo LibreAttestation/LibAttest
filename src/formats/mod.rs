@@ -101,15 +101,15 @@ pub fn unwrap_evidence_pem(input: &[u8]) -> Result<Vec<u8>, CodecError> {
 
 /// Decodes signed `pkixattest` Evidence from DER, or from PEM when `bytes` begin with `-----BEGIN `.
 ///
-/// PEM holds signed Evidence only, so a bare payload inside it is [`FormatError::Pem`].
+/// PEM holds signed Evidence only, so a bare payload inside it is [`FormatError::InvalidEncoding`].
 pub(crate) fn decode_signed_pkixattest(bytes: &[u8]) -> Result<SignedPkixEvidence<'static>, FormatError> {
     if !is_pem(bytes) {
         return <SignedPkixEvidence<'static> as EvidenceFormat>::decode(bytes);
     }
-    let der = unwrap_evidence_pem(bytes).map_err(|error| FormatError::Pem(error.0))?;
+    let der = unwrap_evidence_pem(bytes).map_err(|error| FormatError::InvalidEncoding(format!("PEM: {error}")))?;
     <SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der).map_err(|signed_error| {
         if <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&der).is_ok() {
-            FormatError::Pem(format!(
+            FormatError::InvalidEncoding(format!(
                 "the PEM block holds an unsigned payload; {EVIDENCE_PEM_LABEL} PEM holds signed Evidence"
             ))
         } else {
@@ -125,12 +125,12 @@ pub(crate) fn decode_signed_pkixattest(bytes: &[u8]) -> Result<SignedPkixEvidenc
 ///
 /// Input that begins with `-----BEGIN ` is PEM, and is unwrapped first, whatever its content. Anything wrong
 /// with the PEM (including a block that holds unsigned `TbsEvidence`, or a format with no PEM form, such as plain
-/// JSON) is [`FormatError::Pem`].
+/// JSON) is [`FormatError::InvalidEncoding`].
 pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationData<'static>, FormatError> {
     if is_pem(bytes) {
         return match format {
             SupportedFormat::PkixAttest => decode_signed_pkixattest(bytes).map(AttestationData::SignedPkixEvidence),
-            SupportedFormat::PlainJSON => Err(FormatError::Pem("plain JSON has no PEM form".to_string())),
+            SupportedFormat::PlainJSON => Err(FormatError::InvalidEncoding("plain JSON has no PEM form".to_string())),
         };
     }
     match format {
@@ -163,9 +163,9 @@ pub trait EvidenceFormat: Sized {
     /// Encode as one PEM block labelled [`EVIDENCE_PEM_LABEL`], with the DER of [`EvidenceFormat::encode`] inside.
     ///
     /// Only signed Evidence has a PEM form. The default, for everything else (plain JSON, an unsigned payload),
-    /// is [`FormatError::Pem`].
+    /// is [`FormatError::InvalidEncoding`].
     fn encode_pem(&self) -> Result<String, FormatError> {
-        Err(FormatError::Pem(format!(
+        Err(FormatError::InvalidEncoding(format!(
             "the {} format has no PEM form for this data; only signed Evidence does",
             Self::format_metadata().name
         )))

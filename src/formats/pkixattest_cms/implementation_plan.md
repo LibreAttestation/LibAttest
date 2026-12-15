@@ -19,30 +19,13 @@ second signature.
 - **One error type per format module, `PkixAttestError`** (§8.1), for building, parsing and signing. There is no
   separate `ParseError`.
 - **The signed CMS type is `pkixattest_cms::PkixEvidence`**, with `to_der()` / `to_pem()`. The ASN.1 payload struct is
-  `asn1::PkixEvidence`, always written with its module in this plan. `pkixattest` keeps the name `SignedPkixEvidence`
-  and its `encode()`.
+  `asn1::PkixEvidence`, always written with its module in this plan.
 - **The key ID resolver is generic X.509 functionality, so it lives in `crypto/`** (`crypto::key_resolver`:
   `KeyIdResolver`, `ResolvedKey`, `PinnedKeyResolver`), with one signature used by every format and by `Verifier`.
 
-`pkixattest_cms` is a self-contained sibling of `src/formats/pkixattest`, the pre-CMS
-`Evidence` / `SignatureBlock` envelope. Only one of the two will survive, so neither module
-depends on the other. Deleting either one is a matter of removing its directory and its
-wiring in `formats/mod.rs`, the sniffer, the attester, the verifier and the CLI.
-
-**Prerequisite (done):** the signing-API refactor in `../pkixattest/signing_api_plan.md` landed on `main` in
-`fd93f1c` (#9), and this branch is rebased on it. `pkixattest_cms` is cloned with that API in place. Where the
-implementation departs from that plan, the code on `main` is what gets cloned:
-- `AkSigner` / `Ak`, `PkixEvidenceBuilder<'a, 'k>::add_signer` (which inserts the `ak-spki` claim; the CMS clone
-  doesn't, and accepts exactly one signer, Phase 0.3), and `sign(self)`, which **consumes** the builder;
-- `SignedPkixEvidence::pending_signers()`, `add_external_signature(&Ak, alg_der, value)`, and `evidence()` /
-  `encode()` failing with `PendingSigners` while a signer is pending;
-- **no `to_be_signed()`.** It was removed from `pkixattest` because every signer there signs `tbs_der()`. In CMS
-  the signer signs its signed attributes, not the payload, so `pkixattest_cms` adds it back (Phase 2.3);
-- **the Attester doesn't sign.** `Attester::pkix_builder()` returns the builder and the caller (the CLI) registers
-  signers and calls `sign()`;
-- the public-API tests are **integration tests** (`pkixattest/tests/test_pkix_evidence.rs`, `test_verify.rs`,
-  each a `[[test]]` in `Cargo.toml`), written against the public API only to show that an outside caller, such as
-  an HSM integration, needs no crate-private access. Tests of internals stay unit tests (`#[path]`-included).
+`pkixattest_cms` was cloned in Phase 0 from `src/formats/pkixattest`, the pre-CMS `Evidence` / `SignatureBlock`
+envelope, with the signing API on `main` (`AkSigner`, `add_signer`, a consuming `sign()`, external signatures). It
+imports nothing from it. `pkixattest` is frozen and will be deleted (§0.6).
 
 **What this proof of concept is for:** finding out how gracefully a strict, minimal, self-contained
 CMS parser handles real-world CMS. The draft leaves Verifiers a choice: they MAY ignore unrecognized
@@ -65,10 +48,12 @@ anything in the rest of the file that the phase made untrue.
 | 5 Sample corpus | deferred (§5.2) | |
 | 6 Format, CLI and JSON integration | not started (the CLI and format wiring covers `pkixattest` only) | |
 | 7 Interop and hardening | not started | |
-| 8 Stock key resolver for `pkixattest` | not started | |
+| 8 Stock key resolver for `pkixattest` | withdrawn: `pkixattest` will be deleted (§0.6) | |
 
 **The work is paused for the maintainer's code review of Phases 0 and 1.** Don't start Phase 2 until the maintainer
 says so. The review may change this plan, so re-read it first.
+
+**`pkixattest` is frozen** (§0.6): no remaining phase changes it.
 
 **What works today.** `pkixattest_cms` builds and encodes the unsigned payload, registers one signer, and decodes signed
 Evidence and checks it against the profile in all three modes. There is no `sign()`, `verify()` or countersignature
@@ -76,7 +61,7 @@ support yet, and the format isn't in `SupportedFormat`, the sniffer, the `Verifi
 
 ### 0.1 Open review questions
 
-Each is a `TODO: (review question N)` comment in the source, with the current behaviour and a suggestion. The
+Questions 1 to 4 are each a `TODO: (review question N)` comment in the source, with the current behaviour and a suggestion. The
 maintainer answers them during the review; don't settle them without an answer. When one is answered, change the code,
 remove the TODO, and update this plan and `draft-ambiguities.md`. List them with
 `grep -rn 'TODO: (review question' src`.
@@ -87,6 +72,7 @@ remove the TODO, and update this plan and `draft-ambiguities.md`. List them with
 | 2 | Where are SCv2 `policies` and `issuerSerial` reported? Nowhere today. | `asn1.rs`, `SigningCertificateV2` | Phase 3 |
 | 3 | Note that SCv2 is absent when ESS v1 is used instead? Only the v1 OID is reported today. | `parser.rs`, `is_recognized_signed_attribute` | Phase 3 |
 | 4 | Match `digestAlgorithms` by OID instead of the whole `AlgorithmIdentifier`? Whole today, so NULL and absent parameters don't match. | `profile.rs`, `check_digest_algorithms` | Phase 2 |
+| 5 | How does the `Verifier` report CMS results without changing `pkixattest`? Its `VerificationReport` re-exports `pkixattest`'s `SignatureReport`, `SignatureStatus` and `UnrecognizedItem` (`verifier/attestation_results.rs`), and the CMS `UnrecognizedItem` has more variants. Suggestion: the report uses the CMS module's types, and the `pkix-attest` path in `verifier/` converts into them until `pkixattest` is deleted. | Phase 6.3 | Phase 6 |
 
 ### 0.2 Working agreements
 
@@ -113,17 +99,16 @@ whole build, so the Strict-only run must not include it.
 
 ### 0.4 Where the code differs from the original design
 
-The sections below have been corrected to match the code. The choices worth knowing when reviewing or resuming:
+The sections below have been corrected to match the code, and Phases 0 and 1 are condensed to summaries. The choices worth knowing when reviewing or resuming:
 
 Phase 0:
 - `VerifierError::Parse` was merged into `VerifierError::Decode(FormatError)`, and `FormatError` has a separate
   `PkixAttestCmsError` variant for this module's errors.
-- The builder's payload accessor is `to_payload_evidence()`. In `pkixattest`, the unsigned builder's
-  `decode` is Strict too; in this module it isn't yet (§0.5).
+- The builder's payload accessor is `to_payload_evidence()`. Its unsigned `decode` isn't Strict yet (§0.5).
 - `Verifier::new(_, None)` sniffs with the feature and fails with `FormatRequired` without it. That is the one exception
   to "features change the API, not behaviour" (§3.2).
-- `PinnedKeyResolver` doesn't exist yet; only `KeyIdResolver` and `ResolvedKey` do.
-- `sign()` in `pkixattest` fails with `Signer` when a local signer returns an empty signature. No test covers that.
+- `PinnedKeyResolver` doesn't exist yet; only `KeyIdResolver` and `ResolvedKey` do. It is built in `crypto/`, as
+  Phase 3 step 0.
 - The CLI's `--key-id` no longer accepts stray `+` characters.
 
 Phase 1:
@@ -153,7 +138,21 @@ Phase 1:
   contradicts §3.2, and the doc comment still calls it a stand-in until Phase 1. Make both follow the modes, as
   `pkixattest`'s builder does.
 - **Phase 6:** add a CLI test that `verify` prints the unrecognized items.
+- **Phase 6:** the sniffer test for CMS goes in this module's integration tests (Phase 6.2). Each format tests its own
+  sniffing; `format_sniffer.rs` keeps only `sniffer_rejects_unrecognized_data`.
 - **Phase 7:** `cargo-fuzz` isn't installed on the development machine, so the fuzz target is conditional on it.
+
+### 0.6 `pkixattest` is frozen, and will be deleted
+
+`pkixattest` (the pre-CMS envelope) will be deleted once this plan is done; deleting it is not part of this plan. Until
+then no phase changes it:
+- **Nothing new is added to `pkixattest`,** or back-ported to it. Phase 8 (its stock key resolver) is withdrawn.
+- **Its existing tests keep passing**, since it stays in the build. Code outside it (`formats/`, `verifier/`, the CLI)
+  keeps working for `pkix-attest` Evidence as it does today, but gains nothing new for it.
+- **The two modules may now diverge.** When the draft changes claims, elements or the payload, change only
+  `pkixattest_cms`, and delete or narrow the drift guard (decision 2) and the payload-equality test (Phase 0.6) rather
+  than updating `pkixattest` to match. Neither module's public API has to mirror the other's any more.
+- **Porting is fine.** Copying `pkixattest`'s tests or code into `pkixattest_cms` (Phases 2 and 3) doesn't touch it.
 
 ## 1. What the draft requires
 
@@ -238,8 +237,8 @@ This is a summary of the draft text. The draft is normative; this list is a chec
 1. **Module name:** `pkixattest_cms`, in directory `src/formats/pkixattest_cms/`.
 2. **Clone, self-contained.** `pkixattest_cms` copies everything it needs from `pkixattest`, including
    `known_claims.rs`, `known_elements.rs`, `oids.rs`, `json.rs` and the builder, and imports nothing from it.
-   The cost is keeping the claim registries in sync by hand until one module is deleted.
-   Step 0.5 adds a test that catches drift. The one intended difference is the `ak-spki` claim, which the clone drops
+   The cost was keeping the claim registries in sync by hand until one module is deleted; since `pkixattest` is now
+   frozen (§0.6), they may diverge. Step 0.5 adds a test that catches drift, to be deleted or narrowed when they do. The one intended difference is the `ak-spki` claim, which the clone drops
    (the draft removed it) and which stays in `pkixattest`.
 3. **CMS ASN.1 is hand-written in the module, and kept light.** No third-party CMS crate at run time. `rasn` (already
    a dependency) is used for derives only. Tests use a full CMS crate as an independent parser (decision 8). Keeping
@@ -348,30 +347,27 @@ This is a summary of the draft text. The draft is normative; this list is a chec
      from the CLI crate's (Phase 0.8), which also gets `cms` as a dev-dependency.
    - `cms` 0.2 is built on `der` 0.7, `spki` 0.7 and `x509-cert` 0.2, which LibAttest already depends on, so the
      dev-dependency brings in no second major version of them.
-9. **PEM, for both `pkixattest` and `pkixattest_cms`.** The draft allows a PEM form of the DER with the label
-   `EVIDENCE`, and the pre-CMS draft used the same label. LibAttest supports it in both directions, in the library
-   and the CLI:
-   - **One shared codec,** `src/codecs/pem.rs`, in the new top-level `codecs` module (decision 12). Both format modules use it, so neither depends on the other (decision 2). It is
+9. **PEM.** The draft allows a PEM form of the DER with the label `EVIDENCE`. LibAttest supports it in both
+   directions, in the library and the CLI:
+   - **One shared codec,** `src/codecs/pem.rs`, in the top-level `codecs` module (decision 12). It is
      a transparent shim over the `der` crate's PEM functions, with no PEM rules of its own. It returns the
-     shared `codecs::CodecError` (decision 12), which the format layer maps to `FormatError::Pem`. The `EVIDENCE` label is a constant in
+     shared `codecs::CodecError` (decision 12), which the format layer maps to `FormatError::InvalidEncoding`. The `EVIDENCE` label is a constant in
      `formats`. It is built on the `der` crate's `pem` feature, which is already enabled; no new crate.
    - **Writing** follows RFC 7468 strictly: `-----BEGIN EVIDENCE-----`, Base64 in lines of 64 characters, LF line
      endings, `-----END EVIDENCE-----` and a final newline.
    - **Reading** accepts what the `der` crate accepts: one PEM block, with any text before it, and nothing after it but
      one line ending. `formats::unwrap_evidence_pem` then requires the label `EVIDENCE`. Any failure is a
-     `FormatError::Pem`. The decoders treat input as PEM only if it starts with `-----BEGIN ` (`formats::is_pem`), so
+     `FormatError::InvalidEncoding`. The decoders treat input as PEM only if it starts with `-----BEGIN ` (`formats::is_pem`), so
      text before the block is accepted only by `from_pem`. The CLI trims whitespace around PEM input.
    - **`EVIDENCE` means signed Evidence.** The PEM content must decode as the format's signed type
-     (`SignedPkixEvidence`, or `pkixattest_cms::PkixEvidence`). An unsigned payload (`TbsEvidence` / `asn1::PkixEvidence`) can't be
-     written as PEM, and inside a PEM block it is rejected (`FormatError::Pem`).
+     (`pkixattest_cms::PkixEvidence`). An unsigned payload (`asn1::PkixEvidence`) can't be
+     written as PEM, and inside a PEM block it is rejected (`FormatError::InvalidEncoding`).
    - **PEM is a transport encoding.** It is removed before format detection, so the sniffer treats PEM and DER input
      the same. Strictness doesn't apply to it: a malformed PEM wrapper is an error in every mode.
    - Plain JSON has no PEM form; asking for one is an error.
 10. **Few error types: a new variant only when the caller would act differently.** Detail goes in a message, either
     the error's own string or `status_msg` in a signer report. There are no rule identifiers, rule enums or error
-    locations as separate fields. This is a **library-wide style rule**, not just a CMS one: Phase 0.1 writes it into
-    `STYLE_AND_QUALITY.md`. Its first application is the error types of both format modules, which are identical:
-    `pkixattest`'s are simplified *before* the clone (Phase 0.1), so the cloned builder already uses them. The variants
+    locations as separate fields. This is a **library-wide style rule** in `STYLE_AND_QUALITY.md`. The variants
     are listed in §8.1.
 
 11. **Withdrawn: sample corpus generators.** Generators for positive and negative CMS samples, and the corpus test
@@ -410,9 +406,8 @@ This is a summary of the draft text. The draft is normative; this list is a chec
 
       This makes `codecs::cms` use `crypto`'s `DigestAlgorithm`, while `crypto` uses `codecs` for DER,
       PEM and Base64. Rust allows that within one crate, but it means the two layers aren't strictly stacked.
-    - **One backend per encoding.** Base64 currently comes from two crates, `base64` and `bouncycastle-base64`. The
-      `Cargo.toml` already has a TODO to drop `base64`; `codecs::base64` is built on `bouncycastle-base64`, and `base64`
-      is removed once every call site has moved.
+    - **One backend per encoding.** `codecs::base64` is built on `bouncycastle-base64`; the `base64` crate was removed
+      in Phase 0.
     - **Strict by design.** In this round, every `codecs` decoder is strict: it accepts only canonical input (DER that
       re-encodes identically with no trailing bytes, even-length case-insensitive hex, padded standard-alphabet
       Base64, and no whitespace). `codecs` has no lenient mode and no `*_with` variants yet. A caller that accepts
@@ -427,15 +422,9 @@ This is a summary of the draft text. The draft is normative; this list is a chec
       `FormatError`, `PkixAttestError::InvalidEncoding`). A caller that guesses the encoding (the CLI, the sniffer) decides which
       decoder to try from the input itself, for example a leading `-----BEGIN ` for PEM, so that a broken PEM file is
       reported as broken PEM, not as "not DER".
-    - **Call sites that move:**
-      - DER: `crypto/mod.rs`, `crypto/x509.rs`, `formats/pkixattest/asn1.rs` and `pkix_evidence.rs`, which use
-        `der_util` or `rasn::der` directly;
-      - hex and Base64: the CLI's `encode_hex`, `decode_hex` and `decode_hex_arg`, and its `base64` crate uses
-        (`attest_cmd.rs`, `verify_cmd.rs`); `formats/plainjson`, `formats/pkixattest/json.rs` and `pkix_evidence.rs`;
-      - PEM and Base64: `crypto/x509.rs`, which decodes PEM certificates and keys with `base64` today.
 13. **Every byte-exact match uses `bouncycastle_utils::ct::ct_eq_bytes`.** Any comparison in library code that decides
     whether two byte strings are equal is done in constant time with `ct::ct_eq_bytes` (`bouncycastle-utils`,
-    already a dependency and already used this way by `pkixattest`), never with `==`, `!=`, `<[u8]>::eq` or a
+    already a dependency), never with `==`, `!=`, `<[u8]>::eq` or a
     `HashMap`/`HashSet` keyed on the bytes. That covers digests and hashes, SPKIs, key IDs and SKIs, DER names
     and issuer/serial values. The rule applies even where the data isn't secret: it removes the
     need to argue, case by case, whether a timing difference could leak something. A lookup over several values
@@ -443,15 +432,13 @@ This is a summary of the draft text. The draft is normative; this list is a chec
     with `ct_eq_bytes` and doesn't stop at the first match. Comparisons that aren't byte-exact, such as
     `Certificate::subject_matches` (RFC 5280 §7.1), keep their own logic. Test assertions (`assert_eq!` on encodings)
     are exempt, since they aren't library code and need the diff output. The sections below mark each such
-    comparison with "(`ct_eq_bytes`)". Phase 0.1 writes the rule into `STYLE_AND_QUALITY.md`.
+    comparison with "(`ct_eq_bytes`)". The rule is in `STYLE_AND_QUALITY.md`.
 
 ## 3. Lenient / Strict mode
 
 The CMS profile's ignore-or-reject choice is one instance of a question every Evidence format faces: what to do with
 input that is recognizable but either not in the canonical form as per its specification, or contains extensions that
-this parser does not recognize. `pkixattest`
-answers it today by accepting unrecognized elements and claims and listing them in `unrecognized()`. This section makes
-the choice explicit and caller-controlled, with **Strict as the default** and Lenient as an opt-in.
+this parser does not recognize. This section makes the choice explicit and caller-controlled, with **Strict as the default** and Lenient as an opt-in.
 
 ### 3.1 The rule
 
@@ -506,21 +493,18 @@ pub enum Strictness {
   accepts any that the caller has a config for, in every build, including ones added with `add_claim_by_config` that
   aren't in the builder's registries. A receiver whose registries have the same configs recognizes them, in Strict
   mode too.
-- **Behaviour change for `pkixattest`.** Its `from_der` is Lenient today and becomes Strict (Phase 0.9). Callers that
-  rely on unrecognized elements or claims being accepted switch to `from_der_with(der, Strictness::Lenient)`, or to
-  `StrictIgnoreUnrecognized` if they only need unrecognized elements and claims accepted.
 
 ### 3.2 Where it applies
 
 | Place | Strict (always available) | Choice (with `allow_lenient_parsing`) |
 |---|---|---|
-| `pkixattest`, `pkixattest_cms` | `SignedPkixEvidence` / `PkixEvidence`: `from_der`, `from_pem` | `from_der_with`, `from_pem_with`, `strictness()`, `unrecognized()` |
+| `pkixattest_cms` | `PkixEvidence`: `from_der`, `from_pem` | `from_der_with`, `from_pem_with`, `strictness()`, `unrecognized()` |
 | `EvidenceFormat` trait | `decode(data)` | `decode_with(data, strictness)` |
 | `formats::decode_as` (moved out of the sniffer) | `decode_as(bytes, format)` | `decode_as_with(bytes, format, strictness)` |
 | `format_sniffer` | — (the module isn't compiled) | `decode_with_sniffer(bytes)`, unchanged; decodes Lenient |
 | `Verifier` | `Verifier::new(bytes, format: Option<SupportedFormat>)`, signature unchanged, decodes Strict. `None` fails with `VerifierError::FormatRequired`, since there is no sniffer | `Verifier::new_with(bytes, format, strictness)`. With the feature, `None` in either function sniffs the format, then decodes it with the requested strictness (`Strict` for `new`). `Verifier::strictness()` returns the mode the Evidence was decoded with, before verification. `VerificationReport` gains `strictness` and the unrecognized items; both fields are gated |
 | CLI (own crate, Phase 0.8) | — | always `Strictness::Lenient`; `verify` prints the unrecognized items. No strictness option |
-| Generation (`sign()`, `add_external_signature`, `encode()`) | once nothing is pending, the complete Evidence is re-decoded in debug builds (`cfg(debug_assertions)`), with every check of `from_der` except that its elements and claims are in the registries (§3.1), as `pkixattest` validates its own output in debug builds. The Attester no longer signs (it returns the builder), so the check sits in the format module. CLI `attest`, the HSM simulation, also decodes its output with `from_der` before writing it, acting as the draft's Presenter check | — |
+| Generation (`sign()`, `add_external_signature`, `encode()`) | once nothing is pending, the complete Evidence is re-decoded in debug builds (`cfg(debug_assertions)`), with every check of `from_der` except that its elements and claims are in the registries (§3.1). The Attester no longer signs (it returns the builder), so the check sits in the format module. CLI `attest`, the HSM simulation, also decodes its output with `from_der` before writing it, acting as the draft's Presenter check | — |
 | CLI `countersign` | decodes its input with `from_der` (Phase 6.5): out-of-profile input is refused | — |
 | `plainjson`, structured JSON input (`from_json`) | not affected | not affected |
 
@@ -529,10 +513,8 @@ counts as *recognized*. Strictness decides what to do with the rest.
 
 ### 3.3 Order of work
 
-- **Phase 0:** add the shared `Strictness` and the `allow_lenient_parsing` feature; give `pkixattest` its Strict mode
-  and the `from_der` / `from_der_with` pair (Phase 0.9); move the CLI to its own crate (Phase 0.8); add the pairs to
-  the trait, `decode_as` and the `Verifier`; gate the sniffer.
-- **Phases 1–3:** `pkixattest_cms` is built on the same pattern from the start.
+The shared parts (`Strictness`, the feature, the `from_x` / `from_x_with` pairs in the trait, `decode_as` and the
+`Verifier`, the gated sniffer) were done in Phase 0. `pkixattest_cms` follows the same pattern in every phase.
 
 ### 3.4 The `allow_lenient_parsing` Cargo feature
 
@@ -562,15 +544,12 @@ allow_lenient_parsing = []
 | Opaque slots in the ASN.1 model (decision 3) | present | present: Strict needs them to name what it rejects |
 | CLI crate | builds; depends on the library with the feature forced on | n/a: the CLI always enables it |
 
-- **Both modules honour the same feature**, with the same `cfg` items, so their public APIs still mirror each other
-  in either build.
 - **Keep the Lenient code in separate items or files** (for example `pkix_evidence/lenient.rs`, and `#[cfg]` on whole
   functions, not scattered through function bodies), so the Strict-only build reads cleanly for an auditor. This is
-  a library-wide style rule; Phase 0.9 writes it into `STYLE_AND_QUALITY.md`.
+  a library-wide style rule, in `STYLE_AND_QUALITY.md`.
 - **Behaviour doesn't change with the feature, only the API does.** The Strict functions behave identically in both
   builds. Code that calls a `*_with` function, `strictness()` or `unrecognized()` fails to compile without the feature,
-  instead of silently changing behaviour. This is also a library-wide style rule; Phase 0.9 writes it into
-  `STYLE_AND_QUALITY.md`.
+  instead of silently changing behaviour. This is also a library-wide style rule, in `STYLE_AND_QUALITY.md`.
 
 ## 4. Module layout
 
@@ -655,7 +634,7 @@ design (layout, manifest, generator and initial sample set) is in this file's hi
 would fail the same way through the same code path, one of them is tested. Gaps are found later, outside this plan,
 with [`cargo mutants`](https://mutants.rs/): a surviving mutant shows code that no test exercises, and is the signal to
 add a test there. Until then, a test is added only for a class of bug the table in §6.1 doesn't already cover. This
-philosophy is a library-wide style rule; Phase 0.1 writes it into `STYLE_AND_QUALITY.md`.
+philosophy is a library-wide style rule, in `STYLE_AND_QUALITY.md`.
 
 Rules that keep the suite light:
 - **Strict by default.** Tests decode with `from_der`. Only the tests about strictness itself also decode with
@@ -678,9 +657,7 @@ Rules that keep the suite light:
 | 0 | the two modules' claim and element tables drift apart | drift guard over both tables, ignoring `ak-spki` (only in `pkixattest`) | `known_claims.rs` / `known_elements.rs` |
 | 0 | the CMS payload encodes differently from `TbsEvidence` | one payload, encoded by both modules | `asn1.rs` |
 | 0 | a codec accepts or produces non-canonical output | per codec, one round trip with a known vector and one rejected input (odd-length hex, bad Base64 padding, a PEM block with the wrong label) | `codecs/*.rs` |
-| 0 | PEM wrapping loses or accepts the wrong thing | one signed-Evidence PEM round trip per format; a bare payload inside a PEM block is rejected | each format's tests |
-| 0 | `pkixattest`'s strictness pair is wrong | one payload with an unknown element and an unknown claim: `from_der` rejects it, `from_der_with(Lenient)` and `from_der_with(StrictIgnoreUnrecognized)` accept it and list both | `pkixattest` tests |
-| 0 | the CLI move or the error simplification breaks behaviour | the existing CLI and library tests, unchanged apart from error matching | existing files |
+| 0 | PEM wrapping loses or accepts the wrong thing | one signed-Evidence PEM round trip; a bare payload inside a PEM block is rejected | `asn1_tests.rs`; Phase 2 adds it to `sign_verify_tests.rs` |
 | 1 | the light model needs an opaque slot for in-profile input, or doesn't re-encode exactly | LibAttest's output leaves every opaque slot empty and re-encodes byte-identically | `asn1.rs` / `profile.rs` |
 | 2 | signing or encoding is wrong for an algorithm or a `sid` form | one round trip each: ML-DSA-44, ECDSA P-256, RSA-PSS (all `issuerAndSerialNumber`), one SKID signer; each output goes through §6.2 | `sign_verify_tests.rs` |
 | 2 | Evidence that the profile forbids can be emitted | `to_der()` with a pending signer fails (`Incomplete`); a second `add_signer` fails (`InvalidInput`) | `sign_verify_tests.rs` |
@@ -689,14 +666,15 @@ Rules that keep the suite light:
 | 3 | a re-certified AK is rejected | two included certificates with the AK's SKI: the first fails path validation and the second passes (`Ok`, whichever order `certificates` is in); the same with SCv2 naming the second, which is used without trying the first | `sign_verify_tests.rs` |
 | 3 | the candidate cap is missing | nine included certificates with the signer's SKI (`Malformed`, no signature verified) | `sign_verify_tests.rs` |
 | 3 | path building ignores the Evidence's intermediates | an intermediate carried only in the Evidence (ported from `pkixattest`) | `sign_verify_tests.rs` |
-| 3 | key resolution is wrong | stock resolver by derived SKID and by explicit mapping; resolver returns `None` (`ValidButUntrusted`); no resolver (`Malformed`, its own message); certified-only Evidence never calls the resolver; a `ResolvedKey::Certified` (certified: SCv2 checked against it) | `sign_verify_tests.rs` |
+| 3 | `PinnedKeyResolver` finds the wrong key | by derived SKID (method 1, one RFC 7093 method), by explicit mapping; no match (`None`) | `src/crypto/tests/` |
+| 3 | key resolution is wrong | the stock resolver resolves a SKID signer end to end; resolver returns `None` (`ValidButUntrusted`); no resolver (`Malformed`, its own message); certified-only Evidence never calls the resolver; a `ResolvedKey::Certified` (certified: SCv2 checked against it) | `sign_verify_tests.rs` |
 | 4 | generic mode doesn't ignore countersignatures | countersigned Evidence verifies, and its countersignature is listed with status `None` | `sign_verify_tests.rs` |
 | 4 | a countersignature is verified wrongly | validating mode: an EK certificate in the Evidence (`Ok`), a pinned EK key (`Ok`), an unknown EK (`ValidButUntrusted`), a bad signature (`InvalidSignature`) | `sign_verify_tests.rs` |
 | 4 | a countersignature affects the result, or the report lacks what policy needs | a countersignature with `InvalidSignature` and one with an untrusted EK: the Evidence still passes; the report carries the EK certificate DER and the vendor attributes of an `Ok` countersignature | `sign_verify_tests.rs` |
 | 4 | AK and EK trust mix | an EK key supplied as an AK key isn't accepted as an AK | `sign_verify_tests.rs` |
 | 4 | countersigning breaks the Evidence | after `countersign()`, the AK signatures still verify and the output passes §6.2 | `sign_verify_tests.rs` |
-| 6 | a CLI path is broken | one round trip per command and format (`attest` → `verify` for each format, `countersign` → `verify`), one with `-p`; one `verify` of an uncertified signer with `--ak-key`; one with `--ek-key`, showing the countersignature's status in the output without affecting the exit code; one rejected flag combination (`-p` with `-x`); CLI output through §6.2 once | `cli/tests/` |
-| 8 | `PinnedKeyResolver` isn't used for `pkixattest` | lookup by derived key ID; no match | `pkixattest` tests |
+| 6 | the sniffer misidentifies CMS Evidence | signed CMS as DER and as PEM sniffs as CMS (Phase 6.2) | `sign_verify_tests.rs` |
+| 6 | a CLI path is broken | one round trip per new command and format (`attest --format pkix-attest-cms` → `verify`, `countersign` → `verify`; the existing `pkix-attest` CLI tests stay as they are), one with `-p`; one `verify` of an uncertified signer with `--ak-key`; one with `--ek-key`, showing the countersignature's status in the output without affecting the exit code; one rejected flag combination (`-p` with `-x`); CLI output through §6.2 once | `cli/tests/` |
 
 ### 6.2 Parsing LibAttest output with the `cms` crate
 
@@ -730,282 +708,53 @@ Each phase ends with `cargo test` green and is a separate commit. Keep commit me
 
 ### Phase 0: Clone and scaffold (done, `b2b069b`)
 
-1. **Simplify `pkixattest`'s error types (decision 10)** before anything is cloned:
-   - **Record the rule in `STYLE_AND_QUALITY.md`** (the repository's existing style file, which already covers the
-     library and the CLI, with a "Documentation" section). Add a section:
+Summary; the detailed steps are in this file at `b2b069b`, and §0.4 records where the code departs from them.
 
-     > **Error types.** Add an error variant only when a caller would programmatically act differently on it: retry, fix its input,
-     > relax a policy, add trust, or give up.
-     > Everything else is one variant with a `String` message that carries the
-     > detail (what was wrong and where), which covers errors that are fatal and require human intervention.
-     > Don't add rule identifiers, rule enums or location fields: they become API
-     > that callers depend on, and they multiply variants that callers handle identically. Tests that need to tell
-     > two failures of the same variant apart match a substring of the message. When in doubt, use fewer variants;
-     > splitting one later is a compatible change for callers that match it with a wildcard, merging two is not.
-     > Error type enums should be marked `#[non_exhaustive]`.
-
-     Other existing error types (`FormatError`, `CryptoError`, `VerifierError`) follow the rule when they are next
-     changed; this plan only touches the variants it needs (for example `FormatError::Pem`).
-   - **Also add a "Tests" section to `STYLE_AND_QUALITY.md`** (§6):
-
-     > **Tests.** Keep the test suite light and fast. Test one exemplar of each class of bug: when several inputs
-     > would fail the same way through the same code path, test one of them. Use fixed fixtures rather than
-     > generating keys or PKIs in tests, one algorithm unless the code under test differs by algorithm.
-     > Tests are deterministic and offline. To find missing coverage, run `cargo mutants`: a mutant
-     > that survives shows code no test exercises, and is the signal to either add a test there or investigate whether
-     > that is dead, untriggerable code. Don't add tests
-     > speculatively, or to cover inputs that exercise the same code as an existing test.
-   - **And a "Byte comparison" section** (decision 13):
-
-     > **Byte comparison.** Compare byte strings for equality with `bouncycastle_utils::ct::ct_eq_bytes`, never
-     > `==`, `!=` or a hash map keyed on the bytes: digests, keys, key IDs, names and identifiers alike, secret or
-     > not. A lookup compares against every candidate rather than stopping at the first match. Test assertions are
-     > exempt.
-
-     Existing `==` comparisons of such bytes in `pkixattest` and `crypto` are switched as part of this step.
-   - `ParseError` is merged into `PkixAttestError` and removed (§8.1): `Der`, `NonCanonicalDer`, `TrailingData` and
-     `InvalidCertificate` become `InvalidEncoding(String)`; `Validation(EvidenceValidationError)` becomes
-     `ProfileViolation(String)`; `Unrecognized(UnrecognizedItem)` is added, unused until Phase 0.9.
-     `FormatError::PkixParseError` goes with it.
-   - `PkixAttestError`: the 30 variants (25, plus the five the signing API added: `DuplicateSigner`,
-     `SignerKeyMismatch`, `NoSigners`, `UnknownSigner`, `PendingSigners`) become `InvalidInput`, `ClaimTypeUnknown`,
-     `Incomplete` and `Signer`, each with a message that keeps today's text. `PendingSigners` becomes `Incomplete`;
-     the other four signing-API variants become `InvalidInput`. `Crypto` splits by where it is raised: a certificate
-     that doesn't match its key in `add_signer` is `InvalidInput`, a key that fails to sign is `Signer`.
-     `EvidenceValidationError` stays as an internal type and is rendered into the message. All error types should
-     carry `#[non_exhaustive]`.
-   - Update the callers: the attester's `ClaimTypeUnknown` branch, and tests that match on specific variants
-     (`src/attester/tests/mod.rs`, `src/verifier/tests.rs`, `pkixattest`'s unit tests and its integration tests
-     `tests/test_pkix_evidence.rs`, `test_verify.rs` and `test_custom_claim_types.rs`). They now match the variant
-     plus a substring of the message. The CLI prints these errors' `Display` text (since #9 it has no messages of its
-     own for them), so keeping the text keeps the CLI's output.
-   - **`KeyIdResolver` moves to `src/crypto/key_resolver.rs`**, with the signature and `ResolvedKey` type of Phase 3,
-     and `pkixattest` and `Verifier::set_key_id_resolver` switch to it. `pkixattest`'s verification results don't
-     change; the "returned a key and certificate that do not match" case can no longer arise. The stock
-     `PinnedKeyResolver` follows in Phase 3.
-   - Evidence encoding and verification behaviour don't change, except for the next bullet.
-   - **`SignatureStatus::InvalidSignature`** (done, on `cms`). Add the variant to `pkixattest`'s `SignatureStatus`, so the clone
-     inherits it: *the signature was checked and is wrong*. Today `pkixattest` reports that as `Malformed`
-     ("Signature failed to validate", `verify.rs`), which reads as a structural problem. The caller acts
-     differently on the two (decision 10): `Malformed` points to a producer bug or corrupted transport,
-     `InvalidSignature` to tampering or a substituted key, which is a security event. Switch that branch to
-     `InvalidSignature`, and update the tests and CLI output that expect `Malformed` there. The JSON value is
-     `invalid_signature`. The all-must-pass rule is unchanged: any `InvalidSignature` fails the verification.
-   - **Claim access without the ASN.1 model.** Also before the clone, replace `SignedPkixEvidence::tbs()`, which
-     returns `&asn1::TbsEvidence` from the crate-private `asn1` module, with `elements(&self) -> Vec<Element<'a>>`.
-     The builder already exposes the public `Element` type through `elements()`, so callers read claims the same
-     way from both, for example to appraise a nonce after verification. `asn1` then no longer leaks into the public
-     API through this method, and changing the model isn't a breaking change for it.
-     - The `Element`s are built inside the module from the decoded payload, in document order, without re-running
-       `Element::add_claim`'s checks: `from_der` has already validated the payload. Unrecognized elements and
-       claims are included as decoded; `unrecognized()` still lists them.
-     - Each is a copy, so `Element`'s mutators (`set_oid`, `add_claim`) can't change the Evidence.
-     - Port the callers: the integration tests `tests/test_pkix_evidence.rs` and `test_custom_claim_types.rs`,
-       which use `tbs()`. The unit test `tests/parser_tests.rs` can keep using the field directly.
-     - Still exposed: `Element::claims()` returns `&[asn1::ReportedClaim]`, whose value is a DER `Any`. Typed
-       claim values are a separate change, outside this plan.
-2. Copy `pkixattest/*.rs` and `pkixattest/tests/*` into `pkixattest_cms/`. Fix up `crate::formats::pkixattest`
-   paths (`attest::formats::pkixattest` in the integration tests), and rename `TbsEvidence` to `asn1::PkixEvidence`
-   and `SignedPkixEvidence` to `PkixEvidence` (its `encode()` to `to_der()`) throughout. Since in CMS the payload is not what is signed, also rename `tbs_der()` to `payload_der()`, and
-   make it `pub(crate)`: external signers sign `to_be_signed()`
-   (Phase 2.3), so a public payload DER would only invite signing the wrong bytes. Cloned integration tests that
-   call `tbs_der()` take the payload DER from the builder's `EvidenceFormat::encode` before `sign()` instead. Add
-   `[[test]]` entries for the cloned integration tests. **Drop the `ak-spki` claim** from the cloned `known_claims.rs`,
-   its OID constant and the cloned tests, and leave a comment that `{ id-evidence-claim-transaction 2 }` is reserved
-   and must not be reassigned (as in the draft's ASN.1 module).
-   Declare `pub mod pkixattest_cms;` in `formats/mod.rs`. The module now compiles as a duplicate of `pkixattest`.
-3. Delete the cloned pre-CMS envelope types (`Evidence`, `SignatureBlock`, `SignerIdentifier`) and the signing
-   and verify code that uses them. `PkixEvidenceBuilder`, `AkSigner`, `Ak`, `add_signer` and payload validation
-   remain; the body of `sign()` and the signature-block side of `PkixEvidence` are rewritten in Phase 2.
-   In the clone, `add_signer` no longer inserts an `ak-spki` claim and accepts **one** signer: a second call fails
-   (`InvalidInput`, replacing the cloned `DuplicateSigner` for this case). `pending_signers()` stays for API parity
-   with `pkixattest` and returns at most one `Ak`.
-4. Add the CMS OIDs and the placeholder `ID_CT_PKIX_EVIDENCE` to `oids.rs`. Clearly document in inline comments which
-    RFC / asn.1 mod each import comes from.
-5. **Drift guard** (decision 2, §6.1): a `#[cfg(test)]` test in `pkixattest_cms` that compares both modules' claim and
-   element tables, ignoring `ak-spki`.
-6. **Payload equality** (§6.1): a unit test that `asn1::PkixEvidence` encodes byte-identically to `pkixattest`'s
-   `TbsEvidence`.
-7. **`codecs` (decision 12), and PEM for `pkixattest` (decision 9).** This step is independent of the CMS work and
-   gives the CLI its `--pem` flag before the CMS format exists.
-   - `src/codecs/mod.rs`, with the module docs that state its purpose (decision 12), and `CodecError`.
-   - `codecs::der`: move `src/crypto/der_util.rs` to `src/codecs/der.rs` and route the DER call sites through it.
-   - `codecs::hex` and `codecs::base64` on the Bouncy Castle crates.
-   - Move every call site listed in decision 12, then drop the `base64` crate from `Cargo.toml` (and from the CLI
-     crate's, once Phase 0.8 has split it out). `crypto` now depends on `codecs`, which is the lower layer.
-   - `src/codecs/pem.rs` (declare `pub mod codecs;` in `src/lib.rs`): `encode(label, der) ->
-     Result<String, CodecError>` and `decode(input) -> Result<(&str, Vec<u8>), CodecError>`, which returns the label
-     for the caller to check (decision 9). `formats::EVIDENCE_PEM_LABEL` is `"EVIDENCE"`.
-   - `pkixattest`: `SignedPkixEvidence::to_pem()` and `from_pem(text)`, and `encode_pem` for `SignedPkixEvidence`.
-     `PkixEvidenceBuilder` (the unsigned payload) keeps the default error.
-   - `decode_as`, `format_sniffer::decode_with_sniffer` and `Verifier::new`, unwrap PEM first and then
-     require the signed type (decision 9).
-   - CLI `attest`: `--pem` / `-p`, conflicting with `-x` and `-b` (which also gain `conflicts_with = "pem"`). It writes
-     `encode_pem()` output, so `--pem` with `--tbs-only` or with plain JSON is a usage error. `OutputEncoding` gains
-     `Pem`.
-   - CLI `verify`: input detection tries PEM first, then hex, Base64 and raw DER. A PEM block with the wrong label is
-     reported as such, instead of falling through to raw DER and failing to parse. `--verbose` names the encoding
-     that was detected.
-   - Tests: the codec and PEM rows of §6.1.
-8. **Move the CLI into its own crate.**
-   - Turn the repository into a Cargo workspace: the library stays at the root (package `libattest`, lib `attest`),
-     and the CLI moves from `src/cli/` to `cli/`, as package `attesttool` with the same binary name.
-   - The CLI depends on the library by path with `features = ["allow_lenient_parsing"]`, so it is always built with
-     Lenient available, whatever the library's own default features are.
-   - It already uses the library only through `attest::…`, so the move is mechanical. `hsm_sim/`, `sample_claims/`,
-     `tests/` and `readme.md` move with it. CLI-only dependencies, at least `clap`, move to the CLI's `Cargo.toml`,
-     which shrinks the library's dependency tree.
-   - Update the `[[bin]]` and `[[test]]` entries, the paths in `src/cli/tests/*.sh`, `readme.md`,
-     `docs/cli_examples.md` and `docs/usage_examples.md`.
-   - Every decode in the CLI uses the `*_with` form with `Strictness::Lenient`, except `countersign`'s input check
-     (§3.2).
-9. **`Strictness` and the Strict / choice pairs, for `pkixattest` and the shared layers** (§3).
-   - Add `Strictness` to `src/formats/mod.rs` and the `allow_lenient_parsing` feature to `Cargo.toml`, in `default`.
-   - **Record the layout rule in `STYLE_AND_QUALITY.md`** (§3.4), next to the "Error types" rule from Phase 0.1:
-
-     > **Feature-gated code.** Code behind a Cargo feature, and especially behind `allow_lenient_parsing`, lives in
-     > its own functions, mods or files (for example `profile/lenient.rs` or a `mod lenient_profile` within `profile.rs`).
-     > Put `#[cfg(feature = "…")]` on whole modules,
-     > functions, impl blocks or fields, rarely on statements inside a function body unless they are calling a gated function or mod.
-     > The build without the feature must read as complete, straight-line code that an auditor can review without mentally removing gated lines.
-     > If a function needs a different body with the feature, write two `#[cfg]`-selected functions or delegate to a
-     > gated helper, rather than interleaving `#[cfg]` blocks.
-     >
-     > **Features change the API, not behaviour.** Enabling or disabling a Cargo feature may add or remove public
-     > items, but an item that exists in both builds behaves identically in both. A feature never changes what an
-     > ungated function accepts, returns or rejects. Code that depends on a gated item therefore fails to compile
-     > without the feature, instead of silently behaving differently.
-   - `pkixattest`: `from_der` becomes Strict: the first unrecognized element or claim is
-     `PkixAttestError::Unrecognized(item)`. Add `from_der_with`, `from_pem_with` and `strictness()`, and gate them and
-     `unrecognized()` behind the feature.
-   - Add `EvidenceFormat::decode_with`, `decode_as_with` and `Verifier::new_with`, all gated.
-   - Move `decode_as` from `format_sniffer.rs` to `formats/mod.rs`, and gate the whole `format_sniffer` module.
-     `decode_with_sniffer` decodes Lenient.
-   - `Verifier::new` keeps its signature, `(bytes, Option<SupportedFormat>)`. `None`, which today means "assume
-     `pkix-attest`", changes meaning: with the feature it sniffs the format and then decodes Strict; without it, it
-     fails with a new `VerifierError::FormatRequired`.
-   - Callers inside the library that need today's behaviour, and tests of unrecognized elements and claims, switch to
-     the `*_with` form with `Strictness::Lenient`.
-   - Tests: the Phase 0 strictness row of §6.1; `cargo test --no-default-features` builds and passes.
+1. **Groundwork.** The "Error types", "Tests" and "Byte comparison" rules went into `STYLE_AND_QUALITY.md`
+   (decisions 10 and 13). `PkixAttestError` became the single error type of §8.1, `SignatureStatus` gained
+   `InvalidSignature`, and `KeyIdResolver` / `ResolvedKey` moved to `crypto::key_resolver`.
+2. **Clone.** `pkixattest` was copied into `pkixattest_cms`: `TbsEvidence` became `asn1::PkixEvidence`,
+   `SignedPkixEvidence` became `PkixEvidence` (with `to_der()`), and `tbs_der()` became the `pub(crate)`
+   `payload_der()`, since external signers sign `to_be_signed()` (Phase 2.3). The `ak-spki` claim was dropped; its OID
+   is reserved. The cloned integration tests are `[[test]]`s.
+3. **One signer.** The pre-CMS envelope types were deleted from the clone. `add_signer` accepts exactly one signer (a
+   second is `InvalidInput`) and doesn't insert a claim; `pending_signers()` returns at most one `Ak`.
+4. **OIDs.** The CMS OIDs and the placeholder `ID_CT_PKIX_EVIDENCE` are in `oids.rs`, each with its source.
+5. **Drift guard** between the two modules' claim and element tables (decision 2).
+6. **Payload equality:** `asn1::PkixEvidence` encodes byte-identically to `pkixattest`'s `TbsEvidence`. This and step
+   5 may be deleted when the modules diverge (§0.6).
+7. **`codecs`** (decision 12): `der` (moved from `crypto/der_util.rs`, with `check_tlv`), `hex`, `base64` and `pem`;
+   the `base64` crate was removed. PEM `EVIDENCE` input and output (decision 9), including the CLI's `--pem` / `-p`.
+8. **CLI crate.** The CLI moved to `cli/` (package `attesttool`), in a Cargo workspace, with `allow_lenient_parsing`
+   forced on. There is no `default-members` (§0.3).
+9. **Strictness.** The shared `Strictness`, the default-on `allow_lenient_parsing` feature, and the `from_x` /
+   `from_x_with` pairs through the trait, `decode_as` / `decode_as_with` and `Verifier::new` / `new_with`; the
+   sniffer is gated. The "Feature-gated code" and "Features change the API, not behaviour" rules are in
+   `STYLE_AND_QUALITY.md` (§3.4).
 
 ### Phase 1: CMS ASN.1 model and profile validation (done, `8f85f54`)
 
-**Before step 1: write `pkix_key_attest_2026_self_contained.asn` and validate it with Glint** (decision 3).
-- Start from the draft's `Pkix-Key-Attest-2025.asn` and add the light CMS types of step 1, with every opaque position
-  written as the open type `Opaque` and a comment naming the RFC 5652 or RFC 5035 field it stands in for. Copy in the few imported types
-  (`AlgorithmIdentifier`, `SubjectPublicKeyInfo`, `CONTENT-TYPE`) so the module has **no `IMPORTS`**.
-- Give it its own module name and module OID `PKIX-Evidence-SelfContained-2026` on the RFC 5612
-  documentation arc, so it is never mistaken for the draft's `PKIX-Evidence-2025` in a corpus or by a tool that
-  resolves module names.
-- Validate it with Glint, cloned at `/home/dev/git/TurboLight/glint`:
-  ```sh
-  cd /home/dev/git/TurboLight/glint
-  cargo run -p glint-asn1 -- parse  <path>/pkix_key_attest_2026_self_contained.asn
-  cargo run -p glint-asn1 -- check  <path>/pkix_key_attest_2026_self_contained.asn --deny-warnings
-  ```
-  `parse` covers X.680 syntax; `check` adds the semantic checks of X.680–X.683 (information object classes such as
-  `CLAIM` and `CONTENT-TYPE`, table constraints, parameterization). `check` may need Glint's corpus installed first
-  (`glint corpus update`), even though the module imports nothing.
-- Both must exit 0. Record the Glint commit used in a comment at the top of the file, and re-run Glint whenever the
-  file changes. A small script, `dbg_tools/check_asn1.sh`, wraps the two commands.
+Summary; the detailed steps are in this file at `8f85f54`, and §0.4 records where the code departs from them.
 
-1. **`asn1.rs`, the light model** (decision 3). Hand-written `rasn` types, transcribed from
-   `pkix_key_attest_2026_self_contained.asn`:
+- **Reference ASN.1.** `pkix_key_attest_2026_self_contained.asn` is the draft's module plus the light CMS types, with
+  no `IMPORTS`, its own module OID, and the Glint commit it was checked with in its header. `dbg_tools/check_asn1.sh`
+  runs Glint's `parse` and `check --deny-warnings` on it (decision 3).
 
-   ```asn1
-   ContentInfo ::= SEQUENCE { contentType OID, content [0] EXPLICIT ANY }
-
-   SignedData ::= SEQUENCE {
-     version           INTEGER,
-     digestAlgorithms  SET OF AlgorithmIdentifier,
-     encapContentInfo  EncapsulatedContentInfo,
-     certificates      [0] IMPLICIT SET OF ANY OPTIONAL,  -- tag-classified; SEQUENCE → crypto::x509
-     crls              [1] IMPLICIT SET OF ANY OPTIONAL,  -- opaque: presence is the error
-     signerInfos       SET OF SignerInfo }
-
-   EncapsulatedContentInfo ::= SEQUENCE {
-     eContentType OID, eContent [0] EXPLICIT OCTET STRING OPTIONAL }
-
-   SignerInfo ::= SEQUENCE {
-     version            INTEGER,
-     sid                SignerIdentifier,
-     digestAlgorithm    AlgorithmIdentifier,
-     signedAttrs        [0] IMPLICIT SET OF Attribute OPTIONAL,
-     signatureAlgorithm AlgorithmIdentifier,
-     signature          OCTET STRING,
-     unsignedAttrs      [1] IMPLICIT SET OF Attribute OPTIONAL }
-
-   SignerIdentifier ::= CHOICE {
-     issuerAndSerialNumber SEQUENCE { issuer ANY, serialNumber INTEGER },  -- issuer: raw Name DER
-     subjectKeyIdentifier  [0] IMPLICIT OCTET STRING }
-
-   Attribute ::= SEQUENCE { attrType OID, attrValues SET OF ANY }  -- values decoded only for known OIDs
-
-   -- Decoded only from the values of known attributes:
-   SigningCertificateV2 ::= SEQUENCE { certs SEQUENCE OF ESSCertIDv2, policies ANY OPTIONAL }
-   ESSCertIDv2 ::= SEQUENCE {
-     hashAlgorithm AlgorithmIdentifier DEFAULT sha256, certHash OCTET STRING, issuerSerial ANY OPTIONAL }
-   ```
-
-   - `eContent`, `signedAttrs` and the optional fields are `OPTIONAL` in the model, so their absence is reported as
-     a `ProfileViolation` instead of an `InvalidEncoding` failure.
-   - Known attribute values decoded from `attrValues`: `content-type` (OID), `message-digest` (OCTET STRING),
-     `signing-certificate-v2`, and `countersignature` (`SignerInfo`). `signing-time` is recognised by OID only; its
-     value is never decoded. `multiple-signatures` is no longer named by the draft and is just an unrecognized
-     attribute.
-   - No ESS v1 types. ESS `signing-certificate` (v1) is reported by its OID, `1.2.840.113549.1.9.16.2.12`, like any
-     other unrecognized attribute. Whether the report also notes that SCv2 is
-     absent is review question 3 (§0.1).
-   - `AlgorithmIdentifier` and `SubjectPublicKeyInfo` come from `rasn_pkix`, which is already a dependency of both
-     modules. Nothing else is imported.
-2. **`profile.rs`, `validate_profile(&ContentInfo) -> Result<ValidatedEvidence, PkixAttestError>`.** It checks what
-   holds in every mode; the mode-dependent bullets below are applied by the decoders (§0.4).
-   - Every MUST in §1 is a `ProfileViolation` whose message names the rule and where it was broken, for example
-     "signerInfos: 2 entries, expected exactly one" or "crls present". This covers the outer content type,
-     `crls`, non-certificate choices, detached content, `eContentType`, versions, a `signerInfos` count other than
-     one, missing `signedAttrs`, `content-type` and `message-digest` counts and values, and the `version`/`sid`
-     pairing, and an `issuerAndSerialNumber` `sid` naming a certificate that isn't included. These apply in both
-     modes. (A `subjectKeyIdentifier` matching no included certificate is not a parse error: the key may come from
-     the resolver, Phase 3.)
-   - With `Strict`, an unrecognized signed or unsigned attribute on an Attester `SignerInfo`, a `signing-time`
-     attribute (§3.1), or an unrecognized element or claim in the payload, is `Unrecognized(item)`. With
-     `StrictIgnoreUnrecognized`, the same, except that unrecognized elements and claims are skipped and reported. With `Lenient`,
-     `signing-time` is skipped and reported like an unrecognized signed attribute. Countersignature `SignerInfo`s are exempt in both
-     modes (decision 6).
-   - `unrecognized()` lists what was ignored: unrecognized signed and unsigned attributes
-     (including ESS v1, by OID), and unrecognized elements and claims. Each is an `UnrecognizedItem` variant
-     (`SignedAttribute(oid)`, `UnsignedAttribute(oid)`, `DigestAlgorithm(oid)`, plus the cloned
-     element and claim variants). Unused digest algorithms are
-     reported in every mode.
-   - `eContent` must decode as exactly one canonical-DER `asn1::PkixEvidence` that passes the cloned payload
-     validation (claim types, duplicates, FIPS/CC levels, `device-bound`, and so on). The cloned
-     `EvidenceValidationError` is converted to a `ProfileViolation` message (decision 10).
-3. **`PkixEvidence::from_der(der)` and `from_der_with(der, strictness)`** (§3.1), mirroring `pkixattest`'s
-   `from_der`. `from_der_with` and the Lenient paths are gated behind `allow_lenient_parsing` (§3.4), which Phase 0.9
-   added. The steps:
-   - decode with remainder and reject trailing data;
-   - re-encode and compare to reject non-canonical DER. This covers BER and SET OF ordering in the modelled
-     structure;
-   - run `codecs::der`'s schema-free TLV check over `ContentInfo.content`, which covers every opaque slot: definite lengths, minimal length encoding, no trailing bytes
-     (decision 3);
-   - run `validate_profile`;
-   - check that every included certificate converts to `crypto::x509::Certificate`.
-4. **Accessors:** `elements()` (cloned, Phase 0.1), `evidence()` (the assembled `ContentInfo`; fails while the
-   signer is pending, as in `pkixattest`), `signer_info()`, `certificates()`, `unrecognized()` (elements, claims
-   and the attribute items), `strictness()` and `to_der()`; `payload_der()` is `pub(crate)` (Phase 0.2).
-   - **`signer_info()` returns the `SignerInfo` only once it is complete**, and `None` while it is pending. A pending
-     `SignerInfo` (Phase 2.3) is never returned, since its signed attributes are in the stored `[0]` form, and
-     encoding and signing those gives a signature that doesn't verify. A pending signer is reached only through
-     `pending_signers()` and `to_be_signed()`, so `to_be_signed()` is the one way to get the bytes a signer signs.
-     Decoded Evidence has no pending signer, so for it `signer_info()` is always `Some`.
-5. **No separate per-rule tests in this plan.** Negative tests for the profile rules come with the deferred corpus
-   (§5.2), one sample per rule.
-6. **Opaque slots are empty for in-profile input.** A unit test (`tests/asn1_tests.rs`, since it inspects the
-   crate-private model) decodes LibAttest's own output and checks that every opaque slot that must be absent in the profile is empty: no `crls`, no
-   non-certificate `CertificateChoices`, no unrecognized attributes and no SCv2 `issuerSerial` / `policies` (in
-   LibAttest's output). It also checks that the re-encoding is byte-identical. This shows that the light model,
-   without its opaque slots, is enough for in-profile Evidence. If writing the model turns up a rule the prose
-   leaves unclear, record it in `draft-ambiguities.md`.
+1. **`asn1.rs`:** the light model, transcribed from the `.asn` file, with opaque slots for what the profile excludes
+   (decision 3). `eContent` and `signedAttrs` are `OPTIONAL`, so their absence is a `ProfileViolation`, not an
+   `InvalidEncoding`.
+2. **`profile.rs`:** `validate_profile` checks every rule that is the same in every mode, each function quoting the
+   draft, including exactly one `SignerInfo`. What a mode may skip is listed by `parser.rs` and decided by the decoders.
+3. **Decoding:** `PkixEvidence::from_der` / `from_pem` (Strict) and the gated `from_der_with` / `from_pem_with`. They
+   require canonical DER, run `check_tlv` over `ContentInfo.content`, run `validate_profile`, and parse every included
+   certificate.
+4. **Accessors:** `elements()`, `evidence()`, `signer_info()`, `certificates()`, `to_der()`, and the gated
+   `unrecognized()` and `strictness()`. **Phase 2 must keep this rule:** `signer_info()` returns `None` while the signer
+   is pending, since a pending `SignerInfo`'s signed attributes are in the stored `[0]` form; `pending_signers()` and
+   `to_be_signed()` are the only way to a pending signer. Decoded Evidence has none, so `signer_info()` is `Some`.
+5. **No per-rule negative tests** in this plan; they come with the deferred corpus (§5.2).
+6. **`tests/asn1_tests.rs`:** in-profile Evidence leaves every opaque slot empty and re-encodes byte-identically (its
+   input is hand-built until Phase 2, §0.5). New questions about the prose went into `draft-ambiguities.md` (15 to 17).
 
 ### Phase 2: Generation (signing)
 
@@ -1100,14 +849,20 @@ pub enum ResolvedKey {
 - `None` means no trusted key is known for the key ID: the signer fails with `ValidButUntrusted` (the caller's
   remedy is to add trust). The Evidence carries no key of its own for an uncertified AK, so there is nothing else
   to try.
-- **Stock resolver:** `PinnedKeyResolver::new(&[PublicKey])`, with optional explicit `(skid, key)` pairs. It
-  returns the explicitly mapped key, else the pinned key whose
-  SKID, derived by RFC 5280 method 1 or the RFC 7093 methods, equals the SKID, else `None`. Both lookups compare
-  with `ct_eq_bytes` (decision 13), not a hash map.
-  `Verifier` uses it, built from the pinned AK keys, unless the caller sets its own (Phase 6.3), and so does the
-  CLI.
-- `PinnedKeyResolver` lives in `crypto::key_resolver` next to `KeyIdResolver`. Nothing in that module knows about
-  Evidence or CMS.
+- **Stock resolver:** `crypto::key_resolver::PinnedKeyResolver`, built in step 0 below. `Verifier` uses it, built
+  from the pinned AK keys, unless the caller sets its own (Phase 6.3), and so does the CLI. The CMS verifier only
+  calls it through `KeyIdResolver`; nothing about it is in `pkixattest_cms`.
+
+**Step 0, in `crypto/`, before the CMS verifier: `PinnedKeyResolver`.** It is generic X.509 functionality, like
+`KeyIdResolver`, so it is written and tested in `src/crypto/key_resolver.rs`, apart from any format, and can be its
+own commit.
+- `PinnedKeyResolver::new(&[PublicKey])`, with optional explicit `(skid, key)` pairs. It implements the
+  `KeyIdResolver` signature, returning `ResolvedKey::Uncertified`: the explicitly mapped key, else the pinned key whose
+  SKID, derived by RFC 5280 method 1 or the RFC 7093 methods, equals the key ID, else `None`. Both lookups compare
+  with `ct_eq_bytes` against every candidate (decision 13), not a hash map.
+- Nothing in `crypto::key_resolver` knows about Evidence or CMS.
+- Tests, in `src/crypto/tests/`: lookup by a derived SKID (method 1 and one RFC 7093 method), by an explicit mapping,
+  and no match (`None`).
 
 For the `SignerInfo`:
 
@@ -1263,14 +1018,21 @@ Out of scope for this plan, see §5.2. The number is kept so that later phases k
      implements `encode_pem` and sets `pem_label: Some("EVIDENCE")`; the unsigned builder keeps the default error;
    - name the format metadata `"PkixAttestCms"`.
 2. **`format_sniffer.rs`** (gated, Lenient): try CMS first. An unsigned payload is
-   byte-identical in both formats, so the sniffer keeps returning the pre-CMS builder for bare payloads;
-   `decode_as(PkixAttestCms)` returns the CMS module's builder. Document that. PEM is unwrapped before any of this
+   byte-identical in both formats, so the sniffer keeps returning the pre-CMS builder for bare payloads until
+   `pkixattest` is deleted; `decode_as(PkixAttestCms)` returns the CMS module's builder. Document that. PEM is unwrapped before any of this
    (Phase 0.7), so a PEM `EVIDENCE` block is sniffed as either format by its content.
+   - **Test it in this module's integration tests**, not in `format_sniffer.rs`: each format tests its own sniffing,
+     so that the sniffer's tests don't grow with every format (`format_sniffer.rs` keeps only the test that input in
+     no known format is `None`). In `sign_verify_tests.rs`, gated on `allow_lenient_parsing`: signed CMS Evidence,
+     as DER and as PEM, sniffs as the CMS signed variant. Don't test where an unsigned payload goes: that depends on
+     `pkixattest`, and changes when it is deleted.
 3. **Verifier:** `VerificationReport` gains the unrecognized items from the format's report (§3.2). For countersignatures, add `add_ek_key`, `add_ek_certificates`,
    and `add_ek_trust_anchors`, which build the
    `EkTrust` (Phase 4.3), alongside the
    existing AK methods. `set_key_id_resolver` (one setter, for every format) replaces the stock `PinnedKeyResolver` (Phase 3), which is otherwise
-   built from the pinned AK keys, so a `Verifier` always has a resolver. Calling none of them keeps generic mode. `VerificationReport` gains `countersignatures`.
+   built from the pinned AK keys, so a `Verifier` always has a resolver for CMS Evidence. `pkix-attest` Evidence keeps
+   today's behaviour: it gets no stock resolver (Phase 8 is withdrawn). How the report carries CMS results without
+   changing `pkixattest`'s types is review question 5 (§0.1). Calling none of them keeps generic mode. `VerificationReport` gains `countersignatures`.
 4. **JSON:**
    `{"PkixEvidence": {…}, "signerInfo": {sid, digestAlgorithm, signatureAlgorithm, signedAttrs, unsignedAttrs, countersignatures}, "certificates": [...], "ignored": [...]}`.
 5. **CLI:**
@@ -1330,8 +1092,8 @@ Out of scope for this plan, see §5.2. The number is kept so that later phases k
 6. **Docs and tests:**
    - the Phase 6 CLI row of §6.1;
    - a CMS section in `docs/cli_examples.md` (updated for the CLI move in Phase 0);
-   - list the format in `formats`' module docs (`src/formats/mod.rs`), and document each format module's
-     `Strictness` option in its own `//!` docs, with a doctest that decodes with `from_der_with`;
+   - list the format in `formats`' module docs (`src/formats/mod.rs`), and document `pkixattest_cms`'s
+     `Strictness` option in its own `//!` docs (`pkixattest`'s were done in Phase 0), with a doctest that decodes with `from_der_with`;
    - document `Verifier::new` (Strict) and `Verifier::new_with` in `verifier`'s module docs, and the
      `allow_lenient_parsing` feature in the crate docs: the "Feature flags" section and the note in every gated
      item's doc comment, as described in §3.4.
@@ -1357,14 +1119,9 @@ Out of scope for this plan, see §5.2. The number is kept so that later phases k
    - a fuzz target on `PkixEvidence::from_der` in every mode if `cargo-fuzz` is set up, and in the
      Strict-only build.
 
-### Phase 8: Stock key resolver for `pkixattest`
+### Phase 8: Stock key resolver for `pkixattest` (withdrawn)
 
-(Strict mode was back-ported in Phase 0.9.) Independent of the CMS work; it can be done at any time after Phase 3.
-
-1. `Verifier` uses the shared `crypto::key_resolver::PinnedKeyResolver` (Phase 3) for `pkix-attest` Evidence too,
-   built from the pinned AK keys, unless the caller sets its own resolver. A signer identified only by key ID can then
-   be verified with `--ak-key` alone.
-2. Tests: the Phase 8 row of §6.1.
+Withdrawn: `pkixattest` will be deleted, and gets no new work (§0.6). The number is kept so that references stay valid.
 
 ## 8. Public API sketch
 
@@ -1379,7 +1136,7 @@ pub mod formats {
         #[cfg(feature = "allow_lenient_parsing")]
         fn decode_with(data: &[u8], strictness: Strictness) -> Result<Self, FormatError>;
         fn encode(&self) -> Result<Vec<u8>, FormatError>;
-        fn encode_pem(&self) -> Result<String, FormatError> { Err(FormatError::Pem(…)) }
+        fn encode_pem(&self) -> Result<String, FormatError> { Err(FormatError::InvalidEncoding(…)) }
     }
 
     pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationData<'static>, FormatError>;
@@ -1414,32 +1171,17 @@ pub mod codecs {                                           // interoperability l
         pub fn decode(text: &str) -> Result<Vec<u8>, CodecError>;
     }
     pub mod pem {
-        // errors are codecs::CodecError; the formats layer maps them to FormatError::Pem
+        // errors are codecs::CodecError; the formats layer maps them to FormatError::InvalidEncoding
         pub fn encode(label: &str, der: &[u8]) -> Result<String, CodecError>;
         pub fn decode(input: &[u8]) -> Result<(&str, Vec<u8>), CodecError>;   // (label, contents)
     }
 }
 
 pub mod crypto {
-    pub mod key_resolver {                                 // common to every format (Phases 0.1 and 3)
+    pub mod key_resolver {                                 // common to every format (Phase 0.1; PinnedKeyResolver: Phase 3 step 0)
         pub type KeyIdResolver = dyn Fn(&[u8]) -> Option<ResolvedKey> + Send + Sync;
         pub enum ResolvedKey { Uncertified(Vec<u8>), Certified(Certificate) }
         pub struct PinnedKeyResolver;                      // new(&[PublicKey]), plus explicit (skid, key) pairs
-    }
-}
-
-pub mod pkixattest {
-    impl<'a> SignedPkixEvidence<'a> {
-        pub fn elements(&self) -> Vec<Element<'a>>;                    // replaces tbs() (Phase 0.1)
-        pub fn from_der(der: &[u8], …) -> Result<Self, PkixAttestError>;    // Strict (Phase 0.9; Lenient today)
-        #[cfg(feature = "allow_lenient_parsing")]
-        pub fn from_der_with(der: &[u8], strictness: Strictness, …) -> Result<Self, PkixAttestError>;
-        #[cfg(feature = "allow_lenient_parsing")]
-        pub fn strictness(&self) -> Strictness;
-        pub fn to_pem(&self) -> Result<String, PkixAttestError>;
-        pub fn from_pem(text: &str, …) -> Result<Self, PkixAttestError>;    // always Strict
-        #[cfg(feature = "allow_lenient_parsing")]
-        pub fn from_pem_with(text: &str, strictness: Strictness, …) -> Result<Self, PkixAttestError>;
     }
 }
 
@@ -1504,56 +1246,51 @@ pub mod verifier {
 
 ### 8.1 Error types
 
-The error types decision 10 calls for, identical in `pkixattest` and `pkixattest_cms`.
+The error types decision 10 calls for.
 
 - **`PkixAttestError`** (a single error type covering building, parsing and signing):
 
   | Variant | Covers | What the caller does |
   |---|---|---|
-  | `InvalidInput(String)` | every builder and signing error that today has its own variant (duplicates, invalid claim values, FIPS/CC levels, empty elements, key and certificate mismatch, DN mismatch, empty key ID, encoding failures, `DuplicateSigner`, `SignerKeyMismatch`, `NoSigners`, `UnknownSigner`, …), an AK with no known CMS digest (CMS only), bad countersign input | fix the input |
+  | `InvalidInput(String)` | every builder and signing error (duplicates, invalid claim values, FIPS/CC levels, empty elements, key and certificate mismatch, DN mismatch, empty key ID, encoding failures, a second signer, an unknown signer, …), an AK with no known CMS digest, bad countersign input | fix the input |
   | `ClaimTypeUnknown(String)` | a claim type the registry doesn't know | skip the claim. The attester already branches on this (`src/attester/mod.rs`), as the draft's *Generation of Evidence* recommends |
   | `InvalidEncoding(String)` | not DER, non-canonical DER, trailing data, a bad TLV in an opaque slot, a certificate that won't parse | treat the input as corrupt |
   | `ProfileViolation(String)` | every MUST of the draft, in every mode: the CMS profile rules and the cloned claim and element validation | reject: well-formed, but not conformant Evidence |
   | `Unrecognized(UnrecognizedItem)` | rejection of an item that a less strict mode would ignore | may retry with `StrictIgnoreUnrecognized` or `Lenient` |
-  | `Incomplete(String)` | `encode()` or `evidence()` while a signer is pending (today's `PendingSigners`, in both modules) | attach the missing signatures with `add_external_signature` |
+  | `Incomplete(String)` | `encode()` or `evidence()` while a signer is pending  | attach the missing signatures with `add_external_signature` |
   | `Signer(String)` | a local `Signer` failed, or returned an empty signature | retry or report |
 
   `InvalidEncoding` and `ProfileViolation` are kept apart because "valid CMS outside the profile" vs "could not
-decode" is what the proof of concept measures. `UnrecognizedItem` already exists in `pkixattest` and is cloned.
-In `pkixattest`, `ProfileViolation` covers the pre-CMS draft's MUSTs (today's `Validation` variant), and
-`Unrecognized` is used from Phase 0.9, when it gets Strict mode.
-- **Verification** reuses `pkixattest`'s `SignatureStatus` unchanged (`Ok`, `Malformed`, `InvalidSignature`,
+decode" is what the proof of concept measures.
+- **Verification** uses the `SignatureStatus` cloned from `pkixattest` (`Ok`, `Malformed`, `InvalidSignature`,
   `Unsupported`, `SignerIdentityMismatch`, `ValidButUntrusted`; the CMS verifier never reports
-  `SignerIdentityMismatch`, which is kept only so both modules share the type), with the detail in `status_msg`; `InvalidSignature`
-  is added to `pkixattest` in Phase 0.1. `Unsupported` and `ValidButUntrusted` stay separate because the caller can
+  `SignerIdentityMismatch`, which came with the clone and can go when `pkixattest` is deleted), with the detail in
+  `status_msg`. `Unsupported` and `ValidButUntrusted` stay separate because the caller can
   act on them: accept a looser policy, or add trust. `InvalidSignature` stays separate from `Malformed` because a
   bad signature is a security event, not a producer bug.
 - **Countersignatures** reuse `SignatureStatus` too, as `Option<SignatureStatus>`: `None` means not verified
   (generic mode). There is no separate countersignature status type.
-- **PEM** errors are one `FormatError::Pem(String)`.
+- **PEM** errors have no variant of their own: they are `FormatError::InvalidEncoding(String)`, like other input that
+  can't be decoded. PEM is a codec, not a format.
 
 ## 9. Changes outside the new module
 
+Still to do; the Phase 0 and 1 changes are in the code.
+
 | File | Change |
 |---|---|
-| `src/formats/mod.rs` | shared `Strictness`, `EvidenceFormat::decode_with`, `decode_as` / `decode_as_with` (Phase 0.9); module declaration; `SupportedFormat::PkixAttestCms`; `AttestationData` variants; `FormatError` variants (incl. `Pem(String)`); `EvidenceFormat::encode_pem`; `FormatMetadata::pem_label` |
-| `STYLE_AND_QUALITY.md` | add the "Error types" rule (decision 10) and the "Tests" rule (§6), both in Phase 0.1, and the "Feature-gated code" and "Features change the API, not behaviour" rules (§3.4, Phase 0.9) |
-| `src/lib.rs` | "Feature flags" section in the crate docs (§3.4) |
-| `src/codecs/` (new: `mod.rs`, `cms/` (Phase 2), `der.rs` moved from `src/crypto/der_util.rs`, `pem.rs`, `hex.rs`, `base64.rs`), `src/lib.rs` | encoding interoperability layer with module docs stating its purpose; `pub mod codecs;` (decisions 9 and 12, Phase 0.7) |
-| `src/crypto/mod.rs`, `src/crypto/x509.rs`, `src/formats/plainjson`, `src/formats/pkixattest/{asn1,json,pkix_evidence}.rs` | use `codecs` instead of `der_util`, direct `rasn::der` calls and the `base64` crate (decision 12) |
-| `src/formats/format_sniffer.rs` | whole module gated behind `allow_lenient_parsing`, `decode_as` moved out (Phase 0.9); try CMS first; unwrap PEM before sniffing |
-| `src/formats/pkixattest/*` | `ParseError` merged into a simplified `PkixAttestError`, and `elements()` replacing `tbs()` (Phase 0.1); `to_pem` / `from_pem` and `encode_pem` (Phase 0.7); `Strictness` decode option (Phase 0.9); uses the shared `KeyIdResolver` (Phase 0.1) |
-| `src/crypto/key_resolver.rs` (new) | `KeyIdResolver` and `ResolvedKey`, moved from `pkixattest` (Phase 0.1); `PinnedKeyResolver` (Phase 3) |
-| `src/crypto/verify_signature.rs`, `src/crypto/mod.rs` | `pub(crate)` digest API (`DigestAlgorithm`, `digest()`, its `AlgorithmIdentifier`, `from_oid`) |
-| `src/crypto/x509.rs` | `pub(crate)` issuer / serial / SKI-value accessors |
-| `src/crypto/path/mod.rs` | `required_leaf_eku: None` for countersigners, if needed |
-| `src/attester/mod.rs`, `src/attester/tests/mod.rs` | follow the simplified error variants (Phase 0.1); `pkix_cms_builder()`, the CMS counterpart of `pkix_builder()` (Phase 2.4) |
-| `src/verifier/mod.rs`, `lenient.rs`, `attestation_results.rs` | `Verifier::new` Strict, with `None` sniffing or failing with `FormatRequired`; `Verifier::new_with`; `Strictness` re-export (Phase 0.9); PEM input in `Verifier::new` (Phase 0.7); `ParsedEvidence::PkixAttestCms`; report fields for unrecognized items and countersignatures |
-| `src/cli/*` → `cli/` (own crate, Phase 0.8) | decodes with `Strictness::Lenient` throughout (§3.2); `attest` decodes its own output with `from_der` before writing it (§3.2); `--pem` / `-p` output on `attest` and `countersign`, and PEM input detection in `verify` and `countersign` (Phase 0.7); `--format pkix-attest-cms` across attest, verify and create-ak; `attest` takes one signer for CMS; `verify` trust options (`--ak-key` combinable with `--ak-cert` / `--ca-certs`) and for EKs (`--ek-key`, `--ek-cert`, `--ek-ca-certs`); new `countersign` command (`countersign_cmd.rs`) |
-| `cli/tests/*.sh` | CMS round-trip variants; OpenSSL interop script |
-| `dbg_tools/check_asn1.sh` (new) | runs Glint `parse` and `check` on `pkix_key_attest_2026_self_contained.asn` (Phase 1) |
-| `Cargo.toml` | `cms = "0.2"` as a dev-dependency (decision 8); remove the `base64` crate (decision 12); becomes a workspace with the `cli` member (Phase 0.8); CLI-only dependencies such as `clap` move to `cli/Cargo.toml`; `allow_lenient_parsing` feature, in `default` (§3.4, Phase 0.9); `[[test]]` entries for the module's integration tests (§4); no new runtime crates |
-| `src/formats/mod.rs`, `src/verifier/mod.rs` (`//!` docs) | list the new format; document each module's `Strictness` option, `Verifier::new` / `new_with`, and the `allow_lenient_parsing` feature |
+| `src/formats/mod.rs`, `format_sniffer.rs`, `lenient.rs` | `SupportedFormat::PkixAttestCms`, `AttestationData` variants, `decode_as` / `decode_as_with` for CMS; the sniffer tries CMS first (Phase 6) |
+| `src/codecs/cms/` (new) | `digest_algorithm_for` (Phase 2); `checks.rs`, the `cms`-crate checks for tests (§6.2) |
+| `src/crypto/key_resolver.rs`, `src/crypto/tests/` | `PinnedKeyResolver` and its tests (Phase 3 step 0) |
+| `src/crypto/verify_signature.rs`, `src/crypto/mod.rs` | `pub(crate)` digest API (`DigestAlgorithm`, `digest()`, its `AlgorithmIdentifier`, `from_oid`) (Phase 2.1) |
+| `src/crypto/x509.rs` | a `pub(crate)` SKI-value accessor if `subject_key_identifier()` isn't enough (Phase 2.1) |
+| `src/crypto/path/mod.rs` | `required_leaf_eku: None` for countersigners, if needed (Phase 4) |
+| `src/attester/mod.rs` | `pkix_cms_builder()`, the CMS counterpart of `pkix_builder()` (Phase 2.4) |
+| `src/verifier/mod.rs`, `lenient.rs`, `attestation_results.rs` | `ParsedEvidence::PkixAttestCms`; EK trust setters; report fields for unrecognized items and countersignatures (Phase 6.3, review question 5) |
+| `cli/` | `--format pkix-attest-cms` across `attest`, `verify` and `create-ak`; one signer for CMS; `verify` trust options (`--ak-key` combinable with `--ak-cert` / `--ca-certs`) and EK options (`--ek-key`, `--ek-cert`, `--ek-ca-certs`); new `countersign` command (`countersign_cmd.rs`) (Phase 6.5) |
+| `cli/tests/` | CMS round trips; OpenSSL interop script (Phases 6 and 7) |
+| `Cargo.toml` | `cms = "0.2"` as a dev-dependency (decision 8); `[[test]]` entries for the new integration tests (§4); no new runtime crates |
+| `src/formats/mod.rs`, `src/verifier/mod.rs` (`//!` docs) | list the new format and document its `Strictness` option (Phase 6.6) |
 
 ## 10. Draft questions
 

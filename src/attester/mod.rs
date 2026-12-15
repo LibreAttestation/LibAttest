@@ -235,7 +235,7 @@ impl Attester {
         return match format {
             formats::SupportedFormat::PlainJSON => {
                 if self.pkix_base.is_some() {
-                    return Err(formats::FormatError::EncodingError(
+                    return Err(formats::FormatError::InvalidEncoding(
                         "Structured PKIX elements cannot be encoded as plain JSON".to_string(),
                     ));
                 }
@@ -256,14 +256,14 @@ impl Attester {
                                 ClaimValue::Null => json.add_key_value(t.clone(), serde_json::Value::Null),
                                 // TODO: support arrays
                                 _ => {
-                                    return Err(formats::FormatError::EncodingError(
+                                    return Err(formats::FormatError::InvalidEncoding(
                                         "Unsupported claim data type for Json".to_string(),
                                     ));
                                 }
                             }
                         }
                         _ => {
-                            return Err(formats::FormatError::EncodingError(
+                            return Err(formats::FormatError::InvalidEncoding(
                                 "Unsupported claim type for Json".to_string(),
                             ));
                         } // plain json carries no signature

@@ -36,6 +36,7 @@ Use fixed fixtures rather than generating keys or PKIs in tests, one algorithm u
 Tests are deterministic and offline.
 To find missing coverage, run `cargo mutants`: a mutant that survives shows code no test exercises, and is the signal to either add a test there or investigate whether that is dead, untriggerable code.
 Don't add tests speculatively, or to cover inputs that exercise the same code as an existing test.
+Each format tests that the format sniffer recognizes it, in that format's own integration tests. The sniffer's own tests cover only what belongs to no format, such as input in no known format, so that they don't grow with every format.
 
 # Byte comparison
 

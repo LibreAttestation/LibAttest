@@ -16,10 +16,10 @@ pub(crate) fn decode_signed_pkixattest_with(
     if !is_pem(bytes) {
         return <SignedPkixEvidence<'static> as EvidenceFormat>::decode_with(bytes, strictness);
     }
-    let der = unwrap_evidence_pem(bytes).map_err(|error| FormatError::Pem(error.0))?;
+    let der = unwrap_evidence_pem(bytes).map_err(|error| FormatError::InvalidEncoding(format!("PEM: {error}")))?;
     <SignedPkixEvidence<'static> as EvidenceFormat>::decode_with(&der, strictness).map_err(|signed_error| {
         if <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode_with(&der, strictness).is_ok() {
-            FormatError::Pem(format!(
+            FormatError::InvalidEncoding(format!(
                 "the PEM block holds an unsigned payload; {EVIDENCE_PEM_LABEL} PEM holds signed Evidence"
             ))
         } else {
@@ -41,7 +41,7 @@ pub fn decode_as_with(
             SupportedFormat::PkixAttest => {
                 decode_signed_pkixattest_with(bytes, strictness).map(AttestationData::SignedPkixEvidence)
             }
-            SupportedFormat::PlainJSON => Err(FormatError::Pem("plain JSON has no PEM form".to_string())),
+            SupportedFormat::PlainJSON => Err(FormatError::InvalidEncoding("plain JSON has no PEM form".to_string())),
         };
     }
     match format {

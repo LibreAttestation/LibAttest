@@ -55,6 +55,10 @@ name = "custom_claim_tests"
 path = "src/formats/pkixattest_cms/tests/custom_claim_tests.rs"
 
 [[test]]
+name = "plainjson_tests"
+path = "src/formats/plainjson/tests/plainjson_tests.rs"
+
+[[test]]
 name = "test_verify"
 path = "src/formats/pkixattest/tests/test_verify.rs"
 

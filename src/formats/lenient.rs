@@ -4,7 +4,7 @@
 use crate::formats::pkixattest::{PkixEvidenceBuilder, SignedPkixEvidence};
 use crate::formats::plainjson::PlainJsonBlob;
 use crate::formats::{
-    unwrap_evidence_pem, AttestationData, EvidenceFormat, FormatError, Strictness, SupportedFormat, EVIDENCE_PEM_LABEL,
+    is_pem, unwrap_evidence_pem, AttestationData, EvidenceFormat, FormatError, Strictness, SupportedFormat, EVIDENCE_PEM_LABEL,
 };
 
 /// Like [`decode_signed_pkixattest`](crate::formats::decode_signed_pkixattest), with the caller's choice of
@@ -13,10 +13,10 @@ pub(crate) fn decode_signed_pkixattest_with(
     bytes: &[u8],
     strictness: Strictness,
 ) -> Result<SignedPkixEvidence<'static>, FormatError> {
-    if !crate::codecs::pem::is_pem(bytes) {
+    if !is_pem(bytes) {
         return <SignedPkixEvidence<'static> as EvidenceFormat>::decode_with(bytes, strictness);
     }
-    let der = unwrap_evidence_pem(bytes)?;
+    let der = unwrap_evidence_pem(bytes).map_err(|error| FormatError::Pem(error.0))?;
     <SignedPkixEvidence<'static> as EvidenceFormat>::decode_with(&der, strictness).map_err(|signed_error| {
         if <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode_with(&der, strictness).is_ok() {
             FormatError::Pem(format!(
@@ -36,7 +36,7 @@ pub fn decode_as_with(
     format: SupportedFormat,
     strictness: Strictness,
 ) -> Result<AttestationData<'static>, FormatError> {
-    if crate::codecs::pem::is_pem(bytes) {
+    if is_pem(bytes) {
         return match format {
             SupportedFormat::PkixAttest => {
                 decode_signed_pkixattest_with(bytes, strictness).map(AttestationData::SignedPkixEvidence)

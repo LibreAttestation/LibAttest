@@ -3,7 +3,7 @@
 //!
 //! Only available with the `allow_lenient_parsing` feature.
 
-use crate::formats::{decode_signed_pkixattest_with, AttestationData, EvidenceFormat, Strictness};
+use crate::formats::{decode_signed_pkixattest_with, is_pem, AttestationData, EvidenceFormat, Strictness};
 use crate::formats::pkixattest::{PkixEvidenceBuilder, SignedPkixEvidence};
 use crate::formats::plainjson::PlainJsonBlob;
 
@@ -25,7 +25,7 @@ use crate::formats::plainjson::PlainJsonBlob;
 ///
 /// Only available with the `allow_lenient_parsing` feature.
 pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<AttestationData<'static>> {
-    if crate::codecs::pem::is_pem(&bytes) {
+    if is_pem(&bytes) {
         return decode_signed_pkixattest_with(&bytes, Strictness::Lenient).ok().map(AttestationData::SignedPkixEvidence);
     }
     if let Ok(evidence) = <SignedPkixEvidence<'static> as EvidenceFormat>::decode_with(&bytes, Strictness::Lenient) {

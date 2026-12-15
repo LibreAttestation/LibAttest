@@ -352,14 +352,15 @@ This is a summary of the draft text. The draft is normative; this list is a chec
    `EVIDENCE`, and the pre-CMS draft used the same label. LibAttest supports it in both directions, in the library
    and the CLI:
    - **One shared codec,** `src/codecs/pem.rs`, in the new top-level `codecs` module (decision 12). Both format modules use it, so neither depends on the other (decision 2). It is
-     generic: it knows nothing about Evidence or `FormatError`. It takes the label as a parameter and returns the
+     a transparent shim over the `der` crate's PEM functions, with no PEM rules of its own. It returns the
      shared `codecs::CodecError` (decision 12), which the format layer maps to `FormatError::Pem`. The `EVIDENCE` label is a constant in
      `formats`. It is built on the `der` crate's `pem` feature, which is already enabled; no new crate.
    - **Writing** follows RFC 7468 strictly: `-----BEGIN EVIDENCE-----`, Base64 in lines of 64 characters, LF line
      endings, `-----END EVIDENCE-----` and a final newline.
-   - **Reading** accepts one PEM block, with surrounding whitespace. The label must be exactly `EVIDENCE`; any other
-     label, or more than one block, is a `FormatError::Pem` whose message says which.
-     Explanatory text outside the block is not accepted.
+   - **Reading** accepts what the `der` crate accepts: one PEM block, with any text before it, and nothing after it but
+     one line ending. `formats::unwrap_evidence_pem` then requires the label `EVIDENCE`. Any failure is a
+     `FormatError::Pem`. The decoders treat input as PEM only if it starts with `-----BEGIN ` (`formats::is_pem`), so
+     text before the block is accepted only by `from_pem`. The CLI trims whitespace around PEM input.
    - **`EVIDENCE` means signed Evidence.** The PEM content must decode as the format's signed type
      (`SignedPkixEvidence`, or `pkixattest_cms::PkixEvidence`). An unsigned payload (`TbsEvidence` / `asn1::PkixEvidence`) can't be
      written as PEM, and inside a PEM block it is rejected (`FormatError::Pem`).
@@ -833,8 +834,8 @@ Each phase ends with `cargo test` green and is a separate commit. Keep commit me
    - Move every call site listed in decision 12, then drop the `base64` crate from `Cargo.toml` (and from the CLI
      crate's, once Phase 0.8 has split it out). `crypto` now depends on `codecs`, which is the lower layer.
    - `src/codecs/pem.rs` (declare `pub mod codecs;` in `src/lib.rs`): `encode(label, der) ->
-     String` and `decode(input, label) -> Result<Vec<u8>, CodecError>`, which fails on anything that isn't one
-     well-formed PEM block with that label. `formats::EVIDENCE_PEM_LABEL` is `"EVIDENCE"`.
+     Result<String, CodecError>` and `decode(input) -> Result<(&str, Vec<u8>), CodecError>`, which returns the label
+     for the caller to check (decision 9). `formats::EVIDENCE_PEM_LABEL` is `"EVIDENCE"`.
    - `pkixattest`: `SignedPkixEvidence::to_pem()` and `from_pem(text)`, and `encode_pem` for `SignedPkixEvidence`.
      `PkixEvidenceBuilder` (the unsigned payload) keeps the default error.
    - `decode_as`, `format_sniffer::decode_with_sniffer` and `Verifier::new`, unwrap PEM first and then
@@ -1414,8 +1415,8 @@ pub mod codecs {                                           // interoperability l
     }
     pub mod pem {
         // errors are codecs::CodecError; the formats layer maps them to FormatError::Pem
-        pub fn encode(label: &str, der: &[u8]) -> String;
-        pub fn decode(input: &[u8], label: &str) -> Result<Vec<u8>, CodecError>;
+        pub fn encode(label: &str, der: &[u8]) -> Result<String, CodecError>;
+        pub fn decode(input: &[u8]) -> Result<(&str, Vec<u8>), CodecError>;   // (label, contents)
     }
 }
 

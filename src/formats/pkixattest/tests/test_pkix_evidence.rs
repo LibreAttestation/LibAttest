@@ -504,9 +504,11 @@ fn pem_round_trips_signed_evidence_and_rejects_a_bare_payload() {
     ));
     assert!(Verifier::new(pem.clone().into_bytes(), Some(SupportedFormat::PkixAttest)).is_ok());
 
+    assert!(SignedPkixEvidence::from_pem(&pem.replace("EVIDENCE", "CERTIFICATE"), None, None).is_err());
+
     // The unsigned payload has no PEM form, and inside a PEM block it is rejected.
     assert!(matches!(EvidenceFormat::encode_pem(&from_json(json).unwrap()), Err(FormatError::Pem(_))));
-    let bare = attest::codecs::pem::encode("EVIDENCE", &tbs_der);
+    let bare = attest::codecs::pem::encode("EVIDENCE", &tbs_der).unwrap();
     assert!(matches!(
         decode_as(bare.as_bytes(), SupportedFormat::PkixAttest),
         Err(FormatError::Pem(message)) if message.contains("unsigned")
@@ -532,7 +534,7 @@ fn pem_is_sniffed_when_signed_and_not_when_a_bare_payload() {
     assert!(matches!(decode_with_sniffer(pem.clone().into_bytes()), Some(AttestationData::SignedPkixEvidence(_))));
     assert!(Verifier::new(pem.into_bytes(), None).is_ok());
 
-    let bare = attest::codecs::pem::encode("EVIDENCE", &tbs_der);
+    let bare = attest::codecs::pem::encode("EVIDENCE", &tbs_der).unwrap();
     assert!(decode_with_sniffer(bare.clone().into_bytes()).is_none());
     assert!(Verifier::new(bare.into_bytes(), None).is_err());
 }

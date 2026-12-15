@@ -18,8 +18,8 @@
 //! - [`der`]: DER that re-encodes identically, with no trailing bytes;
 //! - [`hex`]: an even number of hexadecimal digits, in either case, and nothing else (no whitespace, no `\x`);
 //! - [`base64`]: the standard alphabet, padded, with zero trailing bits and no whitespace;
-//! - [`pem`]: exactly one well-formed RFC 7468 block with the expected label, and nothing outside it but
-//!   surrounding whitespace.
+//! - [`pem`]: whatever the `der` crate's RFC 7468 decoder accepts, which includes text before the block. The caller
+//!   checks the label.
 //!
 //! A caller that accepts looser input, such as the command-line tool ignoring whitespace in a pasted file,
 //! normalises it before calling.

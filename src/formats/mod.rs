@@ -39,6 +39,7 @@
 // - Windows Hello
 // - AR4SI, draft-ietf-rats-ar4si-08
 
+use crate::codecs::CodecError;
 use crate::formats::pkixattest::{PkixEvidenceBuilder, SignedPkixEvidence};
 use crate::formats::plainjson::PlainJsonBlob;
 
@@ -82,19 +83,30 @@ pub enum Strictness {
 /// a PEM form; the unsigned payload has none.
 pub const EVIDENCE_PEM_LABEL: &str = "EVIDENCE";
 
-/// Unwraps one [`EVIDENCE_PEM_LABEL`] PEM block to the DER it holds; any failure is [`FormatError::Pem`].
-pub(crate) fn unwrap_evidence_pem(bytes: &[u8]) -> Result<Vec<u8>, FormatError> {
-    crate::codecs::pem::decode(bytes, EVIDENCE_PEM_LABEL).map_err(|error| FormatError::Pem(error.0))
+/// True if `input`, after any leading whitespace, starts with `-----BEGIN `: it is meant to be PEM, whether or not
+/// it is well formed. A caller that guesses the encoding uses this, so that a broken PEM file is reported as broken
+/// PEM, not as something else.
+pub fn is_pem(input: &[u8]) -> bool {
+    input.trim_ascii_start().starts_with(b"-----BEGIN ")
+}
+
+/// Unwraps one PEM block, which must be labelled [`EVIDENCE_PEM_LABEL`], to the DER it holds.
+pub fn unwrap_evidence_pem(input: &[u8]) -> Result<Vec<u8>, CodecError> {
+    let (label, der) = crate::codecs::pem::decode(input)?;
+    if label != EVIDENCE_PEM_LABEL {
+        return Err(CodecError(format!("the PEM block is labelled {label}, expected {EVIDENCE_PEM_LABEL}")));
+    }
+    Ok(der)
 }
 
 /// Decodes signed `pkixattest` Evidence from DER, or from PEM when `bytes` begin with `-----BEGIN `.
 ///
 /// PEM holds signed Evidence only, so a bare payload inside it is [`FormatError::Pem`].
 pub(crate) fn decode_signed_pkixattest(bytes: &[u8]) -> Result<SignedPkixEvidence<'static>, FormatError> {
-    if !crate::codecs::pem::is_pem(bytes) {
+    if !is_pem(bytes) {
         return <SignedPkixEvidence<'static> as EvidenceFormat>::decode(bytes);
     }
-    let der = unwrap_evidence_pem(bytes)?;
+    let der = unwrap_evidence_pem(bytes).map_err(|error| FormatError::Pem(error.0))?;
     <SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der).map_err(|signed_error| {
         if <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&der).is_ok() {
             FormatError::Pem(format!(
@@ -115,7 +127,7 @@ pub(crate) fn decode_signed_pkixattest(bytes: &[u8]) -> Result<SignedPkixEvidenc
 /// with the PEM (including a block that holds unsigned `TbsEvidence`, or a format with no PEM form, such as plain
 /// JSON) is [`FormatError::Pem`].
 pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationData<'static>, FormatError> {
-    if crate::codecs::pem::is_pem(bytes) {
+    if is_pem(bytes) {
         return match format {
             SupportedFormat::PkixAttest => decode_signed_pkixattest(bytes).map(AttestationData::SignedPkixEvidence),
             SupportedFormat::PlainJSON => Err(FormatError::Pem("plain JSON has no PEM form".to_string())),

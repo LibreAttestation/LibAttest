@@ -6,7 +6,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use attest::codecs;
 use attest::crypto;
 use attest::formats::format_sniffer::decode_with_sniffer;
-use attest::formats::{decode_as_with, AttestationData, EVIDENCE_PEM_LABEL, Strictness, SupportedFormat};
+use attest::formats::{decode_as_with, is_pem, unwrap_evidence_pem, AttestationData, Strictness, SupportedFormat};
 use attest::verifier::{ResultEncoding, VerificationReport, Verifier};
 
 use super::OutputEncoding;
@@ -254,8 +254,10 @@ fn parse_certificate_time(value: &str) -> Option<NaiveDateTime> {
 /// * base64
 /// * else return as raw
 fn sniff_encoding_and_decode(input: Vec<u8>) -> Result<(Vec<u8>, OutputEncoding), String> {
-    if codecs::pem::is_pem(&input) {
-        codecs::pem::decode(&input, EVIDENCE_PEM_LABEL).map_err(|error| format!("invalid PEM input: {error}"))?;
+    if is_pem(&input) {
+        // Pasted PEM may have blank lines around it, which the library does not accept.
+        let input = input.trim_ascii().to_vec();
+        unwrap_evidence_pem(&input).map_err(|error| format!("invalid PEM input: {error}"))?;
         return Ok((input, OutputEncoding::Pem));
     }
     // The caller-side normalisation that `codecs` leaves to its callers: pasted hex or Base64 may be wrapped.

@@ -714,9 +714,8 @@ impl<'a> SignedPkixEvidence<'a> {
         )
     }
 
-    /// Decodes received PKIX Evidence from PEM: exactly one block labelled `EVIDENCE` (see
-    /// [`formats::EVIDENCE_PEM_LABEL`]), with only whitespace around it, holding what
-    /// [`Self::from_der`] accepts. Anything else is [`PkixAttestError::InvalidEncoding`].
+    /// Decodes received PKIX Evidence from PEM: one block labelled `EVIDENCE` (see
+    /// [`formats::EVIDENCE_PEM_LABEL`] and [`codecs::pem`]), holding what [`Self::from_der`] accepts. Anything else is [`PkixAttestError::InvalidEncoding`].
     pub fn from_pem(
         text: &str,
         known_element_types: Option<&'a KnownElementTypes>,
@@ -728,14 +727,15 @@ impl<'a> SignedPkixEvidence<'a> {
 
     /// The DER inside one `EVIDENCE` PEM block.
     fn unwrap_pem(text: &str) -> Result<Vec<u8>, PkixAttestError> {
-        codecs::pem::decode(text.as_bytes(), formats::EVIDENCE_PEM_LABEL)
+        formats::unwrap_evidence_pem(text.as_bytes())
             .map_err(|error| PkixAttestError::InvalidEncoding(error.0))
     }
 
     /// The Evidence as PEM: one block labelled `EVIDENCE`, with [`Self::encode`]'s DER inside. Fails with
     /// [`PkixAttestError::Incomplete`] while any signer is still waiting for a signature.
     pub fn to_pem(&self) -> Result<String, PkixAttestError> {
-        Ok(codecs::pem::encode(formats::EVIDENCE_PEM_LABEL, &self.encode()?))
+        codecs::pem::encode(formats::EVIDENCE_PEM_LABEL, &self.encode()?)
+            .map_err(|error| PkixAttestError::InvalidInput(error.0))
     }
 
     pub fn known_element_types(&self) -> &'a KnownElementTypes {

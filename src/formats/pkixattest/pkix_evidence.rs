@@ -1216,6 +1216,9 @@ pub enum ClaimValueType {
 
 #[cfg(test)]
 mod tests {
+    /// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+    const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
     // Tests of the public API are in tests/test_pkix_evidence.rs. What is left here needs
     // crate-private access: `verify_signature_block` and `asn1::SignatureBlock::new`.
     use super::*;
@@ -1224,7 +1227,7 @@ mod tests {
         use crate::crypto::x509::{create_test_ca_certificate, issue_certificate};
         use crate::crypto::{Signer, SigningAlg, SigningKey};
         let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
+        let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
         let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
         let cert = issue_certificate(
             &ca,
@@ -1232,6 +1235,7 @@ mod tests {
             dn,
             &key.subject_public_key_info_der().unwrap(),
             &crate::formats::pkixattest::x509_extensions(),
+            CERT_LIFETIME,
         )
         .unwrap();
         (key, cert)

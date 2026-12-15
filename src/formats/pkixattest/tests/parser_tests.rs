@@ -4,6 +4,9 @@ use crate::formats::pkixattest::asn1;
 use crate::formats::pkixattest::oids;
 use rasn::prelude::{Any, Integer, ObjectIdentifier, Oid, Utf8String};
 
+/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 fn oid(arcs: &[u32]) -> ObjectIdentifier {
     Oid::new(arcs).unwrap().to_owned()
 }
@@ -68,7 +71,7 @@ fn parses_canonical_evidence_and_rejects_trailing_data() {
 #[test]
 fn decodes_intermediate_certificates_as_canonical_crypto_certificates() {
     let key = crate::crypto::SigningKey::generate(crate::crypto::SigningAlg::MlDsa44).unwrap();
-    let certificate = crate::crypto::x509::create_test_ca_certificate(&key, "CN=Parser Intermediate").unwrap();
+    let certificate = crate::crypto::x509::create_test_ca_certificate(&key, "CN=Parser Intermediate", CERT_LIFETIME).unwrap();
     let rasn_certificate = rasn::der::decode::<rasn_pkix::Certificate>(certificate.der()).unwrap();
     let platform = asn1::ReportedElement::new(
         oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),

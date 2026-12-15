@@ -234,7 +234,7 @@ enum AttestCommands {
 
         #[arg(long)]
         /// For development testing only: issue ak.crt from a newly generated, untrusted test CA instead
-        /// of creating a CSR.
+        /// of creating a CSR. Both certificates are valid from 5 minutes ago to 10 days from now.
         create_test_ca: bool,
 
         #[arg(long, default_value = "CN=TEST CA -- DO NOT TRUST")]

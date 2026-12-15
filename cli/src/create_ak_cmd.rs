@@ -7,6 +7,10 @@ use attest::formats::plainjson::PlainJsonBlob;
 use attest::formats::{EvidenceFormat, SupportedFormat};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long the test CA and AK certificates from `--create-test-ca` stay valid. They start 5 minutes in the past.
+const TEST_CA_LIFETIME: Duration = Duration::from_secs(10 * 24 * 60 * 60);
 
 pub struct CreateAkOptions {
     pub alg: SigningAlg,
@@ -90,13 +94,14 @@ pub fn create_ak(opts: &CreateAkOptions) -> Result<(), String> {
     }
     if opts.create_test_ca {
         let ca_key = SigningKey::generate(opts.alg).map_err(|e| e.to_string())?;
-        let ca = create_test_ca_certificate(&ca_key, &opts.ca_dn).map_err(|e| e.to_string())?;
+        let ca = create_test_ca_certificate(&ca_key, &opts.ca_dn, TEST_CA_LIFETIME).map_err(|e| e.to_string())?;
         let ak = issue_certificate(
             &ca,
             &ca_key,
             &opts.ak_dn,
             &ak_key.subject_public_key_info_der().map_err(|e| e.to_string())?,
             &extensions,
+            TEST_CA_LIFETIME,
         )
         .map_err(|e| e.to_string())?;
         files.push(("ca.priv".into(), ca_key.export_private_key().map_err(|e| e.to_string())?, true));

@@ -16,6 +16,9 @@ use pkcs8::{AlgorithmIdentifierRef, ObjectIdentifier, PrivateKeyInfo};
 use pkcs8::DecodePublicKey;
 use signature::Verifier;
 
+/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 const ALGS: [SigningAlg; 3] = [SigningAlg::MlDsa44, SigningAlg::MlDsa65, SigningAlg::MlDsa87];
 
 /// ECDSA profiles are cheap to generate.
@@ -59,6 +62,7 @@ fn ak(ca: &Certificate, ca_key: &SigningKey, dn: &str) -> (SigningKey, Certifica
         dn,
         &key.subject_public_key_info_der().unwrap(),
         &mock_extensions(),
+        CERT_LIFETIME,
     )
     .unwrap();
     (key, cert)
@@ -238,7 +242,7 @@ fn rustcrypto_certificates_and_csrs_map_back_to_their_profile() {
         (SigningAlg::RsaPss(2048), rsa_2048_key()),
     ] {
         let expected_algorithm = spki::AlgorithmIdentifierOwned::from_der(&key.algorithm_identifier_der()).unwrap();
-        let ca = create_test_ca_certificate(&key, "CN=RustCrypto CA").unwrap();
+        let ca = create_test_ca_certificate(&key, "CN=RustCrypto CA", CERT_LIFETIME).unwrap();
         assert_eq!(ca.signing_alg().unwrap(), alg);
         ca.check_matches_signer(&key).unwrap();
 
@@ -252,7 +256,7 @@ fn rustcrypto_certificates_and_csrs_map_back_to_their_profile() {
             csr.signature.as_bytes().unwrap(),
         );
 
-        let ak = issue_certificate(&ca, &key, "CN=RustCrypto AK", &key.subject_public_key_info_der().unwrap(), &mock_extensions())
+        let ak = issue_certificate(&ca, &key, "CN=RustCrypto AK", &key.subject_public_key_info_der().unwrap(), &mock_extensions(), CERT_LIFETIME)
             .unwrap();
         assert_eq!(ak.signing_alg().unwrap(), alg);
         ak.check_matches_signer(&key).unwrap();
@@ -270,13 +274,14 @@ fn rustcrypto_certificates_and_csrs_map_back_to_their_profile() {
 #[test]
 fn compressed_ec_certificate_key_matches_uncompressed_signer_key() {
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let ca = create_test_ca_certificate(&key, "CN=EC CA").unwrap();
+    let ca = create_test_ca_certificate(&key, "CN=EC CA", CERT_LIFETIME).unwrap();
     let certificate = issue_certificate(
         &ca,
         &key,
         "CN=EC AK",
         &key.subject_public_key_info_der().unwrap(),
         &mock_extensions(),
+        CERT_LIFETIME,
     )
     .unwrap();
 
@@ -310,7 +315,7 @@ fn compressed_ec_certificate_key_matches_uncompressed_signer_key() {
 #[test]
 fn malformed_mldsa_spki_public_key_length_is_rejected() {
     let key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let ca = create_test_ca_certificate(&key, "CN=ML-DSA CA").unwrap();
+    let ca = create_test_ca_certificate(&key, "CN=ML-DSA CA", CERT_LIFETIME).unwrap();
     let mut certificate = x509_cert::Certificate::from_der(ca.der()).unwrap();
     let public_key = certificate
         .tbs_certificate
@@ -329,7 +334,7 @@ fn malformed_mldsa_spki_public_key_length_is_rejected() {
 fn ca_and_ak_certificates_parse_and_match() {
     for alg in ALGS {
         let ca_key = SigningKey::generate(alg).unwrap();
-        let ca = create_test_ca_certificate(&ca_key, "CN=Test CA").unwrap();
+        let ca = create_test_ca_certificate(&ca_key, "CN=Test CA", CERT_LIFETIME).unwrap();
         ca.check_matches_signer(&ca_key).unwrap();
         let (key, cert) = ak(&ca, &ca_key, "CN=AK");
         cert.check_matches_signer(&key).unwrap();
@@ -344,8 +349,8 @@ fn ca_and_ak_certificates_parse_and_match() {
 #[test]
 fn parse_certificates_handles_der_and_pem_and_rejects_junk() {
     let key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let a = create_test_ca_certificate(&key, "CN=A").unwrap();
-    let b = create_test_ca_certificate(&key, "CN=B").unwrap();
+    let a = create_test_ca_certificate(&key, "CN=A", CERT_LIFETIME).unwrap();
+    let b = create_test_ca_certificate(&key, "CN=B", CERT_LIFETIME).unwrap();
     let der = [a.der(), b.der()].concat();
     assert_eq!(parse_certificates(&der).unwrap(), vec![a.clone(), b.clone()]);
     let both = format!("{}\n{}", pem(a.der()), pem(b.der()));
@@ -371,17 +376,17 @@ fn csr_is_created_with_and_without_extensions() {
 #[test]
 fn serials_are_random_and_positive() {
     let key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let a = create_test_ca_certificate(&key, "CN=A").unwrap();
-    let b = create_test_ca_certificate(&key, "CN=A").unwrap();
+    let a = create_test_ca_certificate(&key, "CN=A", CERT_LIFETIME).unwrap();
+    let b = create_test_ca_certificate(&key, "CN=A", CERT_LIFETIME).unwrap();
     assert_ne!(a.der(), b.der());
 }
 
 #[test]
 fn subject_matching_uses_rfc5280_rules() {
     let key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let a = create_test_ca_certificate(&key, "CN=My  Device").unwrap();
-    let b = create_test_ca_certificate(&key, "cn=my device").unwrap();
-    let c = create_test_ca_certificate(&key, "CN=Other").unwrap();
+    let a = create_test_ca_certificate(&key, "CN=My  Device", CERT_LIFETIME).unwrap();
+    let b = create_test_ca_certificate(&key, "cn=my device", CERT_LIFETIME).unwrap();
+    let c = create_test_ca_certificate(&key, "CN=Other", CERT_LIFETIME).unwrap();
     assert!(a.subject_matches(&b).unwrap());
     assert!(!a.subject_matches(&c).unwrap());
 }
@@ -389,7 +394,7 @@ fn subject_matching_uses_rfc5280_rules() {
 #[test]
 fn ak_certificates_match_their_signer_and_subject() {
     let ca_key = SigningKey::generate(SigningAlg::MlDsa65).unwrap();
-    let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
+    let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
     let (k1, c1) = ak(&ca, &ca_key, "CN=AK");
     let (_k2, c2) = ak(&ca, &ca_key, "CN=AK");
     let (_k3, c3) = ak(&ca, &ca_key, "CN=Different");
@@ -403,7 +408,7 @@ fn ak_certificates_match_their_signer_and_subject() {
 #[test]
 fn test_certificates_chain_by_key_identifier_and_have_ten_day_validity() {
     let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let ca = create_test_ca_certificate(&ca_key, "CN=KeyId CA").unwrap();
+    let ca = create_test_ca_certificate(&ca_key, "CN=KeyId CA", CERT_LIFETIME).unwrap();
     let (_, ee) = ak(&ca, &ca_key, "CN=KeyId EE");
 
     let ca_ski = ca.subject_key_identifier().unwrap().unwrap();
@@ -416,7 +421,7 @@ fn test_certificates_chain_by_key_identifier_and_have_ten_day_validity() {
     assert_ne!(ee_ski.0, ca_ski.0);
 
     let (nb, na) = ca.validity_unix_seconds();
-    assert_eq!(na - nb, 10 * 86_400);
+    assert_eq!(na - nb, 65 * 60);
 }
 
 #[test]

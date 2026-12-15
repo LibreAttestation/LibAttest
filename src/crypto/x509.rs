@@ -785,8 +785,21 @@ fn time(seconds: u64) -> Result<Time, CryptoError> {
     }
 }
 
-/// Lifetime of certificates from the test CA helpers.
-const TEST_CERT_VALIDITY_SECONDS: u64 = 10 * 86_400;
+/// How far before now the test CA helpers start a certificate's validity, so that a certificate issued a moment
+/// after a caller reads the clock is already valid at that time.
+const TEST_CERT_BACKDATE_SECONDS: u64 = 5 * 60;
+
+/// The validity of a test certificate issued now by a CA valid from `ca_not_before` to `ca_not_after` (or a
+/// self-signed one, with no limits): from 5 minutes ago to `lifetime` from now, within the CA's own validity.
+fn test_validity(lifetime: Duration, ca_not_before: u64, ca_not_after: u64) -> Result<Validity, CryptoError> {
+    let now = unix_now()?;
+    let not_before = now.saturating_sub(TEST_CERT_BACKDATE_SECONDS).max(ca_not_before);
+    let not_after = now.saturating_add(lifetime.as_secs()).min(ca_not_after);
+    if not_before >= not_after {
+        return Err(CryptoError::InvalidCertificate("the CA certificate is not currently valid".into()));
+    }
+    Ok(Validity { not_before: time(not_before)?, not_after: time(not_after)? })
+}
 
 /// RFC 7093 section 2 method 1: the leftmost 160 bits of the SHA-256 of the subjectPublicKey BIT STRING value.
 fn key_identifier(spki: &SubjectPublicKeyInfoOwned) -> Result<OctetString, CryptoError> {
@@ -842,20 +855,17 @@ fn assemble(
     Certificate::from_der(&certificate.to_der().map_err(encoding)?)
 }
 
-/// Create a self-signed CA certificate (CA basic constraints, `keyCertSign` and `digitalSignature`) valid for 10 days from now, with matching subject and authority key identifiers.
+/// Create a self-signed CA certificate (CA basic constraints, `keyCertSign` and `digitalSignature`) valid from 5 minutes ago to `lifetime` from now, with matching subject and authority key identifiers.
 ///
 /// **For development and testing only.** This is not a production CA; never use it to issue
 /// certificates that anything should trust.
 pub fn create_test_ca_certificate(
     signer: &dyn Signer,
     subject_dn: &str,
+    lifetime: Duration,
 ) -> Result<Certificate, CryptoError> {
     let subject = parse_name(subject_dn)?;
-    let now = unix_now()?;
-    let validity = Validity {
-        not_before: time(now)?,
-        not_after: time(now + TEST_CERT_VALIDITY_SECONDS)?,
-    };
+    let validity = test_validity(lifetime, 0, u64::MAX)?;
     let public_key = SubjectPublicKeyInfoOwned::from_der(&signer.subject_public_key_info_der()?).map_err(encoding)?;
     let key_id = key_identifier(&public_key)?;
     assemble(
@@ -877,26 +887,21 @@ pub fn create_test_ca_certificate(
 /// **For development and testing only**, together with [`create_test_ca_certificate`].
 ///
 /// Issue an end-entity certificate for `subject_spki_der` from `ca`, signed by `ca_signer`, which must
-/// hold the CA certificate's key. The validity is 10 days from now, never extending past the
-/// CA certificate's own validity.
+/// hold the CA certificate's key. The validity is from 5 minutes ago to `lifetime` from now, never
+/// extending past the CA certificate's own validity.
 pub fn issue_certificate(
     ca: &Certificate,
     ca_signer: &dyn Signer,
     subject_dn: &str,
     subject_spki_der: &[u8],
     extensions: &ExtensionRequests,
+    lifetime: Duration,
 ) -> Result<Certificate, CryptoError> {
     ca.check_matches_signer(ca_signer)?;
     let subject = parse_name(subject_dn)?;
     let public_key = SubjectPublicKeyInfoOwned::from_der(subject_spki_der).map_err(encoding)?;
     let (ca_not_before, ca_not_after) = ca.validity_unix_seconds();
-    let not_before = unix_now()?.max(ca_not_before);
-    let not_after = (not_before + TEST_CERT_VALIDITY_SECONDS).min(ca_not_after);
-    if not_before >= not_after {
-        return Err(CryptoError::InvalidCertificate(
-            "the CA certificate is not currently valid".into(),
-        ));
-    }
+    let validity = test_validity(lifetime, ca_not_before, ca_not_after)?;
     let ca_key_id = match ca.subject_key_identifier()? {
         Some(ski) => ski.0,
         None => key_identifier(&ca.inner.tbs_certificate.subject_public_key_info)?,
@@ -910,10 +915,7 @@ pub fn issue_certificate(
         random_serial()?,
         ca.inner.tbs_certificate.subject.clone(),
         subject,
-        Validity {
-            not_before: time(not_before)?,
-            not_after: time(not_after)?,
-        },
+        validity,
         public_key,
         all_extensions,
     )
@@ -928,19 +930,12 @@ pub(crate) fn issue_test_certificate(
     is_ca: bool,
     path_len: Option<u8>,
     extra_extensions: Vec<Extension>,
-    validity_days: u32,
 ) -> Result<Certificate, CryptoError> {
     ca.check_matches_signer(ca_signer)?;
     let subject = parse_name(subject_dn)?;
     let public_key = SubjectPublicKeyInfoOwned::from_der(subject_spki_der).map_err(encoding)?;
     let (ca_not_before, ca_not_after) = ca.validity_unix_seconds();
-    let not_before = unix_now()?.max(ca_not_before);
-    let not_after = (not_before + u64::from(validity_days) * 86_400).min(ca_not_after);
-    if not_before >= not_after {
-        return Err(CryptoError::InvalidCertificate(
-            "the CA certificate is not currently valid".into(),
-        ));
-    }
+    let validity = test_validity(Duration::from_secs(60 * 60), ca_not_before, ca_not_after)?;
     let mut extensions = vec![extension(
         OID_BASIC_CONSTRAINTS,
         true,
@@ -958,10 +953,7 @@ pub(crate) fn issue_test_certificate(
         random_serial()?,
         ca.inner.tbs_certificate.subject.clone(),
         subject,
-        Validity {
-            not_before: time(not_before)?,
-            not_after: time(not_after)?,
-        },
+        validity,
         public_key,
         extensions,
     )

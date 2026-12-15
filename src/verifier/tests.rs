@@ -6,6 +6,9 @@ use crate::formats::{ClaimValue, SupportedFormat};
 use crate::formats::FormatError;
 use super::*;
 
+/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 struct Ak {
     root: Certificate,
     key: SigningKey,
@@ -14,7 +17,7 @@ struct Ak {
 
 fn create_ak(subject: &str) -> Ak {
     let root_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let root = create_test_ca_certificate(&root_key, "CN=Verifier Root").unwrap();
+    let root = create_test_ca_certificate(&root_key, "CN=Verifier Root", CERT_LIFETIME).unwrap();
     let key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
     let certificate = issue_certificate(
         &root,
@@ -22,6 +25,7 @@ fn create_ak(subject: &str) -> Ak {
         subject,
         &key.subject_public_key_info_der().unwrap(),
         &x509_extensions(),
+        CERT_LIFETIME,
     )
     .unwrap();
     Ak { root, key, certificate }

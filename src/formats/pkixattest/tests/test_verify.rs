@@ -10,6 +10,9 @@ use attest::formats::pkixattest::{
 };
 use attest::{Signer, SigningAlg, SigningKey};
 
+/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 /// A builder with one platform claim and no signers.
 fn base_builder<'k>() -> PkixEvidenceBuilder<'static, 'k> {
     PkixEvidenceBuilder::from_json_with_types(r#"{"platform":{"vendor":"v"}}"#, None, None).unwrap()
@@ -57,7 +60,7 @@ fn verify_against(evidence: &SignedPkixEvidence<'_>, ca: &Certificate) -> (bool,
 fn spki_that_differs_from_the_certificate_is_malformed() {
     let key = |dn: &str| {
         let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let cert = create_test_ca_certificate(&key, dn).unwrap();
+        let cert = create_test_ca_certificate(&key, dn, CERT_LIFETIME).unwrap();
         (key, cert)
     };
     let (_, cert) = key("CN=One");
@@ -137,13 +140,13 @@ fn an_unsupported_signature_algorithm_is_unsupported_but_a_bad_signature_is_inva
 /// block's signer identifier afterwards (the signature covers only the TBS).
 fn two_signer_evidence(dn1: &str, dn2: &str) -> (SignedPkixEvidence<'static>, Certificate) {
     let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
+    let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
     let keys_and_certs: Vec<_> = [dn1, dn2]
         .iter()
         .map(|dn| {
             let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
             let cert =
-                issue_certificate(&ca, &ca_key, dn, &key.subject_public_key_info_der().unwrap(), &x509_extensions())
+                issue_certificate(&ca, &ca_key, dn, &key.subject_public_key_info_der().unwrap(), &x509_extensions(), CERT_LIFETIME)
                     .unwrap();
             (key, cert)
         })

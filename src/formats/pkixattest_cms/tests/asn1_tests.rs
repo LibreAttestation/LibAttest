@@ -19,6 +19,9 @@ use crate::formats::pkixattest_cms::asn1::{
 use crate::formats::pkixattest_cms::{oids, PkixEvidence, PkixEvidenceBuilder};
 use crate::formats::EvidenceFormat;
 
+/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 const JSON: &str = r#"{
     "platform": { "vendor": "Acme", "fipslevel": 2 },
     "transaction": { "nonce": "AAEC", "timestamp": 1763726400 },
@@ -35,9 +38,9 @@ fn attribute(oid: &ObjectIdentifier, value: Any) -> Attribute {
 /// An AK certificate (issued by a throwaway CA, which is not included) and nothing else secret.
 pub(super) fn ak_certificate() -> Certificate {
     let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
+    let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
     let ak = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    issue_certificate(&ca, &ca_key, "CN=Test Attester", &ak.subject_public_key_info_der().unwrap(), &crate::formats::pkixattest_cms::x509_extensions())
+    issue_certificate(&ca, &ca_key, "CN=Test Attester", &ak.subject_public_key_info_der().unwrap(), &crate::formats::pkixattest_cms::x509_extensions(), CERT_LIFETIME)
         .unwrap()
 }
 

@@ -11,6 +11,9 @@ use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::{Signer, SigningAlg, SigningKey};
 use rasn::prelude::{ObjectIdentifier, Oid};
 
+/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 /// Structured JSON parsed with the built-in types, as a builder that can borrow keys.
 fn from_json<'k>(json: &str) -> Result<PkixEvidenceBuilder<'static, 'k>, FormatError> {
     PkixEvidenceBuilder::from_json_with_types(json, None, None)
@@ -23,9 +26,9 @@ fn assert_invalid_input<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, 
 
 fn signing_fixtures(dn: &str) -> (SigningKey, Certificate) {
     let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
+    let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let cert = issue_certificate(&ca, &ca_key, dn, &key.subject_public_key_info_der().unwrap(), &x509_extensions())
+    let cert = issue_certificate(&ca, &ca_key, dn, &key.subject_public_key_info_der().unwrap(), &x509_extensions(), CERT_LIFETIME)
         .unwrap();
     (key, cert)
 }

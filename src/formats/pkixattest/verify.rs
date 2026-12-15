@@ -374,6 +374,9 @@ impl SignedPkixEvidence<'_> {
 
 #[cfg(test)]
 mod tests {
+    /// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+    const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
     // Tests of the public API are in tests/test_verify.rs. What is left here needs an
     // intermediate CA certificate, which only the crate-private `issue_test_certificate` can make.
     use super::*;
@@ -398,7 +401,7 @@ mod tests {
         use crate::crypto::{Signer, SigningAlg, SigningKey};
 
         let root_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let root = create_test_ca_certificate(&root_key, "CN=Root").unwrap();
+        let root = create_test_ca_certificate(&root_key, "CN=Root", CERT_LIFETIME).unwrap();
         let int_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
         let intermediate = issue_test_certificate(
             &root,
@@ -408,7 +411,6 @@ mod tests {
             true,
             None,
             vec![],
-            5,
         )
         .unwrap();
         let ak_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
@@ -418,6 +420,7 @@ mod tests {
             "CN=Attestation Key",
             &ak_key.subject_public_key_info_der().unwrap(),
             &crate::formats::pkixattest::x509_extensions(),
+            CERT_LIFETIME,
         )
         .unwrap();
 

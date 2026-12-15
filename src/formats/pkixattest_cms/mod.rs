@@ -173,6 +173,9 @@ fn validate_ak_certificate(certificate: &CryptoCertificate) -> Result<(), String
 
 #[cfg(test)]
 mod ak_certificate_tests {
+    /// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+    const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
     use super::*;
     use crate::crypto::x509::{create_test_ca_certificate, issue_certificate};
     use crate::crypto::{Signer, SigningAlg, SigningKey};
@@ -180,9 +183,9 @@ mod ak_certificate_tests {
     /// A certificate for a fresh key, issued with the given extension requests.
     fn issue(requests: &ExtensionRequests) -> CryptoCertificate {
         let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
+        let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
         let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        issue_certificate(&ca, &ca_key, "CN=AK", &key.subject_public_key_info_der().unwrap(), requests).unwrap()
+        issue_certificate(&ca, &ca_key, "CN=AK", &key.subject_public_key_info_der().unwrap(), requests, CERT_LIFETIME).unwrap()
     }
 
     #[test]
@@ -222,13 +225,13 @@ mod ak_certificate_tests {
         use x509_cert::ext::pkix::{KeyUsage, KeyUsages};
 
         let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let ca = create_test_ca_certificate(&ca_key, "CN=CA").unwrap();
+        let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
         let spki = SigningKey::generate(SigningAlg::Ecdsa(256))
             .unwrap()
             .subject_public_key_info_der()
             .unwrap();
         let issue = |extensions| {
-            issue_test_certificate(&ca, &ca_key, "CN=AK", &spki, false, None, extensions, 30).unwrap()
+            issue_test_certificate(&ca, &ca_key, "CN=AK", &spki, false, None, extensions).unwrap()
         };
 
         // No Key Usage extension at all.

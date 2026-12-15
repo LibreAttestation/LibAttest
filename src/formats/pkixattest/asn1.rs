@@ -446,6 +446,9 @@ pub(crate) fn validate_claim_der(value_type: &ClaimValueType, value: &Any) -> bo
 }
 #[cfg(test)]
 mod signer_identifier_tests {
+    /// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+    const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
     use super::*;
     use crate::crypto::x509::create_test_ca_certificate;
     use crate::crypto::{Signer, SigningAlg, SigningKey};
@@ -453,7 +456,7 @@ mod signer_identifier_tests {
     /// An ECDSA key, its SPKI (DER), and a certificate for it.
     fn key_and_cert() -> (Vec<u8>, Certificate) {
         let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let cert = create_test_ca_certificate(&key, "CN=Test").unwrap();
+        let cert = create_test_ca_certificate(&key, "CN=Test", CERT_LIFETIME).unwrap();
         (
             key.subject_public_key_info_der().unwrap(),
             rasn::der::decode(cert.der()).unwrap(),

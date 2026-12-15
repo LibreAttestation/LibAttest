@@ -4,6 +4,13 @@
 |:----------------------------|
 | This source code is in early alpha and is not stable or production-ready. |
 
+The end-goal and vision of this project is to be a production-quality completely free open source LibAttest that implements all the standardized and proprietary attestation data formats, supported as:
+
+* **Attesters**: collections of building blocks for producing attestations within embedded devices.
+* **Verifiers**: collections of building blocks for relying parties.
+* **Presenters**: collections of drivers for interacting with local attestation-capable hardware.
+
+This library is being developed as embedded-friendly rust, and we plan to produce wrappers and publish it as a library for java, python, wasm / js, etc. See the ideas list for features here: [wiki/Big-TODO-List](https://github.com/LibreAttestation/LibAttest/wiki/Big-TODO-List).
 
 ## RATS Roles
 

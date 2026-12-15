@@ -122,6 +122,14 @@ Phase 1:
 - `content-type`, `message-digest` and `signing-certificate-v2` must each have exactly one value.
 - New draft questions 15 to 17 are in `draft-ambiguities.md`.
 
+After Phase 1, during review:
+- `EvidenceFormat` has no `encode_pem`: a format's other encodings are its own functions (`to_pem`). Each signed
+  type's `decode` / `decode_with` accepts DER or PEM. `codecs::pem` is crate-private and has no "is this PEM?" check;
+  the CLI's `verify`, which writes PEM output for PEM input, finds out by decoding the input as PEM Evidence.
+- `impl EvidenceFormat for pkixattest_cms::PkixEvidence` exists, ahead of Phase 6.1: `encode` is `to_der`,
+  `decode` / `decode_with` read PEM or DER (a bare payload in PEM is rejected), `from_json` is an error, and
+  `to_json` is an error until Phase 6. Tested in `asn1_tests.rs`.
+
 ### 0.5 Leftovers for later phases
 
 - **Phase 2:** port the `pkixattest` signing tests that the clone left out: `sign()` without a signer, external
@@ -347,24 +355,15 @@ This is a summary of the draft text. The draft is normative; this list is a chec
      from the CLI crate's (Phase 0.8), which also gets `cms` as a dev-dependency.
    - `cms` 0.2 is built on `der` 0.7, `spki` 0.7 and `x509-cert` 0.2, which LibAttest already depends on, so the
      dev-dependency brings in no second major version of them.
-9. **PEM.** The draft allows a PEM form of the DER with the label `EVIDENCE`. LibAttest supports it in both
-   directions, in the library and the CLI:
-   - **One shared codec,** `src/codecs/pem.rs`, in the top-level `codecs` module (decision 12). It is
-     a transparent shim over the `der` crate's PEM functions, with no PEM rules of its own. It returns the
-     shared `codecs::CodecError` (decision 12), which the format layer maps to `FormatError::InvalidEncoding`. The `EVIDENCE` label is a constant in
-     `formats`. It is built on the `der` crate's `pem` feature, which is already enabled; no new crate.
-   - **Writing** follows RFC 7468 strictly: `-----BEGIN EVIDENCE-----`, Base64 in lines of 64 characters, LF line
-     endings, `-----END EVIDENCE-----` and a final newline.
-   - **Reading** accepts what the `der` crate accepts: one PEM block, with any text before it, and nothing after it but
-     one line ending. `formats::unwrap_evidence_pem` then requires the label `EVIDENCE`. Any failure is a
-     `FormatError::InvalidEncoding`. The decoders treat input as PEM only if it starts with `-----BEGIN ` (`formats::is_pem`), so
-     text before the block is accepted only by `from_pem`. The CLI trims whitespace around PEM input.
-   - **`EVIDENCE` means signed Evidence.** The PEM content must decode as the format's signed type
-     (`pkixattest_cms::PkixEvidence`). An unsigned payload (`asn1::PkixEvidence`) can't be
-     written as PEM, and inside a PEM block it is rejected (`FormatError::InvalidEncoding`).
-   - **PEM is a transport encoding.** It is removed before format detection, so the sniffer treats PEM and DER input
-     the same. Strictness doesn't apply to it: a malformed PEM wrapper is an error in every mode.
-   - Plain JSON has no PEM form; asking for one is an error.
+9. **PEM (done in Phase 0).** The draft allows a PEM form of the DER with the label `EVIDENCE`; LibAttest reads and
+   writes it, in the library and the CLI. `codecs::pem` is a pass-through to bc-rust's `bouncycastle_pkix::pem`, with
+   no PEM rules of its own: bc-rust decides what is accepted (any Base64 line width and whitespace, text outside the
+   block ignored, no block on one line), and output is RFC 7468's strict form. There is no "is this PEM?" check: each
+   signed type's `EvidenceFormat::decode` / `decode_with` tries PEM first and decodes the input as DER if it isn't
+   PEM, so callers (`decode_as`, the sniffer, the `Verifier`) never handle PEM, and a damaged PEM block is reported
+   as invalid DER. A block must be labelled `EVIDENCE` and hold signed Evidence; an unsigned payload inside one is
+   rejected. Strictness doesn't apply to PEM. Plain JSON has no PEM form. PEM failures are
+   `FormatError::InvalidEncoding`.
 10. **Few error types: a new variant only when the caller would act differently.** Detail goes in a message, either
     the error's own string or `status_msg` in a signer report. There are no rule identifiers, rule enums or error
     locations as separate fields. This is a **library-wide style rule** in `STYLE_AND_QUALITY.md`. The variants
@@ -381,8 +380,8 @@ This is a summary of the draft text. The draft is normative; this list is a chec
     plan prevents them.
     - **Purpose, stated in its module docs:** like `src/crypto/`, `codecs` is an interoperability layer that abstracts
       the underlying library. It is the *only* place in the crate that calls an encoding backend's encode and decode
-      entry points (today `rasn`'s DER codec, the `der` crate's `pem` feature, `bouncycastle-hex` and
-      `bouncycastle-base64`). Everything else calls `codecs`, so replacing a backend requires no changes outside
+      entry points (today `rasn`'s DER codec, `bouncycastle-pkix`'s `pem`, and `bouncycastle-core`'s `hex` and
+      `base64`). Everything else calls `codecs`, so replacing a backend requires no changes outside
       `src/codecs`. Like `crypto`, it knows nothing about Evidence or any attestation format. The module docs also
       give the definition above: `codecs` holds encoders and decoders that are general-purpose and not an Evidence
       format, whether they produce bytes or text.
@@ -406,12 +405,14 @@ This is a summary of the draft text. The draft is normative; this list is a chec
 
       This makes `codecs::cms` use `crypto`'s `DigestAlgorithm`, while `crypto` uses `codecs` for DER,
       PEM and Base64. Rust allows that within one crate, but it means the two layers aren't strictly stacked.
-    - **One backend per encoding.** `codecs::base64` is built on `bouncycastle-base64`; the `base64` crate was removed
+    - **One backend per encoding.** `codecs::base64` is built on `bouncycastle-core`'s `base64`; the `base64` crate was removed
       in Phase 0.
     - **Strict by design.** In this round, every `codecs` decoder is strict: it accepts only canonical input (DER that
-      re-encodes identically with no trailing bytes, even-length case-insensitive hex, padded standard-alphabet
-      Base64, and no whitespace). `codecs` has no lenient mode and no `*_with` variants yet. A caller that accepts
+      re-encodes identically with no trailing bytes, even-length case-insensitive hex, and Base64 in the standard
+      alphabet with no whitespace). `codecs` has no lenient mode and no `*_with` variants yet. A caller that accepts
       looser input, such as the CLI ignoring whitespace in a pasted file, normalises it before calling.
+      One exception: PEM accepts whatever bc-rust accepts (decision 9); the DER inside is still held to the strict
+      rules.
     - **In the future**, `codecs` may inherit the library-wide `allow_lenient_parsing` feature (decision 7, §3.4) to
       offer lenient modes of the underlying parsing libraries, for example BER instead of DER, or unpadded Base64.
       Those would follow the same pattern as the format modules: the existing functions stay strict, and a gated
@@ -419,9 +420,8 @@ This is a summary of the draft text. The draft is normative; this list is a chec
     - **Errors:** one `codecs::CodecError(String)` for every codec, per decision 10. Input that isn't in the
       encoding at all is malformed input for that encoding, and is reported the same way. Decoders never return `Ok`
       for input they didn't decode. Each caller maps `CodecError` into its own error type (`CryptoError`,
-      `FormatError`, `PkixAttestError::InvalidEncoding`). A caller that guesses the encoding (the CLI, the sniffer) decides which
-      decoder to try from the input itself, for example a leading `-----BEGIN ` for PEM, so that a broken PEM file is
-      reported as broken PEM, not as "not DER".
+      `FormatError`, `PkixAttestError::InvalidEncoding`). A caller that guesses the encoding (the CLI, the sniffer) tries the
+      decoders in turn, PEM first.
 13. **Every byte-exact match uses `bouncycastle_utils::ct::ct_eq_bytes`.** Any comparison in library code that decides
     whether two byte strings are equal is done in constant time with `ct::ct_eq_bytes` (`bouncycastle-utils`,
     already a dependency), never with `==`, `!=`, `<[u8]>::eq` or a
@@ -725,6 +725,9 @@ Summary; the detailed steps are in this file at `b2b069b`, and §0.4 records whe
    5 may be deleted when the modules diverge (§0.6).
 7. **`codecs`** (decision 12): `der` (moved from `crypto/der_util.rs`, with `check_tlv`), `hex`, `base64` and `pem`;
    the `base64` crate was removed. PEM `EVIDENCE` input and output (decision 9), including the CLI's `--pem` / `-p`.
+   After Phase 1, bc-rust moved to 0.1.5: `codecs::pem` became a pass-through to `bouncycastle_pkix::pem` (replacing
+   the `der` crate's PEM), Base64 and hex come from `bouncycastle-core`, ML-DSA from `bouncycastle-pqc`, and
+   `crypto/mldsa.rs` follows 0.1.5's signing traits. X.509 stays on RustCrypto.
 8. **CLI crate.** The CLI moved to `cli/` (package `attesttool`), in a Cargo workspace, with `allow_lenient_parsing`
    forced on. There is no `default-members` (§0.3).
 9. **Strictness.** The shared `Strictness`, the default-on `allow_lenient_parsing` feature, and the `from_x` /
@@ -1014,13 +1017,14 @@ Out of scope for this plan, see §5.2. The number is kept so that later phases k
    - add `SupportedFormat::PkixAttestCms`;
    - add `AttestationData::PkixEvidenceCms(pkixattest_cms::PkixEvidenceBuilder<'a, 'a>)` (unsigned) and
      `SignedPkixEvidenceCms(pkixattest_cms::PkixEvidence)`;
-   - implement `EvidenceFormat` for both, including `decode_with` (§3.2). `SignedPkixEvidenceCms`
-     implements `encode_pem` and sets `pem_label: Some("EVIDENCE")`; the unsigned builder keeps the default error;
+   - `EvidenceFormat` is already implemented for both (the signed `PkixEvidence`'s impl was done ahead of this
+     phase, see §0.4). What is left of it here: `to_json` for signed Evidence, which returns `InvalidEncoding` until
+     this phase gives it a JSON form (it has a `TODO`);
    - name the format metadata `"PkixAttestCms"`.
 2. **`format_sniffer.rs`** (gated, Lenient): try CMS first. An unsigned payload is
    byte-identical in both formats, so the sniffer keeps returning the pre-CMS builder for bare payloads until
-   `pkixattest` is deleted; `decode_as(PkixAttestCms)` returns the CMS module's builder. Document that. PEM is unwrapped before any of this
-   (Phase 0.7), so a PEM `EVIDENCE` block is sniffed as either format by its content.
+   `pkixattest` is deleted; `decode_as(PkixAttestCms)` returns the CMS module's builder. Document that. Each signed decoder unwraps its own PEM
+   (decision 9), so a PEM `EVIDENCE` block is sniffed as either format by its content.
    - **Test it in this module's integration tests**, not in `format_sniffer.rs`: each format tests its own sniffing,
      so that the sniffer's tests don't grow with every format (`format_sniffer.rs` keeps only the test that input in
      no known format is `None`). In `sign_verify_tests.rs`, gated on `allow_lenient_parsing`: signed CMS Evidence,
@@ -1119,9 +1123,18 @@ Out of scope for this plan, see §5.2. The number is kept so that later phases k
    - a fuzz target on `PkixEvidence::from_der` in every mode if `cargo-fuzz` is set up, and in the
      Strict-only build.
 
-### Phase 8: Stock key resolver for `pkixattest` (withdrawn)
+### Phase 8: feature = "json"
 
-Withdrawn: `pkixattest` will be deleted, and gets no new work (§0.6). The number is kept so that references stay valid.
+Add a cargo feature that guards all json-based processing. Intended for embedded systems, this reduces the library down to bare accessor APIs.
+
+### Phase 9: no_std + alloc
+
+Have the entire library build in no_std. Since we make heavy use of vec for lists of claims, etc, we need an allocator. This phase involves doing some research to find a well-supported basic arena allocator crate that can be a library dependency only in no_std build mode. There should be a compile-time parameter for how much stack memory to assign to the arena allocator. Public documentation should clearly state how the allocator works and how to tune the amount of memory assigned to it in order to cover the necessary constructors.
+
+#### Phase 9a: Pass for memory efficiency
+
+In this phase, we attempt to reduce the dynamic memory footprint of the library's core data structures.
+Builder interface objects inherently require dynamic memory usage and then an encoding phase at the end, but parsers could be done more cleverly either using the `zerocopy` crate, or a similar approach that attempts to leave large content in its enceded form and only keep a pointer structure to it and do just-in-time decoding. Exact design pattern to be sorted out as part of this phase.
 
 ## 8. Public API sketch
 
@@ -1135,9 +1148,9 @@ pub mod formats {
         fn decode(data: &[u8]) -> Result<Self, FormatError>;
         #[cfg(feature = "allow_lenient_parsing")]
         fn decode_with(data: &[u8], strictness: Strictness) -> Result<Self, FormatError>;
-        fn encode(&self) -> Result<Vec<u8>, FormatError>;
-        fn encode_pem(&self) -> Result<String, FormatError> { Err(FormatError::InvalidEncoding(…)) }
-    }
+        fn encode(&self) -> Result<Vec<u8>, FormatError>;              // a format's other encodings, such as
+    }                                                                  // PEM, are its own `to_*` functions
+
 
     pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationData<'static>, FormatError>;
     #[cfg(feature = "allow_lenient_parsing")]
@@ -1221,7 +1234,7 @@ pub mod pkixattest_cms {
         pub fn signer_info(&self) -> Option<&SignerInfo>;                  // None while the signer is pending
     }
     
-    impl EvidenceFormat for PkixEvidence{ .. };
+    impl EvidenceFormat for PkixEvidence { .. }  // done ahead of Phase 6; DER or PEM in, DER out; no JSON yet
 }
 
 pub mod verifier {

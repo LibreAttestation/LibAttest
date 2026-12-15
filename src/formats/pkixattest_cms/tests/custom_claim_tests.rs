@@ -180,7 +180,7 @@ fn evidence_is_built_and_encoded_with_a_registry_started_empty() {
 
     // Decoding uses the built-in types, under which nothing in the payload is recognized, so it
     // can't be rendered as structured JSON.
-    let plain = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&der).unwrap();
+    let plain = PkixEvidenceBuilder::decode(&der).unwrap();
     assert_eq!(plain.elements().len(), 1);
     assert!(matches!(EvidenceFormat::to_json(&plain), Err(FormatError::InvalidEncoding(_))));
 }

@@ -4,7 +4,7 @@
 //!
 //! Only available with the `allow_lenient_parsing` feature.
 
-use crate::formats::{decode_signed_pkixattest_with, is_pem, AttestationData, EvidenceFormat, Strictness};
+use crate::formats::{AttestationData, EvidenceFormat, Strictness};
 use crate::formats::pkixattest::{PkixEvidenceBuilder, SignedPkixEvidence};
 use crate::formats::plainjson::PlainJsonBlob;
 
@@ -25,16 +25,13 @@ use crate::formats::plainjson::PlainJsonBlob;
 ///
 /// Only available with the `allow_lenient_parsing` feature.
 pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<AttestationData<'static>> {
-    if is_pem(&bytes) {
-        return decode_signed_pkixattest_with(&bytes, Strictness::Lenient).ok().map(AttestationData::SignedPkixEvidence);
-    }
-    if let Ok(evidence) = <SignedPkixEvidence<'static> as EvidenceFormat>::decode_with(&bytes, Strictness::Lenient) {
+    if let Ok(evidence) = SignedPkixEvidence::decode_with(&bytes, Strictness::Lenient) {
         return Some(AttestationData::SignedPkixEvidence(evidence));
     }
-    if let Ok(evidence) = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode_with(&bytes, Strictness::Lenient) {
+    if let Ok(evidence) = PkixEvidenceBuilder::decode_with(&bytes, Strictness::Lenient) {
         return Some(AttestationData::PkixEvidence(evidence));
     }
-    if let Ok(blob) = <PlainJsonBlob as EvidenceFormat>::decode_with(&bytes, Strictness::Lenient) {
+    if let Ok(blob) = PlainJsonBlob::decode_with(&bytes, Strictness::Lenient) {
         return Some(AttestationData::PlainJSON(blob));
     }
     None
@@ -50,12 +47,12 @@ mod tests {
 
     #[test]
     fn sniffs_each_supported_format() {
-        let builder = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json(JSON).unwrap();
+        let builder = PkixEvidenceBuilder::from_json(JSON).unwrap();
         let tbs_der = EvidenceFormat::encode(&builder).unwrap();
         assert!(matches!(decode_with_sniffer(tbs_der), Some(AttestationData::PkixEvidence(_))));
 
         let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let mut builder = <PkixEvidenceBuilder<'static, '_> as EvidenceFormat>::from_json(JSON).unwrap();
+        let mut builder = PkixEvidenceBuilder::from_json(JSON).unwrap();
         builder
             .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key_id(b"kid".to_vec()).with_key(&key))
             .unwrap();

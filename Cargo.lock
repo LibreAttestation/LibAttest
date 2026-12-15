@@ -66,7 +66,7 @@ name = "attesttool"
 version = "0.1.0"
 dependencies = [
  "bouncycastle-core",
- "bouncycastle-mldsa",
+ "bouncycastle-pqc",
  "bouncycastle-rng",
  "chrono",
  "clap",
@@ -124,97 +124,59 @@ dependencies = [
 ]
 
 [[package]]
-name = "bouncycastle-base64"
-version = "0.1.3"
-dependencies = [
- "bouncycastle-core",
- "bouncycastle-utils",
-]
-
-[[package]]
 name = "bouncycastle-core"
-version = "0.1.3"
+version = "0.1.5"
 dependencies = [
  "bouncycastle-utils",
 ]
 
 [[package]]
-name = "bouncycastle-hex"
-version = "0.1.3"
-dependencies = [
- "bouncycastle-utils",
-]
-
-[[package]]
-name = "bouncycastle-hkdf"
-version = "0.1.3"
-dependencies = [
- "bouncycastle-core",
- "bouncycastle-hmac",
- "bouncycastle-utils",
-]
-
-[[package]]
-name = "bouncycastle-hmac"
-version = "0.1.3"
+name = "bouncycastle-digest"
+version = "0.1.5"
 dependencies = [
  "bouncycastle-core",
  "bouncycastle-utils",
 ]
 
 [[package]]
-name = "bouncycastle-mldsa"
-version = "0.1.3"
+name = "bouncycastle-pkix"
+version = "0.1.5"
 dependencies = [
  "bouncycastle-core",
- "bouncycastle-mldsa-common",
- "bouncycastle-rng",
- "bouncycastle-sha2",
- "bouncycastle-sha3",
- "bouncycastle-utils",
+ "bouncycastle-pkix-derive",
 ]
 
 [[package]]
-name = "bouncycastle-mldsa-common"
-version = "0.1.3"
+name = "bouncycastle-pkix-derive"
+version = "0.1.5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
+name = "bouncycastle-pqc"
+version = "0.1.5"
 dependencies = [
  "bouncycastle-core",
- "bouncycastle-sha3",
+ "bouncycastle-digest",
  "bouncycastle-utils",
 ]
 
 [[package]]
 name = "bouncycastle-rng"
-version = "0.1.3"
+version = "0.1.5"
 dependencies = [
  "bouncycastle-core",
- "bouncycastle-sha2",
+ "bouncycastle-digest",
  "bouncycastle-utils",
  "getrandom 0.4.3",
 ]
 
 [[package]]
-name = "bouncycastle-sha2"
-version = "0.1.3"
-dependencies = [
- "bouncycastle-core",
- "bouncycastle-hkdf",
- "bouncycastle-hmac",
- "bouncycastle-utils",
-]
-
-[[package]]
-name = "bouncycastle-sha3"
-version = "0.1.3"
-dependencies = [
- "bouncycastle-core",
- "bouncycastle-hmac",
- "bouncycastle-utils",
-]
-
-[[package]]
 name = "bouncycastle-utils"
-version = "0.1.3"
+version = "0.1.5"
 
 [[package]]
 name = "bumpalo"
@@ -623,10 +585,9 @@ dependencies = [
 name = "libattest"
 version = "0.1.0"
 dependencies = [
- "bouncycastle-base64",
  "bouncycastle-core",
- "bouncycastle-hex",
- "bouncycastle-mldsa",
+ "bouncycastle-pkix",
+ "bouncycastle-pqc",
  "bouncycastle-rng",
  "bouncycastle-utils",
  "chrono",

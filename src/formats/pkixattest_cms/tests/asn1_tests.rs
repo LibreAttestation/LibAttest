@@ -154,3 +154,41 @@ fn in_profile_evidence_reports_nothing_in_any_mode() {
         assert!(evidence.unrecognized().is_empty());
     }
 }
+
+/// Through `EvidenceFormat`, signed Evidence is DER or PEM in, DER out; it has no JSON form yet; and a PEM block must
+/// be labelled `EVIDENCE` and hold signed Evidence.
+#[test]
+fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
+    use crate::formats::FormatError;
+
+    let der = wrap(&sample_signed_data(None));
+    let evidence = PkixEvidence::decode(&der).unwrap();
+    assert_eq!(evidence.encode().unwrap(), der);
+    let pem = evidence.to_pem().unwrap();
+    assert_eq!(PkixEvidence::decode(pem.as_bytes()).unwrap().encode().unwrap(), der);
+    assert_eq!(PkixEvidence::format_metadata().pem_label, Some(crate::formats::EVIDENCE_PEM_LABEL));
+
+    assert!(matches!(PkixEvidence::from_json(JSON), Err(FormatError::InvalidEncoding(_))));
+    assert!(matches!(evidence.to_json(), Err(FormatError::InvalidEncoding(_))));
+
+    let relabelled = pem.replace("EVIDENCE", "CERTIFICATE");
+    assert!(matches!(PkixEvidence::decode(relabelled.as_bytes()), Err(FormatError::InvalidEncoding(_))));
+
+    let payload = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap().encode().unwrap();
+    let bare = crate::codecs::pem::encode(crate::formats::EVIDENCE_PEM_LABEL, &payload).unwrap();
+    assert!(matches!(
+        PkixEvidence::decode(bare.as_bytes()),
+        Err(FormatError::InvalidEncoding(message)) if message.contains("unsigned")
+    ));
+}
+
+/// `decode_with` reads PEM too, and keeps the mode it was asked for.
+#[cfg(feature = "allow_lenient_parsing")]
+#[test]
+fn evidence_format_decode_with_reads_pem_in_every_mode() {
+    use crate::formats::Strictness;
+    let pem = PkixEvidence::decode(&wrap(&sample_signed_data(None))).unwrap().to_pem().unwrap();
+    for strictness in [Strictness::Strict, Strictness::StrictIgnoreUnrecognized, Strictness::Lenient] {
+        assert_eq!(PkixEvidence::decode_with(pem.as_bytes(), strictness).unwrap().strictness(), strictness);
+    }
+}

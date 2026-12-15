@@ -53,7 +53,7 @@ enum OutputEncoding {
     Raw,
     Hex,
     Base64,
-    /// One PEM block labelled `EVIDENCE`. On output, only signed Evidence has one; on input, it is detected.
+    /// One PEM block labelled `EVIDENCE`. Only signed Evidence has one.
     Pem,
 }
 

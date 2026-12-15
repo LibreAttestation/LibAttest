@@ -6,10 +6,9 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use attest::codecs;
 use attest::crypto;
 use attest::formats::format_sniffer::decode_with_sniffer;
-use attest::formats::{decode_as_with, is_pem, unwrap_evidence_pem, AttestationData, Strictness, SupportedFormat};
+use attest::formats::{decode_as_with, AttestationData, Strictness, SupportedFormat};
 use attest::verifier::{ResultEncoding, VerificationReport, Verifier};
 
-use super::OutputEncoding;
 
 /// Files that configure trust. `--ak-key` excludes the other two; clap enforces that.
 pub(super) struct TrustedKeyFiles<'a> {
@@ -73,10 +72,8 @@ fn run_inner(
     let data = match format {
         Some(format) => decode_as_with(&input, format, Strictness::Lenient)
             .map_err(|error| format!("the input is not valid {format:?} evidence: {error}"))?,
-        None => decode_with_sniffer(input.clone()).ok_or_else(|| match input_encoding {
-            OutputEncoding::Pem => "the PEM block does not hold signed Evidence in any recognized format".to_string(),
-            _ => "the input is not in any recognized evidence format".to_string(),
-        })?,
+        None => decode_with_sniffer(input.clone())
+            .ok_or_else(|| "the input is not in any recognized evidence format".to_string())?,
     };
     if verbose {
         eprintln!("Format: {}", data.format_metadata().name);
@@ -247,33 +244,36 @@ fn parse_certificate_time(value: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(&full, "%Y%m%d%H%M%S").ok()
 }
 
-/// Attempt to decode the input as:
-/// * PEM, if it begins with `-----BEGIN `: checked here, so that a broken PEM file (a wrong label, several blocks)
-///   is reported as such, but returned undecoded, for the library to unwrap and to require signed Evidence of
+/// How `verify`'s input was transported. Only reported with `--verbose`: `verify`'s output is a report, whatever the
+/// input's encoding. PEM is not among them: it is raw input, which the library's decoders unwrap themselves.
+#[derive(Debug)]
+enum InputEncoding {
+    /// As given: DER, PEM, or a format's own text, such as JSON.
+    Raw,
+    Hex,
+    Base64,
+}
+
+/// Undoes a transport encoding the input may have:
 /// * hex
 /// * base64
-/// * else return as raw
-fn sniff_encoding_and_decode(input: Vec<u8>) -> Result<(Vec<u8>, OutputEncoding), String> {
-    if is_pem(&input) {
-        // Pasted PEM may have blank lines around it, which the library does not accept.
-        let input = input.trim_ascii().to_vec();
-        unwrap_evidence_pem(&input).map_err(|error| format!("invalid PEM input: {error}"))?;
-        return Ok((input, OutputEncoding::Pem));
-    }
+/// * else the input is returned as given (raw), for the library to decode. This includes PEM: with its whitespace
+///   removed it has `-` characters, which are neither hex nor Base64.
+fn sniff_encoding_and_decode(input: Vec<u8>) -> Result<(Vec<u8>, InputEncoding), String> {
     // The caller-side normalisation that `codecs` leaves to its callers: pasted hex or Base64 may be wrapped.
     let text: String = match String::from_utf8(input.iter().copied().filter(|byte| !byte.is_ascii_whitespace()).collect()) {
         Ok(text) => text,
-        Err(_) => return Ok((input, OutputEncoding::Raw)),
+        Err(_) => return Ok((input, InputEncoding::Raw)),
     };
     if !text.is_empty() {
         if let Ok(decoded) = codecs::hex::decode(&text) {
-            return Ok((decoded, OutputEncoding::Hex));
+            return Ok((decoded, InputEncoding::Hex));
         }
         if let Ok(decoded) = codecs::base64::decode(&text) {
-            return Ok((decoded, OutputEncoding::Base64));
+            return Ok((decoded, InputEncoding::Base64));
         }
     }
-    Ok((input, OutputEncoding::Raw))
+    Ok((input, InputEncoding::Raw))
 }
 
 #[cfg(test)]
@@ -286,7 +286,7 @@ mod tests {
     fn hex_input_is_decoded() {
         let (bytes, encoding) = sniff_encoding_and_decode(b"3003020101\n".to_vec()).unwrap();
         assert_eq!(bytes, DER);
-        assert!(matches!(encoding, OutputEncoding::Hex));
+        assert!(matches!(encoding, InputEncoding::Hex));
         let (bytes, _) = sniff_encoding_and_decode(b"30030201 01".to_vec()).unwrap();
         assert_eq!(bytes, DER);
     }
@@ -295,7 +295,7 @@ mod tests {
     fn base64_input_is_decoded() {
         let (bytes, encoding) = sniff_encoding_and_decode(b"MAMCAQE=\n".to_vec()).unwrap();
         assert_eq!(bytes, DER);
-        assert!(matches!(encoding, OutputEncoding::Base64));
+        assert!(matches!(encoding, InputEncoding::Base64));
     }
 
     #[test]
@@ -303,7 +303,7 @@ mod tests {
         // "abcd" is valid as both; hex wins.
         let (bytes, encoding) = sniff_encoding_and_decode(b"abcd".to_vec()).unwrap();
         assert_eq!(bytes, [0xab, 0xcd]);
-        assert!(matches!(encoding, OutputEncoding::Hex));
+        assert!(matches!(encoding, InputEncoding::Hex));
     }
 
     #[test]
@@ -352,12 +352,20 @@ mod tests {
     }
 
     #[test]
+    fn pem_is_raw() {
+        let pem = b"-----BEGIN EVIDENCE-----\nMAMCAQE=\n-----END EVIDENCE-----\n";
+        let (bytes, encoding) = sniff_encoding_and_decode(pem.to_vec()).unwrap();
+        assert_eq!(bytes, pem);
+        assert!(matches!(encoding, InputEncoding::Raw));
+    }
+
+    #[test]
     fn anything_else_is_raw() {
         let (bytes, encoding) = sniff_encoding_and_decode(DER.to_vec()).unwrap();
         assert_eq!(bytes, DER);
-        assert!(matches!(encoding, OutputEncoding::Raw));
+        assert!(matches!(encoding, InputEncoding::Raw));
         let (bytes, encoding) = sniff_encoding_and_decode(Vec::new()).unwrap();
         assert!(bytes.is_empty());
-        assert!(matches!(encoding, OutputEncoding::Raw));
+        assert!(matches!(encoding, InputEncoding::Raw));
     }
 }

@@ -111,7 +111,7 @@ impl formats::EvidenceFormat for PlainJsonBlob {
     /// Plain JSON has no unrecognized items to skip, so this is `decode` in every mode.
     #[cfg(feature = "allow_lenient_parsing")]
     fn decode_with(data: &[u8], _strictness: formats::Strictness) -> Result<Self, formats::FormatError> {
-        <Self as formats::EvidenceFormat>::decode(data)
+        Self::decode(data)
     }
 
     /// Plain JSON places no requirements on the signing certificate.
@@ -137,8 +137,8 @@ mod tests {
 
         let bytes = EvidenceFormat::encode(&blob).unwrap();
         assert_eq!(bytes, blob.encode().unwrap());
-        let back = <PlainJsonBlob as EvidenceFormat>::decode(&bytes).unwrap();
+        let back = PlainJsonBlob::decode(&bytes).unwrap();
         assert_eq!(back.claims, blob.claims);
-        assert!(<PlainJsonBlob as EvidenceFormat>::decode(b"not json").is_err());
+        assert!(PlainJsonBlob::decode(b"not json").is_err());
     }
 }

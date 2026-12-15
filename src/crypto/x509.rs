@@ -4,8 +4,8 @@
 
 use super::{CryptoError, ExtensionRequests, KeyUsageBit, PublicKey, Signer, SigningAlg};
 use bouncycastle_utils::ct;
-use bouncycastle_core::traits::RNG;
-use bouncycastle_mldsa::{MLDSA44_PK_LEN, MLDSA65_PK_LEN, MLDSA87_PK_LEN};
+use bouncycastle_core::traits::RNGExt;
+use bouncycastle_pqc::mldsa::{MLDSA44_PK_LEN, MLDSA65_PK_LEN, MLDSA87_PK_LEN};
 use der::asn1::{BitString, ObjectIdentifier, OctetString, SetOfVec, UtcTime};
 use der::flagset::FlagSet;
 use der::{Any, Decode, Encode, Tag, Tagged};
@@ -750,14 +750,10 @@ pub fn create_csr(
 /// A positive, nonzero 16-octet serial number from the OS-seeded Bouncy Castle RNG.
 fn random_serial() -> Result<SerialNumber, CryptoError> {
     let mut rng = bouncycastle_rng::DefaultRNG::default();
+    // `next_array` fails, rather than returning a partly filled array, on a short draw.
     let mut bytes = rng
-        .next_bytes(16)
+        .next_array::<16>()
         .map_err(|e| CryptoError::Randomness(format!("{e:?}")))?;
-    if bytes.len() != 16 {
-        return Err(CryptoError::Randomness(
-            "short read from the random number generator".into(),
-        ));
-    }
     // Clear the sign bit and set the next one so the integer is positive, nonzero and 16 octets.
     bytes[0] = (bytes[0] & 0x7f) | 0x40;
     SerialNumber::new(&bytes).map_err(encoding)

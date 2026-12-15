@@ -58,7 +58,7 @@ mod lenient;
 use std::fmt;
 
 use crate::crypto::{CryptoError, PublicKey};
-use crate::formats::{decode_signed_pkixattest, FormatError, SupportedFormat};
+use crate::formats::{EvidenceFormat, FormatError, SupportedFormat};
 use crate::formats::pkixattest::SignedPkixEvidence;
 pub use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
 use bouncycastle_utils::ct;
@@ -111,7 +111,7 @@ pub struct Verifier {
 }
 
 impl Verifier {
-    /// Parse one PkixAttest Evidence value, DER or PEM (input that begins with `-----BEGIN ` is PEM). This is
+    /// Parse one PkixAttest Evidence value, DER or PEM (input that decodes as PEM is PEM). This is
     /// Strict: an element or claim that the built-in registries do not recognize is an error.
     ///
     /// With no format provided, what happens depends on the `allow_lenient_parsing` feature. With it, the format
@@ -123,7 +123,7 @@ impl Verifier {
         if matches!(format, SupportedFormat::PlainJSON) {
             return Err(VerifierError::UnsupportedFormat);
         }
-        let parsed = decode_signed_pkixattest(&bytes).map_err(VerifierError::Decode)?;
+        let parsed = SignedPkixEvidence::decode(&bytes).map_err(VerifierError::Decode)?;
         Ok(Self::from_evidence(ParsedEvidence::PkixAttest(parsed)))
     }
 

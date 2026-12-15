@@ -156,17 +156,17 @@ fn test_from_json_is_strict() {
 fn evidence_format_json_round_trip() {
     let json = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"1","key_extractable":false},{"key_identifier":"2"}]}"#;
 
-    let builder = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json(json).unwrap();
+    let builder = PkixEvidenceBuilder::from_json(json).unwrap();
     let out = builder.to_json().unwrap();
     let a: serde_json::Value = serde_json::from_str(json).unwrap();
     let b: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(a, b);
 
     // Signed Evidence is not built from JSON.
-    assert!(<SignedPkixEvidence<'static> as EvidenceFormat>::from_json(json).is_err());
+    assert!(SignedPkixEvidence::from_json(json).is_err());
 
-    assert!(!<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::x509_ak_extensions().extended_key_usage.is_empty());
-    assert!(<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json("{\"bogus\":{}}").is_err());
+    assert!(!PkixEvidenceBuilder::x509_ak_extensions().extended_key_usage.is_empty());
+    assert!(PkixEvidenceBuilder::from_json("{\"bogus\":{}}").is_err());
 }
 
 #[test]
@@ -451,7 +451,7 @@ fn signed_to_json_has_tbs_element_and_signatures() {
     assert!(block["signatureValue"].is_string());
 
     // Signed Evidence is never read back from JSON.
-    assert!(<SignedPkixEvidence<'static> as EvidenceFormat>::from_json(&signed.to_json().unwrap()).is_err());
+    assert!(SignedPkixEvidence::from_json(&signed.to_json().unwrap()).is_err());
 }
 
 #[test]
@@ -462,12 +462,12 @@ fn evidence_format_encode_decode_round_trips() {
     let builder = from_json(json).unwrap();
     let tbs_der = EvidenceFormat::encode(&builder).unwrap();
     assert_eq!(tbs_der, rasn::der::encode(&builder.to_tbs_evidence().unwrap()).unwrap());
-    let decoded = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&tbs_der).unwrap();
+    let decoded = PkixEvidenceBuilder::decode(&tbs_der).unwrap();
     assert_eq!(decoded.elements(), builder.elements());
-    assert!(<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&tbs_der[..tbs_der.len() - 1]).is_err());
+    assert!(PkixEvidenceBuilder::decode(&tbs_der[..tbs_der.len() - 1]).is_err());
     let mut trailing = tbs_der.clone();
     trailing.push(0);
-    assert!(<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&trailing).is_err());
+    assert!(PkixEvidenceBuilder::decode(&trailing).is_err());
     // Empty evidence can't be encoded.
     assert!(EvidenceFormat::encode(&PkixEvidenceBuilder::new()).is_err());
 
@@ -478,10 +478,10 @@ fn evidence_format_encode_decode_round_trips() {
     let signed = builder.sign().unwrap();
     let der = EvidenceFormat::encode(&signed).unwrap();
     assert_eq!(der, signed.encode().unwrap());
-    let back = <SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der).unwrap();
+    let back = SignedPkixEvidence::decode(&der).unwrap();
     assert_eq!(back.signature_count(), 1);
     assert_eq!(back.elements(), signed.elements());
-    assert!(<SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der[..der.len() - 1]).is_err());
+    assert!(SignedPkixEvidence::decode(&der[..der.len() - 1]).is_err());
 }
 
 #[test]
@@ -498,7 +498,6 @@ fn pem_round_trips_signed_evidence_and_rejects_a_bare_payload() {
 
     let pem = signed.to_pem().unwrap();
     assert!(pem.starts_with("-----BEGIN EVIDENCE-----\n") && pem.ends_with("-----END EVIDENCE-----\n"), "{pem}");
-    assert_eq!(EvidenceFormat::encode_pem(&signed).unwrap(), pem);
     let back = SignedPkixEvidence::from_pem(&pem, None, None).unwrap();
     assert_eq!(back.encode().unwrap(), signed.encode().unwrap());
     assert!(matches!(
@@ -509,9 +508,8 @@ fn pem_round_trips_signed_evidence_and_rejects_a_bare_payload() {
 
     assert!(SignedPkixEvidence::from_pem(&pem.replace("EVIDENCE", "CERTIFICATE"), None, None).is_err());
 
-    // The unsigned payload has no PEM form, and inside a PEM block it is rejected.
-    assert!(matches!(EvidenceFormat::encode_pem(&from_json(json).unwrap()), Err(FormatError::InvalidEncoding(_))));
-    let bare = attest::codecs::pem::encode("EVIDENCE", &tbs_der).unwrap();
+    // Inside a PEM block, the unsigned payload is rejected. The library won't write one, so bc-rust does.
+    let bare = bouncycastle_pkix::pem::encode("EVIDENCE", &tbs_der).unwrap();
     assert!(matches!(
         decode_as(bare.as_bytes(), SupportedFormat::PkixAttest),
         Err(FormatError::InvalidEncoding(message)) if message.contains("unsigned")
@@ -537,7 +535,7 @@ fn pem_is_sniffed_when_signed_and_not_when_a_bare_payload() {
     assert!(matches!(decode_with_sniffer(pem.clone().into_bytes()), Some(AttestationData::SignedPkixEvidence(_))));
     assert!(Verifier::new(pem.into_bytes(), None).is_ok());
 
-    let bare = attest::codecs::pem::encode("EVIDENCE", &tbs_der).unwrap();
+    let bare = bouncycastle_pkix::pem::encode("EVIDENCE", &tbs_der).unwrap();
     assert!(decode_with_sniffer(bare.clone().into_bytes()).is_none());
     assert!(Verifier::new(bare.into_bytes(), None).is_err());
 }

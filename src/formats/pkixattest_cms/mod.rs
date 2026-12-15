@@ -23,7 +23,7 @@
 //!
 //! // The DER of the `PkixEvidence` that a `SignedData` would encapsulate.
 //! let payload = EvidenceFormat::encode(&builder)?;
-//! let decoded = <PkixEvidenceBuilder as EvidenceFormat>::decode(&payload)?;
+//! let decoded = PkixEvidenceBuilder::decode(&payload)?;
 //! assert_eq!(decoded.elements(), builder.elements());
 //! # Ok(())
 //! # }

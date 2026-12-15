@@ -6,8 +6,8 @@ use super::*;
 use crate::crypto::x509::{Certificate, create_csr, create_test_ca_certificate, issue_certificate, parse_certificates};
 use crate::codecs;
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-use bouncycastle_core::traits::SignaturePrivateKey;
-use bouncycastle_mldsa::{
+use bouncycastle_core::traits::PrivateKey;
+use bouncycastle_pqc::mldsa::{
     MLDSA44, MLDSA44_SK_LEN, MLDSA65, MLDSA65_SK_LEN, MLDSA87, MLDSA87_SK_LEN, MLDSATrait,
 };
 use der::Decode;
@@ -88,15 +88,15 @@ fn mldsa_expanded_key(algorithm: SigningAlg, seed: &[u8; 32]) -> Vec<u8> {
     match algorithm {
         SigningAlg::MlDsa44 => {
             let key = MLDSA44::keygen_from_seed(&seed).unwrap().1;
-            SignaturePrivateKey::<MLDSA44_SK_LEN>::encode(&key).to_vec()
+            PrivateKey::<MLDSA44_SK_LEN>::encode(&key).to_vec()
         }
         SigningAlg::MlDsa65 => {
             let key = MLDSA65::keygen_from_seed(&seed).unwrap().1;
-            SignaturePrivateKey::<MLDSA65_SK_LEN>::encode(&key).to_vec()
+            PrivateKey::<MLDSA65_SK_LEN>::encode(&key).to_vec()
         }
         SigningAlg::MlDsa87 => {
             let key = MLDSA87::keygen_from_seed(&seed).unwrap().1;
-            SignaturePrivateKey::<MLDSA87_SK_LEN>::encode(&key).to_vec()
+            PrivateKey::<MLDSA87_SK_LEN>::encode(&key).to_vec()
         }
         _ => unreachable!(),
     }

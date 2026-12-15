@@ -1,5 +1,6 @@
 use super::*;
 use crate::formats::pkixattest::{PkixAttestError, SignedPkixEvidence};
+use crate::formats::EvidenceFormat;
 use crate::formats::pkixattest::asn1;
 use crate::formats::pkixattest::oids;
 use rasn::prelude::{Any, Integer, ObjectIdentifier, Oid, Utf8String};
@@ -121,7 +122,7 @@ fn from_der_is_strict() {
         Integer::from(1),
         vec![asn1::ReportedElement::new(oid(&[1, 3, 6, 1, 4, 1, 99999, 1]), vec![claim(oid(&[1, 2, 3]), true)])],
     );
-    let result = <crate::formats::pkixattest::PkixEvidenceBuilder as crate::formats::EvidenceFormat>::decode(
+    let result = crate::formats::pkixattest::PkixEvidenceBuilder::decode(
         &rasn::der::encode(&tbs).unwrap(),
     );
     assert!(matches!(
@@ -168,7 +169,7 @@ fn the_choice_of_strictness_accepts_and_lists_unrecognized_items() {
         assert_eq!(parsed.unrecognized(), expected);
         assert_eq!(parsed.strictness(), strictness);
         assert_eq!(parsed.elements().len(), 2);
-        let via_trait = <SignedPkixEvidence<'static> as EvidenceFormat>::decode_with(&der, strictness).unwrap();
+        let via_trait = SignedPkixEvidence::decode_with(&der, strictness).unwrap();
         assert_eq!(via_trait.unrecognized(), expected);
     }
 

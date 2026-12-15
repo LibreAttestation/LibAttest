@@ -72,13 +72,6 @@ impl<'k> PkixEvidenceBuilder<'static, 'k> {
     pub fn new() -> PkixEvidenceBuilder<'static, 'k> {
         PkixEvidenceBuilder::new_with_types(None, None)
     }
-
-    /// Parses structured PkixAttest JSON using only the built-in element and claim types.
-    ///
-    /// To use customized registries, see [PkixEvidenceBuilder::from_json_with_types].
-    fn from_json(json: &str) -> Result<PkixEvidenceBuilder<'static, 'k>, FormatError> {
-        PkixEvidenceBuilder::from_json_with_types(json, None, None)
-    }
 }
 
 impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
@@ -929,7 +922,7 @@ impl<'a, 'k> formats::EvidenceFormat for PkixEvidenceBuilder<'a, 'k> {
     /// Parses structured PkixAttest JSON with the built-in types. See
     /// [`PkixEvidenceBuilder::from_json_with_types`] for the JSON form and for custom registries.
     fn from_json(json_blob: &str) -> Result<Self, FormatError> {
-        PkixEvidenceBuilder::from_json(json_blob)
+        PkixEvidenceBuilder::from_json_with_types(json_blob, None, None)
     }
 
     /// Renders the elements in the structured JSON form that `from_json` accepts.
@@ -1008,23 +1001,30 @@ impl<'a> formats::EvidenceFormat for SignedPkixEvidence<'a> {
         Ok(SignedPkixEvidence::encode(self)?)
     }
 
-    /// Decodes received canonical-DER `Evidence` using the built-in types. This is Strict. Decoding failures are
-    /// returned as [`FormatError::PkixAttestError`]; use [`SignedPkixEvidence::from_der`] for
-    /// custom registries.
+    /// Decodes received `Evidence` using the built-in types, from one PEM block labelled `EVIDENCE` when `data`
+    /// decodes as PEM (see `codecs::pem`), and otherwise from canonical DER. This is Strict. Decoding
+    /// failures are returned as [`FormatError::PkixAttestError`]; a PEM block with another label, or that holds an
+    /// unsigned payload, is [`FormatError::InvalidEncoding`]. Input that isn't valid PEM is decoded as DER, so a
+    /// damaged PEM block is reported as invalid DER. Use [`SignedPkixEvidence::from_der`] or
+    /// [`SignedPkixEvidence::from_pem`] for custom registries.
     fn decode(data: &[u8]) -> Result<Self, FormatError> {
-        Ok(SignedPkixEvidence::from_der(data, None, None)?)
+        decode_der_or_pem(
+            data,
+            |der| Ok(SignedPkixEvidence::from_der(der, None, None)?),
+            |der| PkixEvidenceBuilder::decode(der).is_ok(),
+        )
     }
 
-    /// Like `decode`, with the caller's choice of strictness; see `SignedPkixEvidence::from_der_with`.
+    /// Like `decode`, DER or PEM, with the caller's choice of strictness; see `SignedPkixEvidence::from_der_with`.
     #[cfg(feature = "allow_lenient_parsing")]
     fn decode_with(data: &[u8], strictness: Strictness) -> Result<Self, FormatError> {
-        Ok(SignedPkixEvidence::from_der_with(data, strictness, None, None)?)
+        decode_der_or_pem(
+            data,
+            |der| Ok(SignedPkixEvidence::from_der_with(der, strictness, None, None)?),
+            |der| PkixEvidenceBuilder::decode_with(der, strictness).is_ok(),
+        )
     }
 
-    /// The PEM form, labelled `EVIDENCE`; see [`SignedPkixEvidence::to_pem`].
-    fn encode_pem(&self) -> Result<String, FormatError> {
-        Ok(self.to_pem()?)
-    }
 
     fn x509_ak_extensions() -> ExtensionRequests {
         super::x509_extensions()
@@ -1033,6 +1033,36 @@ impl<'a> formats::EvidenceFormat for SignedPkixEvidence<'a> {
     fn format_metadata() -> FormatMetadata<'static> {
         PKIX_ATTEST_SIGNED_METADATA
     }
+}
+
+/// Decodes signed Evidence with `decode_signed`, from the DER inside `data` when it decodes as PEM, and otherwise
+/// from `data` itself. A PEM block must be labelled `EVIDENCE`, and holds signed Evidence only: when its content
+/// doesn't decode as signed Evidence but `is_payload` accepts it, the error says so. Shared by the Strict and
+/// choice-of-strictness decoders.
+fn decode_der_or_pem<T>(
+    data: &[u8],
+    decode_signed: impl Fn(&[u8]) -> Result<T, FormatError>,
+    is_payload: impl Fn(&[u8]) -> bool,
+) -> Result<T, FormatError> {
+    let Ok((label, der)) = codecs::pem::decode(data) else {
+        return decode_signed(data);
+    };
+    if label != formats::EVIDENCE_PEM_LABEL {
+        return Err(FormatError::InvalidEncoding(format!(
+            "PEM: the block is labelled {label}, expected {}",
+            formats::EVIDENCE_PEM_LABEL
+        )));
+    }
+    decode_signed(&der).map_err(|signed_error| {
+        if is_payload(&der) {
+            FormatError::InvalidEncoding(format!(
+                "the PEM block holds an unsigned payload; {} PEM holds signed Evidence",
+                formats::EVIDENCE_PEM_LABEL
+            ))
+        } else {
+            signed_error
+        }
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -1222,6 +1252,7 @@ mod tests {
     // Tests of the public API are in tests/test_pkix_evidence.rs. What is left here needs
     // crate-private access: `verify_signature_block` and `asn1::SignatureBlock::new`.
     use super::*;
+    use crate::formats::EvidenceFormat;
 
     fn signing_fixtures(dn: &str) -> (crate::crypto::SigningKey, crate::crypto::x509::Certificate) {
         use crate::crypto::x509::{create_test_ca_certificate, issue_certificate};

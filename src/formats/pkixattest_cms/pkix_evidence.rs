@@ -29,6 +29,12 @@ const PKIX_ATTEST_CMS_METADATA: FormatMetadata = FormatMetadata {
     pem_label: None,
 };
 
+/// The signed Evidence's metadata: the same format, with a PEM form.
+const PKIX_ATTEST_CMS_SIGNED_METADATA: FormatMetadata = FormatMetadata {
+    pem_label: Some(formats::EVIDENCE_PEM_LABEL),
+    ..PKIX_ATTEST_CMS_METADATA
+};
+
 /// The builder of the Evidence payload for the CMS-based PkixAttest format.
 ///
 /// `'a` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this
@@ -65,13 +71,6 @@ impl<'k> PkixEvidenceBuilder<'static, 'k> {
     /// To create an instance with customized Element and Claim registries, use [PkixEvidenceBuilder::new_with_types].
     pub fn new() -> PkixEvidenceBuilder<'static, 'k> {
         PkixEvidenceBuilder::new_with_types(None, None)
-    }
-
-    /// Parses structured PkixAttest JSON using only the built-in element and claim types.
-    ///
-    /// To use customized registries, see [PkixEvidenceBuilder::from_json_with_types].
-    fn from_json(json: &str) -> Result<PkixEvidenceBuilder<'static, 'k>, FormatError> {
-        PkixEvidenceBuilder::from_json_with_types(json, None, None)
     }
 }
 
@@ -355,6 +354,65 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     }
 }
 
+impl<'a, 'k> formats::EvidenceFormat for PkixEvidenceBuilder<'a, 'k> {
+    /// Parses structured PkixAttest JSON with the built-in types. See
+    /// [`PkixEvidenceBuilder::from_json_with_types`] for the JSON form and for custom registries.
+    fn from_json(json_blob: &str) -> Result<Self, FormatError> {
+        PkixEvidenceBuilder::from_json_with_types(json_blob, None, None)
+    }
+
+    /// Renders the elements in the structured JSON form that `from_json` accepts.
+    fn to_json(&self) -> Result<String, FormatError> {
+        let elements = super::json::render_structured(
+            self.elements.iter().map(|e| (&e.oid, e.claims.as_slice())),
+            self.known_element_types,
+            self.known_claim_types,
+        )?;
+        super::json::to_json_string(&elements)
+    }
+
+    /// DER of the unsigned `PkixEvidence` payload (see [`PkixEvidenceBuilder::to_payload_evidence`]),
+    /// which is what the CMS `SignedData` encapsulates.
+    fn encode(&self) -> Result<Vec<u8>, FormatError> {
+        codecs::der::encode(&self.to_payload_evidence()?).map_err(|_| PkixAttestError::payload_encoding().into())
+    }
+
+    /// Decodes canonical-DER `PkixEvidence` (with no trailing data) into a builder that uses the
+    /// built-in types. Elements and claims that are not in the registries are kept as-is.
+    fn decode(data: &[u8]) -> Result<Self, FormatError> {
+        if !is_canonical_der::<asn1::PkixEvidence>(data) {
+            return Err(FormatError::InvalidEncoding("PkixEvidence is not canonical DER".to_string()));
+        }
+        let payload = decode_der_exact::<asn1::PkixEvidence>(data)
+            .map_err(|_| FormatError::InvalidEncoding("PkixEvidence could not be decoded".to_string()))?;
+        payload.validate().map_err(PkixAttestError::profile_violation)?;
+
+        let mut builder = PkixEvidenceBuilder::new();
+        for reported in payload.reported_elements {
+            let mut element = Element::new(reported.element_type, builder.known_claim_types);
+            for claim in reported.claims {
+                element.add_claim(claim, false)?;
+            }
+            builder.add_element(element)?;
+        }
+        Ok(builder)
+    }
+
+    /// Stands in until this module gets its own Strict / Lenient decoding (Phase 1): every mode is `decode`.
+    #[cfg(feature = "allow_lenient_parsing")]
+    fn decode_with(data: &[u8], _strictness: formats::Strictness) -> Result<Self, FormatError> {
+        Self::decode(data)
+    }
+
+    fn x509_ak_extensions() -> ExtensionRequests {
+        super::x509_extensions()
+    }
+
+    fn format_metadata() -> FormatMetadata<'static> {
+        PKIX_ATTEST_CMS_METADATA
+    }
+}
+
 /// One Attestation Key that will sign the Evidence, and how it is identified. Register it with
 /// [`PkixEvidenceBuilder::add_signer`].
 ///
@@ -633,54 +691,46 @@ impl<'a> PkixEvidence<'a> {
     }
 }
 
-impl<'a, 'k> formats::EvidenceFormat for PkixEvidenceBuilder<'a, 'k> {
-    /// Parses structured PkixAttest JSON with the built-in types. See
-    /// [`PkixEvidenceBuilder::from_json_with_types`] for the JSON form and for custom registries.
-    fn from_json(json_blob: &str) -> Result<Self, FormatError> {
-        PkixEvidenceBuilder::from_json(json_blob)
+impl<'a> formats::EvidenceFormat for PkixEvidence<'a> {
+    /// Always an error: signed Evidence cannot be built from JSON. Build a [`PkixEvidenceBuilder`] from JSON and
+    /// sign it.
+    fn from_json(_json_blob: &str) -> Result<Self, FormatError> {
+        Err(FormatError::InvalidEncoding(
+            "signed Evidence cannot be built from JSON; build a PkixEvidenceBuilder from JSON and sign it".to_string(),
+        ))
     }
 
-    /// Renders the elements in the structured JSON form that `from_json` accepts.
+    /// Always an error for now: the JSON form of signed CMS Evidence comes with the format's integration.
+    // TODO: Phase 6 of the implementation plan gives signed CMS Evidence a JSON form.
     fn to_json(&self) -> Result<String, FormatError> {
-        let elements = super::json::render_structured(
-            self.elements.iter().map(|e| (&e.oid, e.claims.as_slice())),
-            self.known_element_types,
-            self.known_claim_types,
-        )?;
-        super::json::to_json_string(&elements)
+        Err(FormatError::InvalidEncoding("signed PkixAttestCms Evidence has no JSON form yet".to_string()))
     }
 
-    /// DER of the unsigned `PkixEvidence` payload (see [`PkixEvidenceBuilder::to_payload_evidence`]),
-    /// which is what the CMS `SignedData` encapsulates.
+    /// The DER of the complete Evidence; see [`PkixEvidence::to_der`]. For PEM, see [`PkixEvidence::to_pem`].
     fn encode(&self) -> Result<Vec<u8>, FormatError> {
-        codecs::der::encode(&self.to_payload_evidence()?).map_err(|_| PkixAttestError::payload_encoding().into())
+        Ok(self.to_der()?)
     }
 
-    /// Decodes canonical-DER `PkixEvidence` (with no trailing data) into a builder that uses the
-    /// built-in types. Elements and claims that are not in the registries are kept as-is.
+    /// Decodes received Evidence with the built-in types: from one PEM block labelled `EVIDENCE` when `data`
+    /// decodes as PEM, and otherwise from DER (see [`PkixEvidence::from_der`]). This is Strict. A PEM block with
+    /// another label, or that holds an unsigned payload, is [`FormatError::InvalidEncoding`]. Input that isn't
+    /// valid PEM is decoded as DER, so a damaged PEM block is reported as invalid DER.
     fn decode(data: &[u8]) -> Result<Self, FormatError> {
-        if !is_canonical_der::<asn1::PkixEvidence>(data) {
-            return Err(FormatError::InvalidEncoding("PkixEvidence is not canonical DER".to_string()));
-        }
-        let payload = decode_der_exact::<asn1::PkixEvidence>(data)
-            .map_err(|_| FormatError::InvalidEncoding("PkixEvidence could not be decoded".to_string()))?;
-        payload.validate().map_err(PkixAttestError::profile_violation)?;
-
-        let mut builder = PkixEvidenceBuilder::new();
-        for reported in payload.reported_elements {
-            let mut element = Element::new(reported.element_type, builder.known_claim_types);
-            for claim in reported.claims {
-                element.add_claim(claim, false)?;
-            }
-            builder.add_element(element)?;
-        }
-        Ok(builder)
+        decode_der_or_pem(
+            data,
+            |der| Ok(PkixEvidence::from_der(der, None, None)?),
+            |der| PkixEvidenceBuilder::decode(der).is_ok(),
+        )
     }
 
-    /// Stands in until this module gets its own Strict / Lenient decoding (Phase 1): every mode is `decode`.
+    /// Like `decode`, DER or PEM, with the caller's choice of strictness; see `PkixEvidence::from_der_with`.
     #[cfg(feature = "allow_lenient_parsing")]
-    fn decode_with(data: &[u8], _strictness: formats::Strictness) -> Result<Self, FormatError> {
-        <Self as formats::EvidenceFormat>::decode(data)
+    fn decode_with(data: &[u8], strictness: Strictness) -> Result<Self, FormatError> {
+        decode_der_or_pem(
+            data,
+            |der| Ok(PkixEvidence::from_der_with(der, strictness, None, None)?),
+            |der| PkixEvidenceBuilder::decode_with(der, strictness).is_ok(),
+        )
     }
 
     fn x509_ak_extensions() -> ExtensionRequests {
@@ -688,8 +738,38 @@ impl<'a, 'k> formats::EvidenceFormat for PkixEvidenceBuilder<'a, 'k> {
     }
 
     fn format_metadata() -> FormatMetadata<'static> {
-        PKIX_ATTEST_CMS_METADATA
+        PKIX_ATTEST_CMS_SIGNED_METADATA
     }
+}
+
+/// Decodes signed Evidence with `decode_signed`, from the DER inside `data` when it decodes as PEM, and otherwise
+/// from `data` itself. A PEM block must be labelled `EVIDENCE`, and holds signed Evidence only: when its content
+/// doesn't decode as signed Evidence but `is_payload` accepts it, the error says so. Shared by the Strict and
+/// choice-of-strictness decoders.
+fn decode_der_or_pem<T>(
+    data: &[u8],
+    decode_signed: impl Fn(&[u8]) -> Result<T, FormatError>,
+    is_payload: impl Fn(&[u8]) -> bool,
+) -> Result<T, FormatError> {
+    let Ok((label, der)) = codecs::pem::decode(data) else {
+        return decode_signed(data);
+    };
+    if label != formats::EVIDENCE_PEM_LABEL {
+        return Err(FormatError::InvalidEncoding(format!(
+            "PEM: the block is labelled {label}, expected {}",
+            formats::EVIDENCE_PEM_LABEL
+        )));
+    }
+    decode_signed(&der).map_err(|signed_error| {
+        if is_payload(&der) {
+            FormatError::InvalidEncoding(format!(
+                "the PEM block holds an unsigned payload; {} PEM holds signed Evidence",
+                formats::EVIDENCE_PEM_LABEL
+            ))
+        } else {
+            signed_error
+        }
+    })
 }
 
 #[derive(Clone, Debug)]

@@ -2,11 +2,12 @@
 
 use super::{CryptoError, Signer, SigningAlg};
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-use bouncycastle_core::signature_key::{SigningKey, VerifyingKey};
-use bouncycastle_core::traits::{SignaturePrivateKey, SignaturePublicKey};
+use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
+// Aliased: this module has a `PublicKey` of its own.
+use bouncycastle_core::traits::{PrivateKey as BcPrivateKey, PublicKey as BcPublicKey};
 use bouncycastle_rng::DefaultRNG;
 use bouncycastle_utils::ct;
-use bouncycastle_mldsa::{
+use bouncycastle_pqc::mldsa::{
     MLDSA_SEED_LEN, MLDSA44, MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65,
     MLDSA65_PK_LEN, MLDSA65_SK_LEN, MLDSA65PrivateKey, MLDSA65PublicKey, MLDSA87, MLDSA87_PK_LEN, MLDSA87_SK_LEN,
     MLDSA87PrivateKey, MLDSA87PublicKey, MLDSAPrivateKeyTrait, MLDSATrait,
@@ -33,7 +34,7 @@ pub(super) struct PublicKey(PublicInner);
 impl PublicKey {
     pub(super) fn from_bytes(algorithm: SigningAlg, bytes: &[u8]) -> Result<Self, CryptoError> {
         let invalid =
-            |error: bouncycastle_core::errors::SignatureError| CryptoError::InvalidPublicKey(format!("{error:?}"));
+            |error: bouncycastle_core::errors::KeyDecodingError| CryptoError::InvalidPublicKey(format!("{error:?}"));
         let inner = match algorithm {
             SigningAlg::MlDsa44 => {
                 if bytes.len() != MLDSA44_PK_LEN {
@@ -69,9 +70,9 @@ impl PublicKey {
 
     pub(super) fn verify(&self, message: &[u8], signature: &[u8]) -> Result<(), CryptoError> {
         let verified = match &self.0 {
-            PublicInner::MlDsa44(key) => key.verify(message, Some(&[]), signature),
-            PublicInner::MlDsa65(key) => key.verify(message, Some(&[]), signature),
-            PublicInner::MlDsa87(key) => key.verify(message, Some(&[]), signature),
+            PublicInner::MlDsa44(key) => key.verify(message, &[], signature),
+            PublicInner::MlDsa65(key) => key.verify(message, &[], signature),
+            PublicInner::MlDsa87(key) => key.verify(message, &[], signature),
         };
         verified.map_err(|_| CryptoError::InvalidSignature)
     }
@@ -179,9 +180,9 @@ impl Key {
 
     fn expanded_bytes(inner: &Inner) -> Vec<u8> {
         match inner {
-            Inner::MlDsa44(key) => SignaturePrivateKey::<MLDSA44_SK_LEN>::encode(key).to_vec(),
-            Inner::MlDsa65(key) => SignaturePrivateKey::<MLDSA65_SK_LEN>::encode(key).to_vec(),
-            Inner::MlDsa87(key) => SignaturePrivateKey::<MLDSA87_SK_LEN>::encode(key).to_vec(),
+            Inner::MlDsa44(key) => BcPrivateKey::<MLDSA44_SK_LEN>::encode(key).to_vec(),
+            Inner::MlDsa65(key) => BcPrivateKey::<MLDSA65_SK_LEN>::encode(key).to_vec(),
+            Inner::MlDsa87(key) => BcPrivateKey::<MLDSA87_SK_LEN>::encode(key).to_vec(),
         }
     }
 
@@ -213,13 +214,13 @@ impl Key {
         }
         match algorithm {
             SigningAlg::MlDsa44 => Ok(Inner::MlDsa44(
-                <MLDSA44PrivateKey as SignaturePrivateKey<MLDSA44_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
+                <MLDSA44PrivateKey as BcPrivateKey<MLDSA44_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
             )),
             SigningAlg::MlDsa65 => Ok(Inner::MlDsa65(
-                <MLDSA65PrivateKey as SignaturePrivateKey<MLDSA65_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
+                <MLDSA65PrivateKey as BcPrivateKey<MLDSA65_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
             )),
             SigningAlg::MlDsa87 => Ok(Inner::MlDsa87(
-                <MLDSA87PrivateKey as SignaturePrivateKey<MLDSA87_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
+                <MLDSA87PrivateKey as BcPrivateKey<MLDSA87_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
             )),
             _ => unreachable!(),
         }
@@ -283,13 +284,13 @@ impl Signer for Key {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let failure = |e: &dyn std::fmt::Debug| CryptoError::Signing(format!("{}: {e:?}", self.algorithm()));
         match &self.inner {
-            Inner::MlDsa44(key) => key.sign(&mut DefaultRNG::default(), message, Some(&[]))
+            Inner::MlDsa44(key) => key.sign(message, &[], &mut DefaultRNG::default())
                 .map(|s| s.to_vec())
                 .map_err(|e| failure(&e)),
-            Inner::MlDsa65(key) => key.sign(&mut DefaultRNG::default(), message, Some(&[]))
+            Inner::MlDsa65(key) => key.sign(message, &[], &mut DefaultRNG::default())
                 .map(|s| s.to_vec())
                 .map_err(|e| failure(&e)),
-            Inner::MlDsa87(key) => key.sign(&mut DefaultRNG::default(), message, Some(&[]))
+            Inner::MlDsa87(key) => key.sign(message, &[], &mut DefaultRNG::default())
                 .map(|s| s.to_vec())
                 .map_err(|e| failure(&e)),
         }

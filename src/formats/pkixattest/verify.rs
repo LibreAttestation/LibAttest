@@ -424,7 +424,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut builder = <PkixEvidenceBuilder<'static, '_> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
+        let mut builder = PkixEvidenceBuilder::from_json(r#"{"platform":{"vendor":"v"}}"#)
             .unwrap();
         let chain = if carry_intermediate { vec![intermediate.clone()] } else { Vec::new() };
         builder.add_signer(AkSigner::from_certificate(ak_cert.clone(), chain).with_key(&ak_key)).unwrap();

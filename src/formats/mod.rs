@@ -13,9 +13,10 @@
 //! `allow_lenient_parsing` feature.
 //!
 //! Signed Evidence also has a PEM form where its format defines one: a single block labelled
-//! [`EVIDENCE_PEM_LABEL`], written by [`EvidenceFormat::encode_pem`]. PEM is a transport encoding: the decoders
+//! [`EVIDENCE_PEM_LABEL`], written by the signed type's own `to_pem`. PEM is a transport encoding: the decoders
 //! that take input of any encoding ([`decode_as`], `format_sniffer::decode_with_sniffer` and
-//! [`Verifier::new`](crate::verifier::Verifier::new)) unwrap it first, when the input begins with `-----BEGIN `.
+//! [`Verifier::new`](crate::verifier::Verifier::new)) get it unwrapped by the format's own decoder, which tries PEM
+//! first and decodes the input as DER if it isn't PEM.
 //!
 //! ## Strictness
 //!
@@ -48,15 +49,9 @@ pub mod pkixattest_cms;
 pub mod plainjson;
 #[cfg(feature = "allow_lenient_parsing")]
 pub mod format_sniffer;
-#[cfg(feature = "allow_lenient_parsing")]
-mod lenient;
 mod errors;
 
 pub use errors::FormatError;
-#[cfg(feature = "allow_lenient_parsing")]
-pub use lenient::decode_as_with;
-#[cfg(feature = "allow_lenient_parsing")]
-pub(crate) use lenient::decode_signed_pkixattest_with;
 
 /// How much a decoder tolerates in its input. It is chosen per decode call; there is no `Default`, and no global
 /// setting.
@@ -83,13 +78,6 @@ pub enum Strictness {
 /// a PEM form; the unsigned payload has none.
 pub const EVIDENCE_PEM_LABEL: &str = "EVIDENCE";
 
-/// True if `input`, after any leading whitespace, starts with `-----BEGIN `: it is meant to be PEM, whether or not
-/// it is well formed. A caller that guesses the encoding uses this, so that a broken PEM file is reported as broken
-/// PEM, not as something else.
-pub fn is_pem(input: &[u8]) -> bool {
-    input.trim_ascii_start().starts_with(b"-----BEGIN ")
-}
-
 /// Unwraps one PEM block, which must be labelled [`EVIDENCE_PEM_LABEL`], to the DER it holds.
 pub fn unwrap_evidence_pem(input: &[u8]) -> Result<Vec<u8>, CodecError> {
     let (label, der) = crate::codecs::pem::decode(input)?;
@@ -99,51 +87,52 @@ pub fn unwrap_evidence_pem(input: &[u8]) -> Result<Vec<u8>, CodecError> {
     Ok(der)
 }
 
-/// Decodes signed `pkixattest` Evidence from DER, or from PEM when `bytes` begin with `-----BEGIN `.
-///
-/// PEM holds signed Evidence only, so a bare payload inside it is [`FormatError::InvalidEncoding`].
-pub(crate) fn decode_signed_pkixattest(bytes: &[u8]) -> Result<SignedPkixEvidence<'static>, FormatError> {
-    if !is_pem(bytes) {
-        return <SignedPkixEvidence<'static> as EvidenceFormat>::decode(bytes);
-    }
-    let der = unwrap_evidence_pem(bytes).map_err(|error| FormatError::InvalidEncoding(format!("PEM: {error}")))?;
-    <SignedPkixEvidence<'static> as EvidenceFormat>::decode(&der).map_err(|signed_error| {
-        if <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&der).is_ok() {
-            FormatError::InvalidEncoding(format!(
-                "the PEM block holds an unsigned payload; {EVIDENCE_PEM_LABEL} PEM holds signed Evidence"
-            ))
-        } else {
-            signed_error
-        }
-    })
-}
-
 /// Decodes `bytes` strictly as `format`; data in any other format is an error. Unrecognized elements and claims are
 /// an error too.
 ///
 /// `SupportedFormat::PkixAttest` covers both signed `Evidence` and unsigned `TbsEvidence`.
 ///
-/// Input that begins with `-----BEGIN ` is PEM, and is unwrapped first, whatever its content. Anything wrong
-/// with the PEM (including a block that holds unsigned `TbsEvidence`, or a format with no PEM form, such as plain
-/// JSON) is [`FormatError::InvalidEncoding`].
+/// Each format's decoder accepts whatever encodings that format has: signed `pkixattest` Evidence may be DER or PEM
+/// (see [`EvidenceFormat::decode`]), and an unsigned `TbsEvidence` is DER only.
 pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationData<'static>, FormatError> {
-    if is_pem(bytes) {
-        return match format {
-            SupportedFormat::PkixAttest => decode_signed_pkixattest(bytes).map(AttestationData::SignedPkixEvidence),
-            SupportedFormat::PlainJSON => Err(FormatError::InvalidEncoding("plain JSON has no PEM form".to_string())),
-        };
-    }
     match format {
         SupportedFormat::PlainJSON => {
-            <PlainJsonBlob as EvidenceFormat>::decode(bytes).map(AttestationData::PlainJSON)
+            PlainJsonBlob::decode(bytes).map(AttestationData::PlainJSON)
         }
-        SupportedFormat::PkixAttest => match <SignedPkixEvidence<'static> as EvidenceFormat>::decode(bytes) {
+        SupportedFormat::PkixAttest => match SignedPkixEvidence::decode(bytes) {
             Ok(evidence) => Ok(AttestationData::SignedPkixEvidence(evidence)),
             // Report the signed-evidence error: it is the primary form, and the more informative.
-            Err(signed_error) => <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(bytes)
+            Err(signed_error) => PkixEvidenceBuilder::decode(bytes)
                 .map(AttestationData::PkixEvidence)
                 .map_err(|_| signed_error),
         },
+    }
+}
+
+/// Like [`decode_as`](crate::formats::decode_as), with the caller's choice of [`Strictness`].
+///
+/// Only available with the `allow_lenient_parsing` feature.
+#[cfg(feature = "allow_lenient_parsing")]
+pub fn decode_as_with(
+    bytes: &[u8],
+    format: SupportedFormat,
+    strictness: Strictness,
+) -> Result<AttestationData<'static>, FormatError> {
+    match format {
+        SupportedFormat::PlainJSON => {
+            PlainJsonBlob::decode_with(bytes, strictness).map(AttestationData::PlainJSON)
+        }
+        SupportedFormat::PkixAttest => {
+            match SignedPkixEvidence::decode_with(bytes, strictness) {
+                Ok(evidence) => Ok(AttestationData::SignedPkixEvidence(evidence)),
+                // Report the signed-evidence error: it is the primary form, and the more informative.
+                Err(signed_error) => {
+                    PkixEvidenceBuilder::decode_with(bytes, strictness)
+                        .map(AttestationData::PkixEvidence)
+                        .map_err(|_| signed_error)
+                }
+            }
+        }
     }
 }
 
@@ -158,23 +147,19 @@ pub trait EvidenceFormat: Sized {
     /// Encode to this format's default wire encoding.
     ///
     /// May fail if the content cannot be represented (for example, PKIX evidence with no elements).
-    fn encode(&self) -> Result<Vec<u8>, FormatError>;
-
-    /// Encode as one PEM block labelled [`EVIDENCE_PEM_LABEL`], with the DER of [`EvidenceFormat::encode`] inside.
     ///
-    /// Only signed Evidence has a PEM form. The default, for everything else (plain JSON, an unsigned payload),
-    /// is [`FormatError::InvalidEncoding`].
-    fn encode_pem(&self) -> Result<String, FormatError> {
-        Err(FormatError::InvalidEncoding(format!(
-            "the {} format has no PEM form for this data; only signed Evidence does",
-            Self::format_metadata().name
-        )))
-    }
+    /// Some evidence formats may support alternate encodings, such as binary and PEM, which will be
+    /// exposed as intrinsic `encode_*` functions on the appropriate evidence format object.
+    fn encode(&self) -> Result<Vec<u8>, FormatError>;
 
     /// Decode from this format's default wire encoding; the inverse of [`EvidenceFormat::encode`].
     ///
+    /// `decode` may also accept (simple) alternate encodings, such as binary vs PEM, but this behaviour
+    /// will vary from one format to another. For finer control over the parsing behaviour, see
+    /// intrinsic functions on the appropriate evidence format object.
+    ///
     /// This is always Strict: data with elements or claims that the format's registries don't recognize is an
-    /// error.
+    /// error. For finer control over parser leniency, see `decode_with` (only available with the `allow_lenient_parsing` feature).
     fn decode(data: &[u8]) -> Result<Self, FormatError>;
 
     /// Like [`EvidenceFormat::decode`], with the caller's choice of [`Strictness`]. A format that has nothing to
@@ -184,7 +169,7 @@ pub trait EvidenceFormat: Sized {
     #[cfg(feature = "allow_lenient_parsing")]
     fn decode_with(data: &[u8], strictness: Strictness) -> Result<Self, FormatError>;
 
-    /// Any X.509 extensions that must be in a CSR for an AK certificate, if that certificate
+    /// Returns any X.509 extensions that must be in a CSR for an AK certificate, if that certificate
     /// is to be allowed to sign this evidence format.
     fn x509_ak_extensions() -> crate::crypto::ExtensionRequests;
 
@@ -215,9 +200,9 @@ impl<'a> AttestationData<'a> {
     /// Metadata describing the format of this data.
     pub fn format_metadata(&self) -> FormatMetadata<'static> {
         match self {
-            Self::PlainJSON(_) => <PlainJsonBlob as EvidenceFormat>::format_metadata(),
-            Self::PkixEvidence(_) => <PkixEvidenceBuilder<'a, 'a> as EvidenceFormat>::format_metadata(),
-            Self::SignedPkixEvidence(_) => <SignedPkixEvidence<'a> as EvidenceFormat>::format_metadata(),
+            Self::PlainJSON(_) => PlainJsonBlob::format_metadata(),
+            Self::PkixEvidence(_) => PkixEvidenceBuilder::format_metadata(),
+            Self::SignedPkixEvidence(_) => SignedPkixEvidence::format_metadata(),
         }
     }
 
@@ -292,10 +277,10 @@ mod tests {
 
     #[test]
     fn decode_as_accepts_only_the_requested_format() {
-        let builder = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json(JSON).unwrap();
+        let builder = PkixEvidenceBuilder::from_json(JSON).unwrap();
         let tbs_der = EvidenceFormat::encode(&builder).unwrap();
         let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let mut builder = <PkixEvidenceBuilder<'static, '_> as EvidenceFormat>::from_json(JSON).unwrap();
+        let mut builder = PkixEvidenceBuilder::from_json(JSON).unwrap();
         builder
             .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key_id(b"kid".to_vec()).with_key(&key))
             .unwrap();

@@ -2,8 +2,7 @@
 //! [`Strictness`], the format sniffer for `None`, and the report fields that say what was decoded how.
 
 use crate::formats::format_sniffer::decode_with_sniffer;
-use crate::formats::{decode_signed_pkixattest_with, AttestationData, FormatError, Strictness, SupportedFormat};
-
+use crate::formats::{AttestationData, EvidenceFormat, FormatError, Strictness, SupportedFormat};
 use super::attestation_results::SignatureReport;
 use super::{ParsedEvidence, VerificationReport, Verifier, VerifierError};
 
@@ -23,7 +22,9 @@ impl Verifier {
         if matches!(format, SupportedFormat::PlainJSON) {
             return Err(VerifierError::UnsupportedFormat);
         }
-        let parsed = decode_signed_pkixattest_with(&bytes, strictness).map_err(VerifierError::Decode)?;
+        // By its module path: `SignedPkixEvidence` alone is the `AttestationData` variant imported above.
+        let parsed = crate::formats::pkixattest::SignedPkixEvidence::decode_with(&bytes, strictness)
+            .map_err(VerifierError::Decode)?;
         Ok(Self::from_evidence(ParsedEvidence::PkixAttest(parsed)))
     }
 

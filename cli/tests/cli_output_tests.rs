@@ -1,6 +1,6 @@
 use attest::codecs::base64;
-use bouncycastle_core::traits::SignaturePrivateKey;
-use bouncycastle_mldsa::{MLDSA44, MLDSA44_SK_LEN, MLDSATrait};
+use bouncycastle_core::traits::PrivateKey;
+use bouncycastle_pqc::mldsa::{MLDSA44, MLDSA44_SK_LEN, MLDSATrait};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
@@ -187,7 +187,7 @@ fn missing_key_identifier_gives_descriptive_error() {
 fn legacy_raw_expanded_mldsa_key_is_rejected_without_changing_outputs() {
     let dir = temp_dir("legacy_mldsa");
     let (_, legacy_key) = MLDSA44::keygen(&mut bouncycastle_rng::DefaultRNG::default()).unwrap();
-    let legacy_key = SignaturePrivateKey::<MLDSA44_SK_LEN>::encode(&legacy_key);
+    let legacy_key = PrivateKey::<MLDSA44_SK_LEN>::encode(&legacy_key);
     std::fs::write(dir.join("legacy.priv"), legacy_key).unwrap();
     std::fs::write(dir.join("ca.priv"), b"existing private output").unwrap();
     std::fs::write(dir.join("ak.crt"), b"existing certificate output").unwrap();
@@ -594,7 +594,7 @@ fn api_encoded_tbs_evidence_round_trips_through_the_cli() {
     }"#;
 
     // Create an unsigned TbsEvidence through the library APIs.
-    let builder = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json(INPUT).unwrap();
+    let builder = PkixEvidenceBuilder::from_json(INPUT).unwrap();
     let tbs_der = EvidenceFormat::encode(&builder).unwrap();
     let expected_evidence: serde_json::Value = serde_json::from_str(&builder.to_json().unwrap()).unwrap();
 

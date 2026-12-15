@@ -213,7 +213,7 @@ fn load_signer<'k>(spec: &SignerSpec) -> Result<(attest::SigningKey, AkSigner<'k
 
 /// Signs with every signer. Each key file is read once, and every key is kept in memory until
 /// the Evidence is signed. Nothing is returned (and so nothing is written) unless every signer
-/// succeeds. The result is DER, or with `pem` the PEM text of [`EvidenceFormat::encode_pem`].
+/// succeeds. The result is DER, or with `pem` the PEM text of `SignedPkixEvidence::to_pem`.
 fn sign_pkix(attester: &mut Attester, opts: &SigningOptions, pem: bool) -> Result<Vec<u8>, String> {
     let specs = build_signers(&opts.opts)?;
     // Validate every key ID up front, before any key is loaded.
@@ -243,7 +243,7 @@ fn sign_pkix(attester: &mut Attester, opts: &SigningOptions, pem: bool) -> Resul
     SignedPkixEvidence::from_der(&der, None, None)
         .map_err(|e| format!("the Evidence that was just generated fails Strict decoding: {e}"))?;
     if pem {
-        return EvidenceFormat::encode_pem(&signed).map(String::into_bytes).map_err(|e| e.to_string());
+        return signed.to_pem().map(String::into_bytes).map_err(|e| e.to_string());
     }
     Ok(der)
 }

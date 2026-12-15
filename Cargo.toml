@@ -10,10 +10,10 @@ edition = "2024"
 rust-version = "1.88"
 
 [dependencies]
-bouncycastle-base64 = { path = "../../bouncycastle/bc-rust/crypto/base64" }
+# Base64 and hex are modules of bouncycastle-core, and ML-DSA of bouncycastle-pqc, since bc-rust 0.1.5.
 bouncycastle-core = { path = "../../bouncycastle/bc-rust/crypto/core" }
-bouncycastle-hex = { path = "../../bouncycastle/bc-rust/crypto/hex" }
-bouncycastle-mldsa = { path = "../../bouncycastle/bc-rust/crypto/mldsa" }
+bouncycastle-pkix = { path = "../../bouncycastle/bc-rust/pkix", default-features = false, features = ["alloc"] }
+bouncycastle-pqc = { path = "../../bouncycastle/bc-rust/crypto/pqc" }
 bouncycastle-rng = { path = "../../bouncycastle/bc-rust/crypto/rng" }
 bouncycastle-utils = { path = "../../bouncycastle/bc-rust/crypto/utils" }
 der = { version = "0.7.9", features = ["alloc", "pem"] }

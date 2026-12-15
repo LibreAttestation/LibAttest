@@ -1,12 +1,12 @@
-//! Base64, on `bouncycastle-base64`.
+//! Base64, on `bouncycastle-core`'s `base64`.
 
-use bouncycastle_base64::Base64Decoder;
+use bouncycastle_core::base64::{self, Base64Decoder};
 
 use super::CodecError;
 
 /// Encodes `data` as standard-alphabet Base64 with padding.
 pub fn encode(data: &[u8]) -> String {
-    bouncycastle_base64::encode(data)
+    base64::encode(data)
 }
 
 /// Decodes standard-alphabet Base64 that is padded exactly, has zero trailing bits, and has no whitespace.

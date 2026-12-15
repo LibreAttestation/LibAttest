@@ -7,9 +7,8 @@
 //!
 //! Every codec fails with [`CodecError`], a message. Input that isn't in the encoding at all is malformed input for
 //! that encoding and is reported the same way, and a decoder never returns `Ok` for input it didn't decode. Each
-//! caller maps [`CodecError`] into its own error type. A caller that guesses the encoding decides which decoder to try
-//! from the input itself, for example a leading `-----BEGIN ` for PEM, so that a broken PEM file is reported as
-//! broken PEM, not as "not DER".
+//! caller maps [`CodecError`] into its own error type. A caller that guesses the encoding tries the decoders in turn, for
+//! example PEM first and then DER.
 
 // TODO: `codecs` may inherit the library-wide `allow_lenient_parsing` feature to offer lenient modes of the
 //      underlying parsing libraries (BER instead of DER, unpadded Base64, ...). Those would follow the pattern of

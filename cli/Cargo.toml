@@ -21,5 +21,5 @@ chrono = "0.4.42"
 
 [dev-dependencies]
 bouncycastle-core = { path = "../../../bouncycastle/bc-rust/crypto/core" }
-bouncycastle-mldsa = { path = "../../../bouncycastle/bc-rust/crypto/mldsa" }
+bouncycastle-pqc = { path = "../../../bouncycastle/bc-rust/crypto/pqc" }
 bouncycastle-rng = { path = "../../../bouncycastle/bc-rust/crypto/rng" }

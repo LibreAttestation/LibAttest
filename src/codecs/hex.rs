@@ -4,7 +4,7 @@ use super::CodecError;
 
 /// Encodes `data` as lowercase hexadecimal.
 pub fn encode(data: &[u8]) -> String {
-    bouncycastle_hex::encode(data)
+    bouncycastle_core::hex::encode(data)
 }
 
 /// Decodes hexadecimal: an even number of digits `0-9a-fA-F`, and nothing else.
@@ -12,7 +12,7 @@ pub fn encode(data: &[u8]) -> String {
 /// `bouncycastle-hex` also skips whitespace, NUL bytes and `\x` prefixes; those are rejected here, because
 /// input that is not canonical hex was not decoded. The empty string decodes to no bytes.
 pub fn decode(text: &str) -> Result<Vec<u8>, CodecError> {
-    bouncycastle_hex::decode(text).map_err(|error| CodecError(format!("invalid hexadecimal: {error:?}")))
+    bouncycastle_core::hex::decode(text).map_err(|error| CodecError(format!("invalid hexadecimal: {error:?}")))
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use crate::formats::pkixattest::known_claims::{KnownClaimTypes, BUILTIN_CLAIM_TY
 use crate::formats::pkixattest::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
 use crate::formats::pkixattest::parser::{unrecognized_items, UnrecognizedItem};
 use crate::formats::pkixattest::PkixAttestError;
-use crate::formats::{FormatError, Strictness};
+use crate::formats::{EvidenceFormat, FormatError, Strictness};
 
 use super::{decode_tbs, PkixEvidenceBuilder, SignedPkixEvidence};
 
@@ -78,7 +78,7 @@ impl PkixEvidenceBuilder<'_, '_> {
     /// is `decode`, and the other modes keep elements and claims that are not in the built-in registries as-is.
     pub(super) fn decode_tbs_with(data: &[u8], strictness: Strictness) -> Result<Self, FormatError> {
         match strictness {
-            Strictness::Strict => <Self as crate::formats::EvidenceFormat>::decode(data),
+            Strictness::Strict => Self::decode(data),
             Strictness::StrictIgnoreUnrecognized | Strictness::Lenient => {
                 Self::from_checked_tbs(decode_tbs(data)?)
             }

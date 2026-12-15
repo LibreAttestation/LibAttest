@@ -122,14 +122,14 @@ fn test_from_json_is_strict() {
 fn evidence_format_json_round_trip() {
     let json = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"1","key_extractable":false},{"key_identifier":"2"}]}"#;
 
-    let builder = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json(json).unwrap();
+    let builder = PkixEvidenceBuilder::from_json(json).unwrap();
     let out = builder.to_json().unwrap();
     let a: serde_json::Value = serde_json::from_str(json).unwrap();
     let b: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(a, b);
 
-    assert!(!<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::x509_ak_extensions().extended_key_usage.is_empty());
-    assert!(<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::from_json("{\"bogus\":{}}").is_err());
+    assert!(!PkixEvidenceBuilder::x509_ak_extensions().extended_key_usage.is_empty());
+    assert!(PkixEvidenceBuilder::from_json("{\"bogus\":{}}").is_err());
 }
 
 #[test]
@@ -299,12 +299,12 @@ fn evidence_format_encode_decode_round_trips() {
     let builder = from_json(json).unwrap();
     let payload_der = EvidenceFormat::encode(&builder).unwrap();
     assert_eq!(payload_der, rasn::der::encode(&builder.to_payload_evidence().unwrap()).unwrap());
-    let decoded = <PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&payload_der).unwrap();
+    let decoded = PkixEvidenceBuilder::decode(&payload_der).unwrap();
     assert_eq!(decoded.elements(), builder.elements());
-    assert!(<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&payload_der[..payload_der.len() - 1]).is_err());
+    assert!(PkixEvidenceBuilder::decode(&payload_der[..payload_der.len() - 1]).is_err());
     let mut trailing = payload_der.clone();
     trailing.push(0);
-    assert!(<PkixEvidenceBuilder<'static, 'static> as EvidenceFormat>::decode(&trailing).is_err());
+    assert!(PkixEvidenceBuilder::decode(&trailing).is_err());
     // Empty evidence can't be encoded.
     assert!(EvidenceFormat::encode(&PkixEvidenceBuilder::new()).is_err());
 }

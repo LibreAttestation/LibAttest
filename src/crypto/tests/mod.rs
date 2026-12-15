@@ -106,9 +106,9 @@ fn mldsa_pkcs8(algorithm: SigningAlg, private_key: &[u8]) -> Vec<u8> {
 /// Verifies with an independent implementation (not our own `PublicKey::verify`).
 fn verify_signature(algorithm: SigningAlg, spki_der: &[u8], message: &[u8], signature: &[u8]) {
     if let SigningAlg::RsaPss(_) = algorithm {
-        let public_key = rsa::RsaPublicKey::from_public_key_der(spki_der).unwrap();
-        let verifier = rsa::pss::VerifyingKey::<sha2::Sha256>::new_with_salt_len(public_key, 32);
-        verifier.verify(message, &rsa::pss::Signature::try_from(signature).unwrap()).unwrap();
+        let public_key = ::rsa::RsaPublicKey::from_public_key_der(spki_der).unwrap();
+        let verifier = ::rsa::pss::VerifyingKey::<sha2::Sha256>::new_with_salt_len(public_key, 32);
+        verifier.verify(message, &::rsa::pss::Signature::try_from(signature).unwrap()).unwrap();
         return;
     }
 

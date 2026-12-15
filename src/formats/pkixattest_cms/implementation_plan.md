@@ -1010,7 +1010,7 @@ Each phase ends with `cargo test` green and is a separate commit. Keep commit me
 ### Phase 2: Generation (signing)
 
 1. **Crypto layer** (shared crate code, not part of either format module).
-   - Promote `crypto::verify::DigestAlgorithm` to a `pub(crate)` digest API: `digest(alg, data)`, its
+   - Promote `crypto::verify_signature::DigestAlgorithm` to a `pub(crate)` digest API: `digest(alg, data)`, its
      `AlgorithmIdentifier` DER, and `from_oid`.
    - `crypto::x509::Certificate` already has `pub(crate)` issuer and serial-number DER accessors (Phase 1) and
      `subject_key_identifier()`.
@@ -1544,7 +1544,7 @@ In `pkixattest`, `ProfileViolation` covers the pre-CMS draft's MUSTs (today's `V
 | `src/formats/format_sniffer.rs` | whole module gated behind `allow_lenient_parsing`, `decode_as` moved out (Phase 0.9); try CMS first; unwrap PEM before sniffing |
 | `src/formats/pkixattest/*` | `ParseError` merged into a simplified `PkixAttestError`, and `elements()` replacing `tbs()` (Phase 0.1); `to_pem` / `from_pem` and `encode_pem` (Phase 0.7); `Strictness` decode option (Phase 0.9); uses the shared `KeyIdResolver` (Phase 0.1) |
 | `src/crypto/key_resolver.rs` (new) | `KeyIdResolver` and `ResolvedKey`, moved from `pkixattest` (Phase 0.1); `PinnedKeyResolver` (Phase 3) |
-| `src/crypto/verify.rs`, `src/crypto/mod.rs` | `pub(crate)` digest API (`DigestAlgorithm`, `digest()`, its `AlgorithmIdentifier`, `from_oid`) |
+| `src/crypto/verify_signature.rs`, `src/crypto/mod.rs` | `pub(crate)` digest API (`DigestAlgorithm`, `digest()`, its `AlgorithmIdentifier`, `from_oid`) |
 | `src/crypto/x509.rs` | `pub(crate)` issuer / serial / SKI-value accessors |
 | `src/crypto/path/mod.rs` | `required_leaf_eku: None` for countersigners, if needed |
 | `src/attester/mod.rs`, `src/attester/tests/mod.rs` | follow the simplified error variants (Phase 0.1); `pkix_cms_builder()`, the CMS counterpart of `pkix_builder()` (Phase 2.4) |

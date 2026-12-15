@@ -1,3 +1,7 @@
+//! Signature verification: [`PublicKey`] parses a DER `SubjectPublicKeyInfo` and verifies a signature over a message,
+//! given the signature's DER `AlgorithmIdentifier` (ML-DSA, ECDSA or RSA-PSS). It checks that the algorithm matches
+//! the key, and dispatches to the backend that implements it.
+
 use rasn::prelude::{Any as RasnAny, Integer, ObjectIdentifier};
 use rasn::{AsnType, Decode as RasnDecode, Decoder, Encode as RasnEncode, Encoder};
 use spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned};
@@ -51,7 +55,8 @@ struct RsaPssParameters {
 
 enum PublicKeyBackend {
     MlDsa(super::mldsa::PublicKey),
-    RustCrypto(super::rustcrypto::PublicKey),
+    Rsa(super::rsa::PublicKey),
+    Ecdsa(super::ecdsa::PublicKey),
 }
 
 /// A backend-independent public key for verifying supported signature algorithms.
@@ -91,9 +96,8 @@ impl PublicKey {
                 })?;
                 PublicKeyBackend::MlDsa(super::mldsa::PublicKey::from_bytes(algorithm, bytes)?)
             }
-            SigningAlg::RsaPss(_) | SigningAlg::Ecdsa(_) => {
-                PublicKeyBackend::RustCrypto(super::rustcrypto::PublicKey::from_spki_der(algorithm, der)?)
-            }
+            SigningAlg::RsaPss(_) => PublicKeyBackend::Rsa(super::rsa::PublicKey::from_spki_der(der)?),
+            SigningAlg::Ecdsa(_) => PublicKeyBackend::Ecdsa(super::ecdsa::PublicKey::from_spki_der(algorithm, der)?),
         };
         Ok(Self {
             algorithm,
@@ -156,7 +160,7 @@ impl PublicKey {
         }
         match &self.backend {
             PublicKeyBackend::MlDsa(key) => key.verify(message, signature),
-            PublicKeyBackend::RustCrypto(_) => Err(CryptoError::SignatureAlgorithmKeyMismatch),
+            PublicKeyBackend::Rsa(_) | PublicKeyBackend::Ecdsa(_) => Err(CryptoError::SignatureAlgorithmKeyMismatch),
         }
     }
 
@@ -177,8 +181,8 @@ impl PublicKey {
             .map_err(|error| CryptoError::InvalidAlgorithmParameters(error.to_string()))?;
         let (digest, salt_len) = parse_rsa_pss_parameters(&parameters_der)?;
         match &self.backend {
-            PublicKeyBackend::RustCrypto(key) => key.verify_rsa_pss(digest, salt_len, message, signature),
-            PublicKeyBackend::MlDsa(_) => Err(CryptoError::SignatureAlgorithmKeyMismatch),
+            PublicKeyBackend::Rsa(key) => key.verify_pss(digest, salt_len, message, signature),
+            PublicKeyBackend::MlDsa(_) | PublicKeyBackend::Ecdsa(_) => Err(CryptoError::SignatureAlgorithmKeyMismatch),
         }
     }
 
@@ -204,8 +208,8 @@ impl PublicKey {
             return Err(CryptoError::SignatureAlgorithmKeyMismatch);
         }
         match &self.backend {
-            PublicKeyBackend::RustCrypto(key) => key.verify_ecdsa(digest, message, signature),
-            PublicKeyBackend::MlDsa(_) => Err(CryptoError::SignatureAlgorithmKeyMismatch),
+            PublicKeyBackend::Ecdsa(key) => key.verify(digest, message, signature),
+            PublicKeyBackend::MlDsa(_) | PublicKeyBackend::Rsa(_) => Err(CryptoError::SignatureAlgorithmKeyMismatch),
         }
     }
 }

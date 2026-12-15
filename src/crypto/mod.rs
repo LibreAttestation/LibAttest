@@ -10,13 +10,14 @@
 //! declare the extensions they need as plain data ([`ExtensionRequests`]) and consume the DER
 //! produced here.
 
+mod ecdsa;
 pub mod key_resolver;
 mod mldsa;
 pub mod path;
-mod rustcrypto;
-mod verify;
+mod rsa;
+mod verify_signature;
 pub mod x509;
-pub use verify::PublicKey;
+pub use verify_signature::PublicKey;
 
 use std::fmt;
 
@@ -212,7 +213,8 @@ impl std::error::Error for CryptoError {}
 
 enum KeyBackend {
     MlDsa(mldsa::Key),
-    RustCrypto(rustcrypto::Key),
+    Rsa(rsa::Key),
+    Ecdsa(ecdsa::Key),
 }
 
 /// An opaque private signing key. Concrete backend key types never leave `src/crypto`.
@@ -228,9 +230,8 @@ impl SigningKey {
             SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
                 KeyBackend::MlDsa(mldsa::Key::generate(algorithm)?)
             }
-            SigningAlg::RsaPss(_) | SigningAlg::Ecdsa(_) => {
-                KeyBackend::RustCrypto(rustcrypto::Key::generate(algorithm)?)
-            }
+            SigningAlg::RsaPss(_) => KeyBackend::Rsa(rsa::Key::generate(algorithm)?),
+            SigningAlg::Ecdsa(_) => KeyBackend::Ecdsa(ecdsa::Key::generate(algorithm)?),
         };
         Ok(Self(backend))
     }
@@ -244,9 +245,8 @@ impl SigningKey {
             SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
                 KeyBackend::MlDsa(mldsa::Key::import(algorithm, key)?)
             }
-            SigningAlg::RsaPss(_) | SigningAlg::Ecdsa(_) => {
-                KeyBackend::RustCrypto(rustcrypto::Key::import(algorithm, key)?)
-            }
+            SigningAlg::RsaPss(_) => KeyBackend::Rsa(rsa::Key::import(algorithm, key)?),
+            SigningAlg::Ecdsa(_) => KeyBackend::Ecdsa(ecdsa::Key::import(algorithm, key)?),
         };
         Ok(Self(backend))
     }
@@ -260,7 +260,8 @@ impl SigningKey {
     pub fn export_private_key(&self) -> Result<Vec<u8>, CryptoError> {
         match &self.0 {
             KeyBackend::MlDsa(key) => key.export_private_key(),
-            KeyBackend::RustCrypto(key) => key.export_private_key(),
+            KeyBackend::Rsa(key) => key.export_private_key(),
+            KeyBackend::Ecdsa(key) => key.export_private_key(),
         }
     }
 }
@@ -269,28 +270,32 @@ impl Signer for SigningKey {
     fn algorithm(&self) -> SigningAlg {
         match &self.0 {
             KeyBackend::MlDsa(key) => key.algorithm(),
-            KeyBackend::RustCrypto(key) => key.algorithm(),
+            KeyBackend::Rsa(key) => key.algorithm(),
+            KeyBackend::Ecdsa(key) => key.algorithm(),
         }
     }
 
     fn algorithm_identifier_der(&self) -> Vec<u8> {
         match &self.0 {
             KeyBackend::MlDsa(key) => key.algorithm_identifier_der(),
-            KeyBackend::RustCrypto(key) => key.algorithm_identifier_der(),
+            KeyBackend::Rsa(key) => key.algorithm_identifier_der(),
+            KeyBackend::Ecdsa(key) => key.algorithm_identifier_der(),
         }
     }
 
     fn subject_public_key_info_der(&self) -> Result<Vec<u8>, CryptoError> {
         match &self.0 {
             KeyBackend::MlDsa(key) => key.subject_public_key_info_der(),
-            KeyBackend::RustCrypto(key) => key.subject_public_key_info_der(),
+            KeyBackend::Rsa(key) => key.subject_public_key_info_der(),
+            KeyBackend::Ecdsa(key) => key.subject_public_key_info_der(),
         }
     }
 
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CryptoError> {
         match &self.0 {
             KeyBackend::MlDsa(key) => key.sign(message),
-            KeyBackend::RustCrypto(key) => key.sign(message),
+            KeyBackend::Rsa(key) => key.sign(message),
+            KeyBackend::Ecdsa(key) => key.sign(message),
         }
     }
 }

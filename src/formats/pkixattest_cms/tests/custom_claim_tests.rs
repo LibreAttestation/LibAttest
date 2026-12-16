@@ -8,15 +8,26 @@ use attest::crypto::{SigningAlg, SigningKey};
 use attest::formats::pkixattest_cms::known_claims::ClaimConfig;
 use attest::formats::pkixattest_cms::oids;
 use attest::formats::pkixattest_cms::{
-    ClaimValueType, ElementConfig, KnownClaimTypes, KnownElementTypes, PkixAttestError, PkixEvidenceBuilder, AkSigner,
+    ClaimValueType, ElementConfig, EvidenceValidationError as Invalid, KnownClaimTypes, KnownElementTypes, PkixAttestError,
+    PkixEvidenceBuilder, AkSigner,
 };
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::Signer;
 use rasn::prelude::{ObjectIdentifier, Oid};
 
-/// The error is an `InvalidInput` whose message contains `expected`.
-fn assert_invalid_input<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: &str) {
-    assert!(matches!(&result, Err(PkixAttestError::InvalidInput(message)) if message.contains(expected)), "{result:?}");
+/// The error is `InvalidEvidence(expected)`.
+fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: Invalid) {
+    assert_eq!(result.unwrap_err(), PkixAttestError::InvalidEvidence(expected));
+}
+
+/// The error is `UnknownType`, naming `what`.
+fn assert_unknown<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, what: &str) {
+    assert_eq!(result.unwrap_err(), PkixAttestError::UnknownType(what.to_string()));
+}
+
+/// The error is a `RegistryConflict` whose message contains `expected`.
+fn assert_registry_conflict<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: &str) {
+    assert!(matches!(&result, Err(PkixAttestError::RegistryConflict(message)) if message.contains(expected)), "{result:?}");
 }
 
 fn oid(arcs: &[u32]) -> ObjectIdentifier {
@@ -80,11 +91,11 @@ fn a_registry_started_empty_knows_only_what_was_added() {
 fn a_claim_whose_name_collides_is_rejected_and_the_registry_is_unchanged() {
     let (_, mut claims) = from_scratch();
     // The same name, a different OID.
-    assert_invalid_input(claims.add(ClaimConfig::new("serial", device_claim(9), device(), ClaimValueType::Bool, false)), "claim name conflicts");
+    assert_registry_conflict(claims.add(ClaimConfig::new("serial", device_claim(9), device(), ClaimValueType::Bool, false)), "claim name conflicts");
     // A new claim whose alternate name is an existing claim's name.
     let mut with_alias = ClaimConfig::new("tag", device_claim(10), device(), ClaimValueType::Bool, false);
     with_alias.alt_names = vec!["battery".to_string()];
-    assert_invalid_input(claims.add(with_alias), "claim name conflicts");
+    assert_registry_conflict(claims.add(with_alias), "claim name conflicts");
 
     assert!(claims.get_by_oid(&device_claim(9)).is_none());
     assert!(claims.get_by_oid(&device_claim(10)).is_none());
@@ -110,7 +121,7 @@ fn adding_a_claim_with_an_existing_oid_replaces_its_config() {
 
     let mut strict = PkixEvidenceBuilder::new();
     strict.add_claim_by_name("vendor".into(), Some(s("A"))).unwrap();
-    assert_invalid_input(strict.add_claim_by_name("vendor".into(), Some(s("B"))), "duplicates are not allowed");
+    assert_invalid(strict.add_claim_by_name("vendor".into(), Some(s("B"))), Invalid::DuplicateClaim);
 
     vendor.allow_duplicates = true;
     claims.add(vendor).unwrap();
@@ -127,7 +138,7 @@ fn an_element_type_whose_name_collides_is_rejected_and_the_registry_is_unchanged
 
     // The name "platform" with an OID of its own.
     let other = oid(&[1, 3, 6, 1, 4, 1, 99999, 2]);
-    assert_invalid_input(elements.add(ElementConfig::new("platform", other.clone(), false)), "element name conflicts");
+    assert_registry_conflict(elements.add(ElementConfig::new("platform", other.clone(), false)), "element name conflicts");
     assert!(elements.get_by_oid(&other).is_none());
     assert_eq!(elements.get_by_name("platform").unwrap().oid, platform);
 
@@ -189,11 +200,8 @@ fn evidence_is_built_and_encoded_with_a_registry_started_empty() {
 fn builtin_types_are_not_available_in_a_registry_started_empty() {
     let (elements, claims) = from_scratch();
     let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
-    assert!(matches!(
-        builder.add_claim_by_name("vendor".into(), Some(s("Acme"))),
-        Err(PkixAttestError::ClaimTypeUnknown(message)) if message.contains("claim type is not known")
-    ));
-    assert_invalid_input(builder.add_element_with_claims("platform", vec![("serial".into(), s("x"))]), "element type is not known");
+    assert_unknown(builder.add_claim_by_name("vendor".into(), Some(s("Acme"))), "claim \"vendor\"");
+    assert_unknown(builder.add_element_with_claims("platform", vec![("serial".into(), s("x"))]), "element \"platform\"");
     assert!(
         PkixEvidenceBuilder::from_json_with_types(r#"{"platform":{"vendor":"Acme"}}"#, Some(&elements), Some(&claims))
             .is_err()
@@ -238,7 +246,7 @@ fn a_custom_element_type_is_built_through_the_api() {
     builder.add_element_with_claims("device", vec![("serial".into(), s("A1"))]).unwrap();
     assert_eq!(builder.elements().len(), 1);
     // The element type does not allow duplicates.
-    assert_invalid_input(builder.add_element_with_claims("device", vec![("serial".into(), s("A2"))]), "duplicates are not allowed");
+    assert_invalid(builder.add_element_with_claims("device", vec![("serial".into(), s("A2"))]), Invalid::DuplicateElement);
 }
 
 #[test]
@@ -263,7 +271,7 @@ fn a_custom_claim_can_hold_an_oid() {
     builder.add_claim_by_name("class".into(), Some(s("1.2.3.4"))).unwrap();
     let rendered = json_value(&EvidenceFormat::to_json(&builder).unwrap());
     assert_eq!(rendered["device"]["class"], "1.2.3.4");
-    assert_invalid_input(builder.add_claim_by_name("class".into(), Some(s("not an oid"))), "claim value is not valid");
+    assert_invalid(builder.add_claim_by_name("class".into(), Some(s("not an oid"))), Invalid::InvalidClaimValue);
 }
 
 #[test]
@@ -275,5 +283,5 @@ fn a_claim_for_an_unregistered_element_type_fails_only_when_used() {
         .add(ClaimConfig::new("orphan", oid(&[1, 3, 6, 1, 4, 1, 99999, 3, 1]), orphan_element, ClaimValueType::Bool, false))
         .unwrap();
     let mut builder = PkixEvidenceBuilder::new_with_types(None, Some(&claims));
-    assert_invalid_input(builder.add_claim_by_name("orphan".into(), Some(ClaimValue::Bool(true))), "element type is not known");
+    assert_unknown(builder.add_claim_by_name("orphan".into(), Some(ClaimValue::Bool(true))), "element 1.3.6.1.4.1.99999.3");
 }

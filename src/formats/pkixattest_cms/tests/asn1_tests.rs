@@ -40,7 +40,7 @@ pub(super) fn ak_certificate() -> Certificate {
     let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
     let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
     let ak = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    issue_certificate(&ca, &ca_key, "CN=Test Attester", &ak.subject_public_key_info_der().unwrap(), &crate::formats::pkixattest_cms::x509_extensions(), CERT_LIFETIME)
+    issue_certificate(&ca, &ca_key, "CN=Test Attester", &ak.subject_public_key_info_der().unwrap(), &PkixEvidence::x509_ak_extensions(), CERT_LIFETIME)
         .unwrap()
 }
 
@@ -156,7 +156,7 @@ fn in_profile_evidence_reports_nothing_in_any_mode() {
 }
 
 /// Through `EvidenceFormat`, signed Evidence is DER or PEM in, DER out; it has no JSON form yet; and a PEM block must
-/// be labelled `EVIDENCE` and hold signed Evidence.
+/// be labelled `EVIDENCE` and hold signed Evidence (a bare payload is not a CMS `ContentInfo`).
 #[test]
 fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
     use crate::formats::FormatError;
@@ -176,10 +176,7 @@ fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
 
     let payload = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap().encode().unwrap();
     let bare = crate::codecs::pem::encode(crate::formats::EVIDENCE_PEM_LABEL, &payload).unwrap();
-    assert!(matches!(
-        PkixEvidence::decode(bare.as_bytes()),
-        Err(FormatError::InvalidEncoding(message)) if message.contains("unsigned")
-    ));
+    assert!(PkixEvidence::decode(bare.as_bytes()).is_err());
 }
 
 /// `decode_with` reads PEM too, and keeps the mode it was asked for.

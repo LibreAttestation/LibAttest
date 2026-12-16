@@ -5,7 +5,7 @@
 //! verification tests come with those features (Phases 2 and 3).
 
 use attest::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate};
-use attest::formats::pkixattest_cms::{x509_extensions, AkSigner, PkixAttestError, PkixEvidenceBuilder};
+use attest::formats::pkixattest_cms::{AkSigner, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidenceBuilder};
 use attest::formats::pkixattest_cms::oids;
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::{Signer, SigningAlg, SigningKey};
@@ -19,16 +19,21 @@ fn from_json<'k>(json: &str) -> Result<PkixEvidenceBuilder<'static, 'k>, FormatE
     PkixEvidenceBuilder::from_json_with_types(json, None, None)
 }
 
-/// The error is an `InvalidInput` whose message contains `expected`.
-fn assert_invalid_input<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: &str) {
-    assert!(matches!(&result, Err(PkixAttestError::InvalidInput(message)) if message.contains(expected)), "{result:?}");
+/// The error is `InvalidEvidence(expected)`.
+fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: Invalid) {
+    assert_eq!(result.unwrap_err(), PkixAttestError::InvalidEvidence(expected));
+}
+
+/// The error is `UnknownType`, naming `what`.
+fn assert_unknown<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, what: &str) {
+    assert_eq!(result.unwrap_err(), PkixAttestError::UnknownType(what.to_string()));
 }
 
 fn signing_fixtures(dn: &str) -> (SigningKey, Certificate) {
     let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
     let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let cert = issue_certificate(&ca, &ca_key, dn, &key.subject_public_key_info_der().unwrap(), &x509_extensions(), CERT_LIFETIME)
+    let cert = issue_certificate(&ca, &ca_key, dn, &key.subject_public_key_info_der().unwrap(), &PkixEvidenceBuilder::x509_ak_extensions(), CERT_LIFETIME)
         .unwrap();
     (key, cert)
 }
@@ -67,7 +72,7 @@ fn test_reject_duplicate_claim() {
     let res1 = pkix.add_claim_by_name("key_extractable".to_string(), Some(ClaimValue::Bool(false)));
     assert!(res1.is_ok());
     let res2 = pkix.add_claim_by_name("key_extractable".to_string(), Some(ClaimValue::Bool(true)));
-    assert_invalid_input(res2, "duplicates are not allowed");
+    assert_invalid(res2, Invalid::DuplicateClaim);
     assert_eq!(pkix.elements().len(), 1);
     assert_eq!(pkix.elements()[0].claims().len(), 1);
 }
@@ -76,7 +81,7 @@ fn test_reject_duplicate_claim() {
 fn test_add_claim_unknown_name() {
     let mut pkix = PkixEvidenceBuilder::new();
     let res = pkix.add_claim_by_name("nonexistent_claim".to_string(), None);
-    assert!(matches!(res, Err(PkixAttestError::ClaimTypeUnknown(message)) if message.contains("claim type is not known")));
+    assert_unknown(res, "claim \"nonexistent_claim\"");
 }
 
 #[test]
@@ -226,19 +231,23 @@ fn test_add_signer_rejects_bad_signers_and_leaves_the_builder_unchanged() {
     let mut builder = base_builder();
     let before = payload_der(&builder);
 
-    let rejections = [
-        // A key that does not match the certificate.
-        (
-            AkSigner::from_certificate(c2.clone(), Vec::new()).with_key(&k1),
-            "certificate's public key does not match",
-        ),
+    let rejections: [(AkSigner, fn(&PkixAttestError) -> bool); 4] = [
+        // A key that does not match the certificate: the crypto layer's check.
+        (AkSigner::from_certificate(c2.clone(), Vec::new()).with_key(&k1), |error| {
+            matches!(error, PkixAttestError::Signer(message) if message.contains("certificate's public key does not match"))
+        }),
         // A key that does not match the SPKI.
-        (AkSigner::from_spki(spki_of(&k2)).with_key(&k1), "signing key does not match"),
-        (AkSigner::from_spki(spki_of(&k2)).with_key_id(Vec::new()), "key ID must not be empty"),
-        (AkSigner::from_spki(vec![1, 2, 3]), "claim value is not valid"),
+        (AkSigner::from_spki(spki_of(&k2)).with_key(&k1), |error| {
+            *error == PkixAttestError::InvalidEvidence(Invalid::SignerKeyMismatch)
+        }),
+        (AkSigner::from_spki(spki_of(&k2)).with_key_id(Vec::new()), |error| {
+            *error == PkixAttestError::InvalidEvidence(Invalid::EmptyKeyId)
+        }),
+        (AkSigner::from_spki(vec![1, 2, 3]), |error| *error == PkixAttestError::InvalidEvidence(Invalid::InvalidClaimValue)),
     ];
     for (signer, expected) in rejections {
-        assert_invalid_input(builder.add_signer(signer), expected);
+        let error = builder.add_signer(signer).unwrap_err();
+        assert!(expected(&error), "{error:?}");
         assert_eq!(payload_der(&builder), before);
     }
 
@@ -259,7 +268,7 @@ fn test_a_second_signer_is_rejected() {
         // Even the same AK again.
         AkSigner::from_certificate(c1, Vec::new()).with_key(&k1),
     ] {
-        assert_invalid_input(builder.add_signer(second), "exactly one SignerInfo");
+        assert_invalid(builder.add_signer(second), Invalid::SignerInfoCount);
     }
 }
 
@@ -284,7 +293,7 @@ fn test_add_signer_does_not_change_the_payload() {
 
     let mut by_name = PkixEvidenceBuilder::new();
     let spki = ClaimValue::Bytes(spki_of(&key));
-    assert!(matches!(by_name.add_claim_by_name("ak-spki".to_string(), Some(spki)), Err(PkixAttestError::ClaimTypeUnknown(_))));
+    assert_unknown(by_name.add_claim_by_name("ak-spki".to_string(), Some(spki)), "claim \"ak-spki\"");
 }
 
 fn oid(arcs: &[u32]) -> ObjectIdentifier {

@@ -1,4 +1,4 @@
-//! ASN.1 structures for draft-ietf-rats-pkix-key-attestation (`cms` branch): the `PkixEvidence` payload with its
+//! ASN.1 structures for draft-ietf-rats-pkix-key-attestation: the `PkixEvidence` payload with its
 //! claims model, and the light CMS model that carries it.
 //!
 //! # Regenerating this file
@@ -26,7 +26,7 @@ use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString
 use rasn::{AsnType, Decode, Decoder, Encode, Encoder};
 use rasn_pkix::{AlgorithmIdentifier, SubjectPublicKeyInfo};
 use crate::codecs::der::{decode_der_exact, is_canonical_der};
-use crate::formats::pkixattest_cms::{asn1, oids};
+use crate::formats::pkixattest_cms::{asn1, oids, EvidenceValidationError};
 use crate::formats::pkixattest_cms::pkix_evidence::ClaimValueType;
 use crate::formats::pkixattest_cms::known_claims::KNOWN_CLAIMS;
 use crate::formats::pkixattest_cms::oids::{valid_oid_arcs, ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, ID_EVIDENCE_ELEMENT_KEY, ID_EVIDENCE_ELEMENT_PLATFORM, ID_EVIDENCE_ELEMENT_TRANSACTION};
@@ -43,23 +43,6 @@ fn insert_bytes(list: &mut Vec<Vec<u8>>, value: &[u8]) -> bool {
         list.push(value.to_vec());
     }
     new
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EvidenceValidationError {
-    UnsupportedVersion,
-    NoReportedElements,
-    EmptyElement,
-    InvalidObjectIdentifier,
-    InvalidClaimValue,
-    ClaimElementMismatch,
-    InvalidFipsLevel,
-    InvalidCcEalLevel,
-    ContradictoryDeviceBound,
-    DuplicateElement,
-    DuplicateClaim,
-    MissingKeyIdentifier,
-    DuplicateKeyIdentifier,
 }
 
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
@@ -106,7 +89,7 @@ impl PkixEvidence {
 
     /// Perform a structural validation of the PkixEvidence (not a cryptographic signature validation).
     pub fn validate(&self) -> Result<(), EvidenceValidationError> {
-        use asn1::EvidenceValidationError as Error;
+        use EvidenceValidationError as Error;
 
         if self.version != Integer::from(1) {
             return Err(Error::UnsupportedVersion);
@@ -115,10 +98,10 @@ impl PkixEvidence {
             return Err(Error::NoReportedElements);
         }
 
-        let transaction = ID_EVIDENCE_ELEMENT_TRANSACTION.clone();
-        let platform = ID_EVIDENCE_ELEMENT_PLATFORM.clone();
-        let key = ID_EVIDENCE_ELEMENT_KEY.clone();
-        let identifier = ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.clone();
+        let transaction = &*ID_EVIDENCE_ELEMENT_TRANSACTION;
+        let platform = &*ID_EVIDENCE_ELEMENT_PLATFORM;
+        let key = &*ID_EVIDENCE_ELEMENT_KEY;
+        let identifier = &*ID_EVIDENCE_CLAIM_KEY_IDENTIFIER;
         let mut singleton_elements = HashSet::new();
         let mut previous_key_identifiers: Vec<Vec<u8>> = Vec::new();
 
@@ -129,7 +112,7 @@ impl PkixEvidence {
             if element.claims.is_empty() {
                 return Err(Error::EmptyElement);
             }
-            if (element.element_type == transaction || element.element_type == platform)
+            if (element.element_type == *transaction || element.element_type == *platform)
                 && !singleton_elements.insert(element.element_type.clone())
             {
                 return Err(Error::DuplicateElement);
@@ -158,12 +141,12 @@ impl PkixEvidence {
                     return Err(Error::InvalidClaimValue);
                 }
 
-                if element.element_type == key && claim.claim_type == identifier {
+                if element.element_type == *key && claim.claim_type == *identifier {
                     let id = decode_der_exact::<Utf8String>(claim.value.as_bytes()).map_err(|_| Error::InvalidClaimValue)?;
                     insert_bytes(&mut key_identifiers, id.as_bytes());
                 }
             }
-            if element.element_type == platform {
+            if element.element_type == *platform {
                 let fips_level = element
                     .claims
                     .iter()
@@ -193,7 +176,7 @@ impl PkixEvidence {
                     return Err(Error::InvalidCcEalLevel);
                 }
             }
-            if element.element_type == key {
+            if element.element_type == *key {
                 if key_identifiers.is_empty() {
                     return Err(Error::MissingKeyIdentifier);
                 }
@@ -240,7 +223,28 @@ impl PkixEvidence {
     }
 }
 
-
+/// True if `value` is a Common Criteria Evaluation Assurance Level in the syntax that the draft (-08, §5.1.5)
+/// requires of the `cceallevel` platform claim: "When the value of ccscheme begins with "ISO15408", "CCRA" or
+/// "EUCC", cceallevel describes the Evaluation Assurance Level achieved (see \[CC2022P5\]) and MUST use the following
+/// syntax, expressed in EBNF:"
+///
+/// ```text
+/// EAL_desc        = "EAL", Level, [ "+", SAR, { ",", SAR } ] ;
+/// Level           = "1" | "2" | "3" | "4" | "5" | "6" | "7" ;
+/// SAR             = Class_Code, "_", Family_Code, ".", Component_Level ;
+/// Class_Code      = 3 * Upper ;
+/// Family_Code     = 3 * Upper ;
+/// Component_Level = Digit, { Digit } ;
+/// Upper           = ? an uppercase letter from "A" to "Z" ? ;
+/// Digit           = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+/// ```
+///
+/// "Valid examples are "EAL1", "EAL4+AVA_VAN.5" and "EAL4+AVA_VAN.5,ALC_FLR.3"." The `+` marks an EAL augmented
+/// with further assurance components (SARs). Anything else is rejected, such as lowercase (`EAL4+ava_van.5`),
+/// spaces, or a trailing `+` or `,`. Only the syntax is checked, not whether a component exists in Common Criteria.
+///
+/// The caller applies this only when `ccscheme` begins with one of those three prefixes: the draft gives no syntax
+/// for other schemes. A failure is [`EvidenceValidationError::InvalidCcEalLevel`].
 fn valid_cc_eal_level(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() < 4 || &bytes[..3] != b"EAL" || !(b'1'..=b'7').contains(&bytes[3]) {

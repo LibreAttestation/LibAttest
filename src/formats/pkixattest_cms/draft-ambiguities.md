@@ -184,7 +184,7 @@ only in that is "the digest algorithm". Whether entries beyond that one are an e
 **Suggestion:** say that the two `AlgorithmIdentifier` values are compared as encoded, or by OID.
 
 **LibAttest:** the whole `AlgorithmIdentifier` must encode to the same bytes, so a NULL-parameters entry beside an
-absent-parameters `digestAlgorithm` is a `ProfileViolation` (MUST). Any other entry is accepted in every mode and
+absent-parameters `digestAlgorithm` is a `InvalidEvidence` (MUST). Any other entry is accepted in every mode and
 listed by `unrecognized()`.
 
 ### 17. How many values does a signed attribute have?
@@ -195,7 +195,7 @@ attribute's `SET OF AttributeValue`. RFC 5652 sections 11.1 and 11.2 require a s
 `message-digest`; RFC 5035 doesn't say so for `signing-certificate-v2`, and forbids more than one instance of the
 attribute, which the draft makes a SHOULD.
 
-**LibAttest:** each of the three must have exactly one value (`ProfileViolation` otherwise, `signing-certificate-v2`
+**LibAttest:** each of the three must have exactly one value (`InvalidEvidence` otherwise, `signing-certificate-v2`
 included, since a second value would be a second signer identity); a second `signing-certificate-v2` attribute is
 accepted, and each is decoded.
 

@@ -12,9 +12,11 @@ use super::*;
 use crate::formats::ClaimValue;
 use rasn::prelude::{Any, Integer, ObjectIdentifier, Oid, Utf8String};
 
-/// The error is an `InvalidInput` whose message contains `expected`.
-fn assert_invalid_input<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: &str) {
-    assert!(matches!(&result, Err(PkixAttestError::InvalidInput(message)) if message.contains(expected)), "{result:?}");
+use super::EvidenceValidationError as Invalid;
+
+/// The error is `InvalidEvidence(expected)`.
+fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: Invalid) {
+    assert_eq!(result.unwrap_err(), PkixAttestError::InvalidEvidence(expected));
 }
 
 const SPKI_DER: &[u8] = &[0x30, 0x0a, 0x30, 0x04, 0x06, 0x02, 0x2a, 0x03, 0x03, 0x02, 0x00, 0xaa];
@@ -105,26 +107,25 @@ fn spki_and_key_purposes_use_structured_der() {
 #[test]
 fn builder_rejects_missing_wrong_and_invalid_values() {
     let mut builder = PkixEvidenceBuilder::new();
-    let invalid = "claim value is not valid";
-    assert_invalid_input(builder.add_claim_by_name("key_identifier".into(), None), "requires a value");
-    assert_invalid_input(builder.add_claim_by_name("key_identifier".into(), Some(ClaimValue::Null)), invalid);
-    assert_invalid_input(builder.add_claim_by_name("hwmodel".into(), Some(ClaimValue::Bool(true))), invalid);
-    assert_invalid_input(
+    assert_invalid(builder.add_claim_by_name("key_identifier".into(), None), Invalid::MissingClaimValue);
+    assert_invalid(builder.add_claim_by_name("key_identifier".into(), Some(ClaimValue::Null)), Invalid::InvalidClaimValue);
+    assert_invalid(builder.add_claim_by_name("hwmodel".into(), Some(ClaimValue::Bool(true))), Invalid::InvalidClaimValue);
+    assert_invalid(
         builder.add_claim_by_name("key_spki".into(), Some(ClaimValue::Bytes(vec![0x04, 0x00]))),
-        invalid,
+        Invalid::InvalidClaimValue,
     );
     for purpose in ["not-an-oid", "1.40.1", "1"] {
-        assert_invalid_input(
+        assert_invalid(
             builder.add_claim_by_name(
                 "key_purpose".into(),
                 Some(ClaimValue::Array(vec![ClaimValue::String(purpose.into())])),
             ),
-            invalid,
+            Invalid::InvalidClaimValue,
         );
     }
-    assert_invalid_input(
+    assert_invalid(
         builder.add_claim_by_name("key_expiry".into(), Some(ClaimValue::Time(u64::MAX))),
-        invalid,
+        Invalid::InvalidClaimValue,
     );
     assert!(builder.elements().is_empty());
 }
@@ -200,9 +201,9 @@ fn duplicate_policies_apply_to_claims_and_elements() {
     builder
         .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(false)))
         .unwrap();
-    assert_invalid_input(
+    assert_invalid(
         builder.add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true))),
-        "duplicates are not allowed",
+        Invalid::DuplicateClaim,
     );
     builder.set_replace_if_dup(true);
     builder
@@ -223,9 +224,9 @@ fn duplicate_policies_apply_to_claims_and_elements() {
         )
         .unwrap();
     builder.add_element(transaction.clone()).unwrap();
-    assert_invalid_input(builder.add_element(transaction), "duplicates are not allowed");
+    assert_invalid(builder.add_element(transaction), Invalid::DuplicateElement);
     let empty = builder.new_element_from_string("platform".into()).unwrap();
-    assert_invalid_input(builder.add_element(empty), "at least one claim");
+    assert_invalid(builder.add_element(empty), Invalid::EmptyElement);
 }
 
 #[test]
@@ -252,11 +253,11 @@ fn the_reserved_ak_spki_oid_is_an_ordinary_unrecognized_claim() {
     let mut builder = PkixEvidenceBuilder::new();
     assert!(matches!(
         builder.add_claim_by_name("ak-spki".into(), Some(ClaimValue::Bytes(SPKI_DER.to_vec()))),
-        Err(PkixAttestError::ClaimTypeUnknown(_))
+        Err(PkixAttestError::UnknownType(_))
     ));
     assert!(matches!(
         builder.add_claim_by_oid(&reserved, Some(ClaimValue::Bytes(SPKI_DER.to_vec()))),
-        Err(PkixAttestError::ClaimTypeUnknown(_))
+        Err(PkixAttestError::UnknownType(_))
     ));
     assert!(builder.elements().is_empty());
 
@@ -426,14 +427,14 @@ fn known_oids_are_fixed_and_validation_uses_them() {
     unknown_key_identifier.reported_elements[0].claims[0].claim_type = oid(&[1, 2, 3]);
     assert_eq!(
         unknown_key_identifier.validate(),
-        Err(asn1::EvidenceValidationError::MissingKeyIdentifier)
+        Err(Invalid::MissingKeyIdentifier)
     );
 
     let mut incomplete = PkixEvidenceBuilder::new();
     incomplete
         .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true)))
         .unwrap();
-    assert_invalid_input(incomplete.to_payload_evidence(), "key_identifier");
+    assert_invalid(incomplete.to_payload_evidence(), Invalid::MissingKeyIdentifier);
 }
 
 #[test]
@@ -448,10 +449,10 @@ fn direct_payload_validation_checks_known_claims_and_singletons() {
     let mut payload = builder.to_payload_evidence().unwrap();
     let duplicate = payload.reported_elements[0].claims[1].clone();
     payload.reported_elements[0].claims.push(duplicate);
-    assert_eq!(payload.validate(), Err(asn1::EvidenceValidationError::DuplicateClaim));
+    assert_eq!(payload.validate(), Err(Invalid::DuplicateClaim));
     payload.reported_elements[0].claims.pop();
     payload.reported_elements[0].claims[1].value = Any::new(vec![0x04, 0x01, 0x01]);
-    assert_eq!(payload.validate(), Err(asn1::EvidenceValidationError::InvalidClaimValue));
+    assert_eq!(payload.validate(), Err(Invalid::InvalidClaimValue));
 
     let platform = asn1::ReportedElement::new(
         oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
@@ -461,7 +462,7 @@ fn direct_payload_validation_checks_known_claims_and_singletons() {
         )],
     );
     payload.reported_elements = vec![platform.clone(), platform];
-    assert_eq!(payload.validate(), Err(asn1::EvidenceValidationError::DuplicateElement));
+    assert_eq!(payload.validate(), Err(Invalid::DuplicateElement));
 }
 
 #[test]
@@ -470,7 +471,7 @@ fn payload_wrong_element_for_a_known_claim_is_rejected() {
         oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
         vec![claim(oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.clone(), Utf8String::from("key"))],
     );
-    assert_eq!(payload_of(vec![element]).validate(), Err(asn1::EvidenceValidationError::ClaimElementMismatch));
+    assert_eq!(payload_of(vec![element]).validate(), Err(Invalid::ClaimElementMismatch));
 }
 
 #[test]
@@ -482,7 +483,7 @@ fn validates_fips_level_and_common_criteria_eal() {
             Integer::from(0),
         )])])
         .validate(),
-        Err(asn1::EvidenceValidationError::InvalidFipsLevel)
+        Err(Invalid::InvalidFipsLevel)
     );
 
     let invalid_eal = vec![
@@ -491,7 +492,7 @@ fn validates_fips_level_and_common_criteria_eal() {
     ];
     assert_eq!(
         payload_of(vec![platform(invalid_eal)]).validate(),
-        Err(asn1::EvidenceValidationError::InvalidCcEalLevel)
+        Err(Invalid::InvalidCcEalLevel)
     );
 
     let valid_eal = vec![
@@ -514,7 +515,7 @@ fn rejects_device_bound_claims_that_contradict_key_attributes() {
     let contradictory = key(vec![claim(oids::ID_EVIDENCE_CLAIM_KEY_LOCAL.clone(), false)]);
     assert_eq!(
         payload_of(vec![contradictory]).validate(),
-        Err(asn1::EvidenceValidationError::ContradictoryDeviceBound)
+        Err(Invalid::ContradictoryDeviceBound)
     );
 
     let valid = key(vec![
@@ -542,11 +543,11 @@ fn payload_der_matches_known_answer_and_round_trips() {
 fn payload_validation_rejects_invalid_structure() {
     let mut invalid = payload();
     invalid.version = Integer::from(2);
-    assert_eq!(invalid.validate(), Err(asn1::EvidenceValidationError::UnsupportedVersion));
+    assert_eq!(invalid.validate(), Err(Invalid::UnsupportedVersion));
     invalid = payload();
     invalid.reported_elements.clear();
-    assert_eq!(invalid.validate(), Err(asn1::EvidenceValidationError::NoReportedElements));
+    assert_eq!(invalid.validate(), Err(Invalid::NoReportedElements));
     invalid = payload();
     invalid.reported_elements[0].claims.clear();
-    assert_eq!(invalid.validate(), Err(asn1::EvidenceValidationError::EmptyElement));
+    assert_eq!(invalid.validate(), Err(Invalid::EmptyElement));
 }

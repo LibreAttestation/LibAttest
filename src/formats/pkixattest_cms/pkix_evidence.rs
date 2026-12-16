@@ -10,18 +10,16 @@ use crate::{formats, Signer};
 use crate::formats::pkixattest_cms::known_claims::{ClaimConfig, KnownClaimTypes, BUILTIN_CLAIM_TYPES};
 use crate::formats::pkixattest_cms::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
 use crate::formats::pkixattest_cms::{PkixAttestError, asn1, validate_claim_der, oids};
+use crate::formats::pkixattest_cms::EvidenceValidationError as Invalid;
 
 use oids::{parse_oid, valid_oid_arcs};
 use bouncycastle_utils::ct;
-use crate::crypto::ExtensionRequests;
+use crate::crypto::{ExtensionRequests, KeyUsageBit};
 use crate::codecs::der::{decode_der_exact, encode_any, is_canonical_der};
 use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::formats::pkixattest_cms::asn1::ReportedClaim;
 use crate::formats::pkixattest_cms::parser::{unrecognized_attribute_items, unrecognized_payload_items, UnrecognizedItem};
 use crate::formats::pkixattest_cms::profile::{self, ValidatedEvidence};
-
-#[cfg(feature = "allow_lenient_parsing")]
-mod lenient;
 
 const PKIX_ATTEST_CMS_METADATA: FormatMetadata = FormatMetadata {
     name: "PkixAttestCms",
@@ -34,6 +32,18 @@ const PKIX_ATTEST_CMS_SIGNED_METADATA: FormatMetadata = FormatMetadata {
     pem_label: Some(formats::EVIDENCE_PEM_LABEL),
     ..PKIX_ATTEST_CMS_METADATA
 };
+
+/// The extensions that the draft requires of the AK certificate; see the builder's
+/// `EvidenceFormat::x509_ak_extensions` for the draft's text. The one definition, for both the builder's and the
+/// signed Evidence's. A function, not a `const`: `ExtensionRequests` holds a `Vec` and `String`s, which a `const`
+/// cannot allocate.
+fn x509_ak_extensions() -> ExtensionRequests {
+    ExtensionRequests {
+        key_usage: vec![KeyUsageBit::DigitalSignature],
+        extended_key_usage: vec![oids::ATTESTATION_KEY_EKU_OID.to_string()],
+        extended_key_usage_critical: true,
+    }
+}
 
 /// The builder of the Evidence payload for the CMS-based PkixAttest format.
 ///
@@ -138,10 +148,10 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
 
     pub fn add_element(&mut self, element: Element<'a>) -> Result<(), PkixAttestError> {
         if !valid_oid_arcs(element.oid.as_ref()) {
-            return Err(PkixAttestError::invalid_object_identifier());
+            return Err(Invalid::InvalidObjectIdentifier.into());
         }
         if element.claims.is_empty() {
-            return Err(PkixAttestError::empty_element());
+            return Err(Invalid::EmptyElement.into());
         }
 
         let duplicate_exists = self.elements.iter().any(|existing| existing.oid == element.oid);
@@ -151,7 +161,7 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
             if self.replace_if_dup {
                 self.elements.retain(|existing| existing.oid != element.oid);
             } else {
-                return Err(PkixAttestError::duplicate_not_allowed());
+                return Err(Invalid::DuplicateElement.into());
             }
         }
         self.elements.push(element);
@@ -197,7 +207,7 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     ) -> Result<(), PkixAttestError> {
         match self.known_claim_types.get_by_name(claim_name.as_str()) {
             Some(claim_config) => self.add_claim_by_config(&claim_config, value, self.replace_if_dup),
-            None => Err(PkixAttestError::claim_type_unknown()),
+            None => Err(PkixAttestError::UnknownType(format!("claim \"{claim_name}\""))),
         }
     }
 
@@ -219,7 +229,7 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     ) -> Result<(), PkixAttestError> {
         match self.known_claim_types.get_by_oid(oid) {
             Some(claim_config) => self.add_claim_by_config(&claim_config, value, self.replace_if_dup),
-            None => Err(PkixAttestError::claim_type_unknown()),
+            None => Err(PkixAttestError::UnknownType(format!("claim {oid}"))),
         }
     }
 
@@ -243,7 +253,7 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
         let element_config =
             match self.known_element_types.get_by_oid(&claim_config.element_type) {
                 Some(config) => config,
-                None => return Err(PkixAttestError::element_type_unknown()),
+                None => return Err(PkixAttestError::UnknownType(format!("element {}", claim_config.element_type))),
             };
         let claim = make_claim(claim_config, value)?;
 
@@ -266,15 +276,15 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
         claims: Vec<(String, ClaimValue)>,
     ) -> Result<(), PkixAttestError> {
         let element_config = self.known_element_types.get_by_name(element_name)
-            .ok_or_else(PkixAttestError::element_type_unknown)?;
+            .ok_or_else(|| PkixAttestError::UnknownType(format!("element \"{element_name}\"")))?;
         let mut element = Element::new(element_config.oid.clone(), self.known_claim_types);
         for (name, value) in claims {
             let claim_config = self
                 .known_claim_types
                 .get_by_name(name.as_str())
-                .ok_or_else(PkixAttestError::claim_type_unknown)?;
+                .ok_or_else(|| PkixAttestError::UnknownType(format!("claim \"{name}\"")))?;
             if claim_config.element_type != element_config.oid {
-                return Err(PkixAttestError::claim_element_mismatch());
+                return Err(Invalid::ClaimElementMismatch.into());
             }
             let claim = make_claim(&claim_config, Some(value))?;
             element.add_claim(claim, self.replace_if_dup)?;
@@ -288,16 +298,11 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     /// Build the payload structure.
     /// Largely for internal use, but exposed publicly for callers who want the raw, unsigned `PkixEvidence`.
     pub fn to_payload_evidence(&self) -> Result<asn1::PkixEvidence, PkixAttestError> {
-        if self.elements.is_empty() {
-            return Err(PkixAttestError::no_reported_elements());
-        }
-        let mut elements = Vec::with_capacity(self.elements.len());
-        for element in &self.elements {
-            if element.claims.is_empty() {
-                return Err(PkixAttestError::empty_element());
-            }
-            elements.push(asn1::ReportedElement::new(element.oid.clone(), element.claims.clone()));
-        }
+        let elements = self
+            .elements
+            .iter()
+            .map(|element| asn1::ReportedElement::new(element.oid.clone(), element.claims.clone()))
+            .collect();
         let payload = asn1::PkixEvidence::new(Integer::from(1), elements);
         payload.validate()?;
         Ok(payload)
@@ -307,25 +312,25 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     /// signer, so a second call fails.
     ///
     /// Runs every check that does not need a signature:
-    /// - no signer is registered yet ([`PkixAttestError::InvalidInput`]);
-    /// - the key ID, if given, is not empty ([`PkixAttestError::InvalidInput`]);
-    /// - the SPKI is a well-formed DER SubjectPublicKeyInfo ([`PkixAttestError::InvalidInput`]);
+    /// - no signer is registered yet ([`Invalid::SignerInfoCount`]);
+    /// - the key ID, if given, is not empty ([`Invalid::EmptyKeyId`]);
+    /// - the SPKI is a well-formed DER SubjectPublicKeyInfo ([`Invalid::InvalidClaimValue`]);
     ///   its algorithm is not checked here;
     /// - with a key and a certificate, the certificate matches the key
-    ///   (`Certificate::check_matches_signer`, giving [`PkixAttestError::InvalidInput`]);
-    /// - with a key and an SPKI, the key's SPKI equals it ([`PkixAttestError::InvalidInput`]).
+    ///   (`Certificate::check_matches_signer`, giving [`PkixAttestError::Signer`]);
+    /// - with a key and an SPKI, the key's SPKI equals it ([`Invalid::SignerKeyMismatch`]).
+    ///
+    /// The first three and the last are [`PkixAttestError::InvalidEvidence`].
     ///
     /// The payload is not changed: the AK is not named in a claim. On any error, `self` is
     /// unchanged.
     pub fn add_signer(&mut self, signer: AkSigner<'k>) -> Result<(), PkixAttestError> {
         if self.signer.is_some() {
-            return Err(PkixAttestError::InvalidInput(
-                "A signer is already registered; the Evidence has exactly one SignerInfo.".into(),
-            ));
+            return Err(Invalid::SignerInfoCount.into());
         }
         let AkSigner { ak, key_id, key } = signer;
         if matches!(key_id.as_deref(), Some([])) {
-            return Err(PkixAttestError::empty_key_id());
+            return Err(Invalid::EmptyKeyId.into());
         }
         let spki = ak_spki_der(&ak)?;
         let ak = match ak {
@@ -334,17 +339,17 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
         };
 
         if let Ak::Certificate { certificate, chain } = &ak {
-            certificate.to_rasn_certificate().map_err(PkixAttestError::crypto_input)?;
+            certificate.to_rasn_certificate()?;
             for intermediate in chain {
-                intermediate.to_rasn_certificate().map_err(PkixAttestError::crypto_input)?;
+                intermediate.to_rasn_certificate()?;
             }
             if let Some(key) = key {
-                certificate.check_matches_signer(key).map_err(PkixAttestError::crypto_input)?;
+                certificate.check_matches_signer(key)?;
             }
         } else if let Some(key) = key {
-            let key_spki = key.subject_public_key_info_der().map_err(PkixAttestError::crypto_input)?;
+            let key_spki = key.subject_public_key_info_der()?;
             if !ct::ct_eq_bytes(&canonical_spki(&key_spki)?, &spki) {
-                return Err(PkixAttestError::signer_key_mismatch());
+                return Err(Invalid::SignerKeyMismatch.into());
             }
         }
 
@@ -374,18 +379,19 @@ impl<'a, 'k> formats::EvidenceFormat for PkixEvidenceBuilder<'a, 'k> {
     /// DER of the unsigned `PkixEvidence` payload (see [`PkixEvidenceBuilder::to_payload_evidence`]),
     /// which is what the CMS `SignedData` encapsulates.
     fn encode(&self) -> Result<Vec<u8>, FormatError> {
-        codecs::der::encode(&self.to_payload_evidence()?).map_err(|_| PkixAttestError::payload_encoding().into())
+        codecs::der::encode(&self.to_payload_evidence()?)
+            .map_err(|_| PkixAttestError::from(Invalid::InvalidEncoding).into())
     }
 
     /// Decodes canonical-DER `PkixEvidence` (with no trailing data) into a builder that uses the
     /// built-in types. Elements and claims that are not in the registries are kept as-is.
     fn decode(data: &[u8]) -> Result<Self, FormatError> {
         if !is_canonical_der::<asn1::PkixEvidence>(data) {
-            return Err(FormatError::InvalidEncoding("PkixEvidence is not canonical DER".to_string()));
+            return Err(PkixAttestError::from(Invalid::InvalidEncoding).into());
         }
         let payload = decode_der_exact::<asn1::PkixEvidence>(data)
-            .map_err(|_| FormatError::InvalidEncoding("PkixEvidence could not be decoded".to_string()))?;
-        payload.validate().map_err(PkixAttestError::profile_violation)?;
+            .map_err(|_| PkixAttestError::from(Invalid::InvalidEncoding))?;
+        payload.validate().map_err(PkixAttestError::from)?;
 
         let mut builder = PkixEvidenceBuilder::new();
         for reported in payload.reported_elements {
@@ -404,8 +410,20 @@ impl<'a, 'k> formats::EvidenceFormat for PkixEvidenceBuilder<'a, 'k> {
         Self::decode(data)
     }
 
+    /// Certificate extensions that the draft's section "Attestation Key Certificate Chain" requires of
+    /// the AK certificate:
+    ///
+    /// > "the certificate MUST include the Extended Key Usage (EKU) certificate extension; containing
+    /// > `id-kp-attestationKey`, as defined in this specification; and, the `KeyUsage` extension (KU)
+    /// > MUST have the `digitalSignature` bit set."
+    /// >
+    /// > "An EKU that includes only a single KeyPurposeId of `id-kp-attestationKey` SHOULD be marked as
+    /// > `critical`." Along with other attestation-related KeyPurposeIds, it SHOULD NOT be critical.
+    ///
+    /// (Quoted from the draft; consult it for the normative text when adding profiles.) The
+    /// constraints apply to the AK that signs the `SignerInfo`, not to countersigners.
     fn x509_ak_extensions() -> ExtensionRequests {
-        super::x509_extensions()
+        x509_ak_extensions()
     }
 
     fn format_metadata() -> FormatMetadata<'static> {
@@ -494,15 +512,15 @@ impl SignerSlot {
 
 /// Canonical DER of a SubjectPublicKeyInfo: decoded, then re-encoded.
 fn canonical_spki(der: &[u8]) -> Result<Vec<u8>, PkixAttestError> {
-    let spki = decode_der_exact::<SubjectPublicKeyInfo>(der).map_err(|_| PkixAttestError::invalid_claim_value())?;
-    codecs::der::encode(&spki).map_err(|_| PkixAttestError::invalid_claim_value())
+    let spki = decode_der_exact::<SubjectPublicKeyInfo>(der).map_err(|_| PkixAttestError::from(Invalid::InvalidClaimValue))?;
+    codecs::der::encode(&spki).map_err(|_| PkixAttestError::from(Invalid::InvalidClaimValue))
 }
 
 /// The canonical DER SPKI of an AK.
 fn ak_spki_der(ak: &Ak) -> Result<Vec<u8>, PkixAttestError> {
     match ak {
         Ak::Certificate { certificate, .. } => canonical_spki(
-            &certificate.subject_public_key_info_der().map_err(PkixAttestError::crypto_input)?,
+            &certificate.subject_public_key_info_der()?,
         ),
         Ak::Spki(der) => canonical_spki(der),
     }
@@ -554,8 +572,8 @@ impl<'a> PkixEvidence<'a> {
     }
 
     /// Decodes received PKIX Evidence. This is Strict: an attribute, element or claim that the profile does not
-    /// list or that the registries do not know is [`PkixAttestError::Unrecognized`], and so is a `signing-time`
-    /// attribute, which the draft forbids.
+    /// list is [`PkixAttestError::InvalidEvidence`] (so is a `signing-time` attribute, which the draft forbids), and an
+    /// element or claim that the registries do not know is [`PkixAttestError::UnknownType`].
     ///
     /// The input must be canonical DER with no trailing data, and must satisfy the draft's CMS profile, including
     /// exactly one `SignerInfo` and a valid `PkixEvidence`. The signature is not verified.
@@ -570,7 +588,7 @@ impl<'a> PkixEvidence<'a> {
         let known_element_types = known_element_types.unwrap_or(&BUILTIN_ELEMENT_TYPES);
         let known_claim_types = known_claim_types.unwrap_or(&BUILTIN_CLAIM_TYPES);
         if let Some(item) = Self::first_unrecognized(&validated, known_element_types, known_claim_types) {
-            return Err(PkixAttestError::Unrecognized(item));
+            return Err(item.into());
         }
         Ok(Self::new(validated, known_element_types, known_claim_types))
     }
@@ -578,17 +596,15 @@ impl<'a> PkixEvidence<'a> {
     /// Everything that every decoding mode requires of received Evidence: canonical DER with no trailing data,
     /// and every rule of the CMS profile (see `profile.rs`).
     fn decode_checked(der: &[u8]) -> Result<ValidatedEvidence, PkixAttestError> {
-        let invalid_encoding = |message: String| PkixAttestError::InvalidEncoding(message);
         let (content_info, remainder) = codecs::der::decode_with_remainder::<asn1::ContentInfo>(der)
-            .map_err(|error| invalid_encoding(format!("invalid PKIX Evidence DER: {error}")))?;
+            .map_err(|_| Invalid::InvalidEncoding)?;
         if !remainder.is_empty() {
-            return Err(invalid_encoding("trailing data after PKIX Evidence".to_string()));
+            return Err(Invalid::InvalidEncoding.into());
         }
 
-        let canonical = codecs::der::encode(&content_info)
-            .map_err(|error| invalid_encoding(format!("invalid PKIX Evidence DER: {error}")))?;
+        let canonical = codecs::der::encode(&content_info).map_err(|_| Invalid::InvalidEncoding)?;
         if !ct::ct_eq_bytes(&canonical, der) {
-            return Err(invalid_encoding("PKIX Evidence is not canonical DER".to_string()));
+            return Err(Invalid::InvalidEncoding.into());
         }
 
         profile::validate_profile(&content_info)
@@ -609,7 +625,7 @@ impl<'a> PkixEvidence<'a> {
 
     /// Decodes received PKIX Evidence from PEM: one block labelled `EVIDENCE` (see
     /// [`formats::EVIDENCE_PEM_LABEL`] and [`codecs::pem`]), holding what [`Self::from_der`] accepts.
-    /// Anything else is [`PkixAttestError::InvalidEncoding`].
+    /// Anything else is [`Invalid::InvalidEncoding`].
     pub fn from_pem(
         text: &str,
         known_element_types: Option<&'a KnownElementTypes>,
@@ -622,13 +638,13 @@ impl<'a> PkixEvidence<'a> {
     /// The DER inside one `EVIDENCE` PEM block.
     fn unwrap_pem(text: &str) -> Result<Vec<u8>, PkixAttestError> {
         formats::unwrap_evidence_pem(text.as_bytes())
-            .map_err(|error| PkixAttestError::InvalidEncoding(error.0))
+            .map_err(|_| Invalid::InvalidEncoding.into())
     }
 
     /// The Evidence as PEM: one block labelled `EVIDENCE`, with [`Self::to_der`]'s DER inside.
     pub fn to_pem(&self) -> Result<String, PkixAttestError> {
         codecs::pem::encode(formats::EVIDENCE_PEM_LABEL, &self.to_der()?)
-            .map_err(|error| PkixAttestError::InvalidInput(error.0))
+            .map_err(|_| Invalid::InvalidEncoding.into())
     }
 
     pub fn known_element_types(&self) -> &'a KnownElementTypes {
@@ -681,13 +697,13 @@ impl<'a> PkixEvidence<'a> {
 
     /// The assembled Evidence, as the `ContentInfo` that [`Self::to_der`] encodes.
     pub fn evidence(&self) -> Result<asn1::ContentInfo, PkixAttestError> {
-        let content = codecs::der::encode_any(&self.signed_data).map_err(|_| PkixAttestError::evidence_encoding())?;
+        let content = codecs::der::encode_any(&self.signed_data).map_err(|_| Invalid::InvalidEncoding)?;
         Ok(asn1::ContentInfo { content_type: oids::ID_SIGNED_DATA.clone(), content })
     }
 
     /// DER-encodes the complete Evidence. Repeatable.
     pub fn to_der(&self) -> Result<Vec<u8>, PkixAttestError> {
-        codecs::der::encode(&self.evidence()?).map_err(|_| PkixAttestError::evidence_encoding())
+        codecs::der::encode(&self.evidence()?).map_err(|_| Invalid::InvalidEncoding.into())
     }
 }
 
@@ -713,63 +729,42 @@ impl<'a> formats::EvidenceFormat for PkixEvidence<'a> {
 
     /// Decodes received Evidence with the built-in types: from one PEM block labelled `EVIDENCE` when `data`
     /// decodes as PEM, and otherwise from DER (see [`PkixEvidence::from_der`]). This is Strict. A PEM block with
-    /// another label, or that holds an unsigned payload, is [`FormatError::InvalidEncoding`]. Input that isn't
-    /// valid PEM is decoded as DER, so a damaged PEM block is reported as invalid DER.
+    /// another label is [`FormatError::InvalidEncoding`]. Input that isn't valid PEM is decoded as DER, so a damaged
+    /// PEM block is reported as invalid DER.
     fn decode(data: &[u8]) -> Result<Self, FormatError> {
-        decode_der_or_pem(
-            data,
-            |der| Ok(PkixEvidence::from_der(der, None, None)?),
-            |der| PkixEvidenceBuilder::decode(der).is_ok(),
-        )
+        match codecs::pem::decode(data) {
+            Err(_) => Ok(PkixEvidence::from_der(data, None, None)?),
+            Ok((label, der)) if label == formats::EVIDENCE_PEM_LABEL => Ok(PkixEvidence::from_der(&der, None, None)?),
+            Ok((label, _)) => Err(FormatError::InvalidEncoding(format!(
+                "PEM: the block is labelled {label}, expected {}",
+                formats::EVIDENCE_PEM_LABEL
+            ))),
+        }
     }
 
     /// Like `decode`, DER or PEM, with the caller's choice of strictness; see `PkixEvidence::from_der_with`.
     #[cfg(feature = "allow_lenient_parsing")]
     fn decode_with(data: &[u8], strictness: Strictness) -> Result<Self, FormatError> {
-        decode_der_or_pem(
-            data,
-            |der| Ok(PkixEvidence::from_der_with(der, strictness, None, None)?),
-            |der| PkixEvidenceBuilder::decode_with(der, strictness).is_ok(),
-        )
+        match codecs::pem::decode(data) {
+            Err(_) => Ok(PkixEvidence::from_der_with(data, strictness, None, None)?),
+            Ok((label, der)) if label == formats::EVIDENCE_PEM_LABEL => {
+                Ok(PkixEvidence::from_der_with(&der, strictness, None, None)?)
+            }
+            Ok((label, _)) => Err(FormatError::InvalidEncoding(format!(
+                "PEM: the block is labelled {label}, expected {}",
+                formats::EVIDENCE_PEM_LABEL
+            ))),
+        }
     }
 
+    /// The same as [`PkixEvidenceBuilder::x509_ak_extensions`].
     fn x509_ak_extensions() -> ExtensionRequests {
-        super::x509_extensions()
+        x509_ak_extensions()
     }
 
     fn format_metadata() -> FormatMetadata<'static> {
         PKIX_ATTEST_CMS_SIGNED_METADATA
     }
-}
-
-/// Decodes signed Evidence with `decode_signed`, from the DER inside `data` when it decodes as PEM, and otherwise
-/// from `data` itself. A PEM block must be labelled `EVIDENCE`, and holds signed Evidence only: when its content
-/// doesn't decode as signed Evidence but `is_payload` accepts it, the error says so. Shared by the Strict and
-/// choice-of-strictness decoders.
-fn decode_der_or_pem<T>(
-    data: &[u8],
-    decode_signed: impl Fn(&[u8]) -> Result<T, FormatError>,
-    is_payload: impl Fn(&[u8]) -> bool,
-) -> Result<T, FormatError> {
-    let Ok((label, der)) = codecs::pem::decode(data) else {
-        return decode_signed(data);
-    };
-    if label != formats::EVIDENCE_PEM_LABEL {
-        return Err(FormatError::InvalidEncoding(format!(
-            "PEM: the block is labelled {label}, expected {}",
-            formats::EVIDENCE_PEM_LABEL
-        )));
-    }
-    decode_signed(&der).map_err(|signed_error| {
-        if is_payload(&der) {
-            FormatError::InvalidEncoding(format!(
-                "the PEM block holds an unsigned payload; {} PEM holds signed Evidence",
-                formats::EVIDENCE_PEM_LABEL
-            ))
-        } else {
-            signed_error
-        }
-    })
 }
 
 #[derive(Clone, Debug)]
@@ -808,18 +803,18 @@ impl<'a> Element<'a> {
     /// Validate a claim against the owning PkixEvidenceBuilder's known claim configs and insert it.
     pub fn add_claim(&mut self, claim: ReportedClaim, replace_if_dup: bool) -> Result<(), PkixAttestError> {
         if !valid_oid_arcs(self.oid.as_ref()) || !valid_oid_arcs(claim.claim_type.as_ref()) {
-            return Err(PkixAttestError::invalid_object_identifier());
+            return Err(Invalid::InvalidObjectIdentifier.into());
         }
         let claim_config = self.known_claim_types.get_by_oid(&claim.claim_type);
         if let Some(config) = &claim_config {
             if config.element_type != self.oid {
-                return Err(PkixAttestError::claim_element_mismatch());
+                return Err(Invalid::ClaimElementMismatch.into());
             }
             if !validate_claim_der(&config.valuetype, &claim.value) {
-                return Err(PkixAttestError::invalid_claim_value());
+                return Err(Invalid::InvalidClaimValue.into());
             }
         } else if decode_der_exact::<Any>(claim.value.as_bytes()).is_err() {
-            return Err(PkixAttestError::invalid_der_value());
+            return Err(Invalid::InvalidClaimValue.into());
         }
 
         if !claim_config.as_ref().map_or(true, |config| config.allow_duplicates) {
@@ -827,7 +822,7 @@ impl<'a> Element<'a> {
                 if replace_if_dup {
                     self.claims.remove(index);
                 } else {
-                    return Err(PkixAttestError::duplicate_not_allowed());
+                    return Err(Invalid::DuplicateClaim.into());
                 }
             }
         }
@@ -862,11 +857,11 @@ fn make_claim(
         ClaimValue::Null
     } else {
         // Otherwise the claim is supposed to have a value, and this is an error.
-        value.ok_or_else(PkixAttestError::missing_claim_value)?
+        value.ok_or(PkixAttestError::from(Invalid::MissingClaimValue))?
     };
     let value = match value {
         ClaimValue::String(b64) if claim_config.oid == *oids::ID_EVIDENCE_CLAIM_TRANSACTION_NONCE => {
-            ClaimValue::Bytes(codecs::base64::decode(&b64).map_err(|_| PkixAttestError::invalid_claim_value())?)
+            ClaimValue::Bytes(codecs::base64::decode(&b64).map_err(|_| PkixAttestError::from(Invalid::InvalidClaimValue))?)
         }
         other => other,
     };
@@ -876,7 +871,7 @@ fn make_claim(
 
 /// DER-encodes a claim value as an `ANY`; any encoding failure means the claim value was invalid.
 fn encode_claim_any<T: rasn::Encode>(value: &T) -> Result<Any, PkixAttestError> {
-    encode_any(value).map_err(|_| PkixAttestError::invalid_claim_value())
+    encode_any(value).map_err(|_| PkixAttestError::from(Invalid::InvalidClaimValue))
 }
 
 fn encode_claim_value(value_type: &ClaimValueType, value: formats::ClaimValue) -> Result<Any, PkixAttestError> {
@@ -889,11 +884,11 @@ fn encode_claim_value(value_type: &ClaimValueType, value: formats::ClaimValue) -
         (ClaimValueType::Bool, ClaimValue::Bool(value)) => encode_claim_any(&value),
         (ClaimValueType::Int, ClaimValue::Int(value)) => encode_claim_any(&Integer::from(value)),
         (ClaimValueType::Time, ClaimValue::Time(seconds)) => {
-            let seconds = i64::try_from(seconds).map_err(|_| PkixAttestError::invalid_claim_value())?;
+            let seconds = i64::try_from(seconds).map_err(|_| PkixAttestError::from(Invalid::InvalidClaimValue))?;
             let time = chrono::DateTime::<chrono::Utc>::from_timestamp(seconds, 0)
-                .ok_or_else(PkixAttestError::invalid_claim_value)?;
+                .ok_or(PkixAttestError::from(Invalid::InvalidClaimValue))?;
             if time.year() > 9999 {
-                return Err(PkixAttestError::invalid_claim_value());
+                return Err(Invalid::InvalidClaimValue.into());
             }
             encode_claim_any(&GeneralizedTime::from(time))
         }
@@ -904,25 +899,25 @@ fn encode_claim_value(value_type: &ClaimValueType, value: formats::ClaimValue) -
                 .map(|value| match value {
                     // A capability name from the draft, or a dotted OID for any other purpose.
                     ClaimValue::String(purpose) => oids::parse_key_purpose(purpose),
-                    _ => Err(PkixAttestError::invalid_claim_value()),
+                    _ => Err(Invalid::InvalidClaimValue.into()),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             encode_claim_any(&asn1::KeyPurposes(purposes))
         }
         (ClaimValueType::SubjectPublicKeyInfo, ClaimValue::String(b64)) => {
-            let bytes = codecs::base64::decode(&b64).map_err(|_| PkixAttestError::invalid_claim_value())?;
+            let bytes = codecs::base64::decode(&b64).map_err(|_| PkixAttestError::from(Invalid::InvalidClaimValue))?;
             encode_claim_value(value_type, ClaimValue::Bytes(bytes))
         }
         (ClaimValueType::SubjectPublicKeyInfo, ClaimValue::Bytes(bytes)) => {
             if !is_canonical_der::<SubjectPublicKeyInfo>(&bytes) {
-                return Err(PkixAttestError::invalid_claim_value());
+                return Err(Invalid::InvalidClaimValue.into());
             }
             let spki =
-                decode_der_exact::<SubjectPublicKeyInfo>(&bytes).map_err(|_| PkixAttestError::invalid_claim_value())?;
+                decode_der_exact::<SubjectPublicKeyInfo>(&bytes).map_err(|_| PkixAttestError::from(Invalid::InvalidClaimValue))?;
             encode_claim_any(&spki)
         }
         (ClaimValueType::Null, ClaimValue::Null) => Ok(Any::new(vec![0x05, 0x00])),
-        _ => Err(PkixAttestError::invalid_claim_value()),
+        _ => Err(Invalid::InvalidClaimValue.into()),
     }
 }
 
@@ -938,4 +933,140 @@ pub enum ClaimValueType {
     KeyPurposes,
     SubjectPublicKeyInfo,
     Null,
+}
+
+#[cfg(feature = "allow_lenient_parsing")]
+mod lenient {
+    //! The choice-of-[`Strictness`] decoders of `pkixattest_cms`. This whole file exists only with the
+    //! `allow_lenient_parsing` feature; the Strict decoders it parallels are in `pkix_evidence.rs`.
+    //!
+    //! What each mode does with what the draft lets a receiver skip:
+    //!
+    //! | | unrecognized signed or unsigned attribute, `signing-time` | unrecognized element or claim |
+    //! |---|---|---|
+    //! | `Strict` | rejected | rejected |
+    //! | `StrictIgnoreUnrecognized` | rejected | accepted, reported |
+    //! | `Lenient` | accepted, reported | accepted, reported |
+    //!
+    //! An unused `digestAlgorithms` entry is accepted and reported in every mode. Every other rule is the same in
+    //! every mode.
+
+    use rasn::prelude::ObjectIdentifier;
+
+    use crate::codecs;
+    use crate::formats::pkixattest_cms::known_claims::{KnownClaimTypes, BUILTIN_CLAIM_TYPES};
+    use crate::formats::pkixattest_cms::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
+    use crate::formats::pkixattest_cms::parser::{unrecognized_attribute_items, unrecognized_payload_items, UnrecognizedItem};
+    use crate::formats::pkixattest_cms::profile;
+    use crate::formats::pkixattest_cms::PkixAttestError;
+    use crate::formats::Strictness;
+
+    use super::PkixEvidence;
+
+    impl<'a> PkixEvidence<'a> {
+        /// Like [`Self::from_der`], with the caller's choice of [`Strictness`].
+        ///
+        /// `Strict` is exactly [`Self::from_der`]. `StrictIgnoreUnrecognized` accepts elements and claims that are not
+        /// in the registries, and [`Self::unrecognized`] lists them. `Lenient` also accepts the attributes that the
+        /// profile does not list, including `signing-time`. Every other check is the same in every mode.
+        ///
+        /// Only available with the `allow_lenient_parsing` feature.
+        pub fn from_der_with(
+            der: &[u8],
+            strictness: Strictness,
+            known_element_types: Option<&'a KnownElementTypes>,
+            known_claim_types: Option<&'a KnownClaimTypes>,
+        ) -> Result<Self, PkixAttestError> {
+            match strictness {
+                Strictness::Strict => Self::from_der(der, known_element_types, known_claim_types),
+                Strictness::StrictIgnoreUnrecognized => {
+                    let validated = Self::decode_checked(der)?;
+                    let attributes = profile::only_signer_info(&validated.signed_data)
+                        .into_iter()
+                        .flat_map(unrecognized_attribute_items)
+                        .next();
+                    if let Some(item) = attributes {
+                        return Err(item.into());
+                    }
+                    Ok(Self::decoded(validated, strictness, known_element_types, known_claim_types))
+                }
+                Strictness::Lenient => {
+                    let validated = Self::decode_checked(der)?;
+                    Ok(Self::decoded(validated, strictness, known_element_types, known_claim_types))
+                }
+            }
+        }
+
+        /// Like [`Self::from_pem`], with the caller's choice of [`Strictness`]; see [`Self::from_der_with`].
+        ///
+        /// Only available with the `allow_lenient_parsing` feature.
+        pub fn from_pem_with(
+            text: &str,
+            strictness: Strictness,
+            known_element_types: Option<&'a KnownElementTypes>,
+            known_claim_types: Option<&'a KnownClaimTypes>,
+        ) -> Result<Self, PkixAttestError> {
+            let der = Self::unwrap_pem(text)?;
+            Self::from_der_with(&der, strictness, known_element_types, known_claim_types)
+        }
+
+        /// Evidence that passed [`Self::decode_checked`] and whatever its mode allows of its unrecognized items.
+        fn decoded(
+            validated: profile::ValidatedEvidence,
+            strictness: Strictness,
+            known_element_types: Option<&'a KnownElementTypes>,
+            known_claim_types: Option<&'a KnownClaimTypes>,
+        ) -> Self {
+            let mut decoded = Self::new(
+                validated,
+                known_element_types.unwrap_or(&BUILTIN_ELEMENT_TYPES),
+                known_claim_types.unwrap_or(&BUILTIN_CLAIM_TYPES),
+            );
+            decoded.strictness = strictness;
+            decoded
+        }
+
+        /// The mode this Evidence was decoded with. Evidence that was built, not decoded, is `Strict`.
+        ///
+        /// Only available with the `allow_lenient_parsing` feature.
+        pub fn strictness(&self) -> Strictness {
+            self.strictness
+        }
+
+        /// What this Evidence has that the profile does not list or the registries do not know, and that its decoding
+        /// mode accepted, in document order: entries of `digestAlgorithms` that are not the `SignerInfo`'s, then
+        /// elements and claims, then signed and unsigned attributes (`signing-time` among them).
+        ///
+        /// The claims of an unrecognized element are not listed separately. Evidence decoded `Strict` has none of the
+        /// last three kinds; an unused digest algorithm is accepted, and listed, in every mode.
+        ///
+        /// Only available with the `allow_lenient_parsing` feature.
+        pub fn unrecognized(&self) -> Vec<UnrecognizedItem> {
+            let attributes = profile::only_signer_info(&self.signed_data).into_iter().flat_map(unrecognized_attribute_items);
+            self.unused_digest_algorithms()
+                .into_iter()
+                .map(UnrecognizedItem::DigestAlgorithm)
+                .chain(unrecognized_payload_items(&self.payload, self.known_element_types, self.known_claim_types))
+                .chain(attributes)
+                .collect()
+        }
+
+        /// The `digestAlgorithms` entries other than the `SignerInfo`'s digest algorithm (see `profile.rs`, which
+        /// accepts them), by OID.
+        fn unused_digest_algorithms(&self) -> Vec<ObjectIdentifier> {
+            let Some(signer_info) = profile::only_signer_info(&self.signed_data) else {
+                return Vec::new();
+            };
+            let used = codecs::der::encode(&signer_info.digest_algorithm).unwrap_or_default();
+            self.signed_data
+                .digest_algorithms
+                .to_vec()
+                .into_iter()
+                .filter(|algorithm| {
+                    !codecs::der::encode(*algorithm).is_ok_and(|encoded| bouncycastle_utils::ct::ct_eq_bytes(&encoded, &used))
+                })
+                .map(|algorithm| algorithm.algorithm.clone())
+                .collect()
+        }
+    }
 }

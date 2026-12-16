@@ -1,157 +1,168 @@
 use std::fmt;
 use crate::crypto::CryptoError;
-use crate::formats::pkixattest_cms::asn1;
 use crate::formats::pkixattest_cms::parser::UnrecognizedItem;
 
 /// An error from building, signing, encoding or decoding CMS-based PKIX Evidence
 /// (draft-ietf-rats-pkix-key-attestation, `cms` branch).
 ///
-/// A variant exists only where a caller would act differently on it; the detail (what was wrong
-/// and where) is in the message. Tests that must tell two failures of one variant apart match a
-/// substring of its message.
+/// A variant exists only where a caller would act differently on it; the detail is in its payload.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PkixAttestError {
-    /// A builder or signing call was given input that cannot be used, for example a duplicate
-    /// claim, an invalid claim value, a key that does not match its certificate, or an empty key
-    /// ID. The caller fixes the input.
-    InvalidInput(String),
+    /// The Evidence breaks a rule of the draft, whether it was received (the input is malformed and is rejected) or
+    /// is being built (the caller's input would make it so, and is refused). This includes DER that is corrupt or
+    /// not canonical.
+    InvalidEvidence(EvidenceValidationError),
 
-    /// A claim type that the registry does not know. The caller may skip the claim.
-    ClaimTypeUnknown(String),
+    /// An element or claim type that the registry does not know, named by its name or OID: given to the builder,
+    /// or found by a Strict decoder. The caller may skip it, or register the type.
+    UnknownType(String),
 
-    /// Received Evidence is not valid DER, is not canonical DER, has trailing data, or contains a
-    /// certificate that does not parse. The input is corrupt.
-    InvalidEncoding(String),
+    /// A type given to [`KnownElementTypes::add`](super::KnownElementTypes::add) or
+    /// [`KnownClaimTypes::add`](super::KnownClaimTypes::add) has a name that another known type already has.
+    RegistryConflict(String),
 
-    /// Received Evidence is well-formed, but violates a requirement of the draft.
-    ProfileViolation(String),
-
-    /// Evidence contains an element or claim that this decoding does not recognize and was asked
-    /// to reject.
-    Unrecognized(UnrecognizedItem),
-
-    // Phase 2: no code produces `Incomplete` or `Signer` until `sign()` exists.
+    // Phase 2: no code produces `Incomplete` until `sign()` exists.
 
     /// The Evidence cannot be encoded while a registered signer is still waiting for its
     /// signature. Attach the missing signature made elsewhere, for example in an offboard HSM.
     Incomplete(String),
 
-    /// A local signer failed, or returned an empty signature.
+    /// The signer's key or certificate cannot be used (a cryptographic operation on it failed), or a local signer
+    /// failed or returned an empty signature.
     Signer(String),
 }
 
-/// Constructors for the messages that more than one place raises, so that each text exists once.
-/// Each is a [`PkixAttestError::InvalidInput`], except `claim_type_unknown` and `profile_violation`,
-/// which are the variant they are named for.
-impl PkixAttestError {
-    pub(crate) fn duplicate_not_allowed() -> Self {
-        Self::InvalidInput("This element or claim type is already present, and duplicates are not allowed.".into())
-    }
+/// Specific detail on why the Evidence is malformed: one variant per rule of the draft that LibAttest checks,
+/// in the CMS envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvidenceValidationError {
+    /// When decoding: not DER, not canonical DER, not the type it should be, or with data after it.
+    /// When encoding: it could not be encoded.
+    InvalidEncoding,
 
-    pub(crate) fn claim_element_mismatch() -> Self {
-        Self::InvalidInput("The claim cannot belong to this element type.".into())
-    }
+    // ---- the CMS envelope ----
+    /// `ContentInfo.contentType` is not `id-signedData`.
+    ContentInfoContentType,
+    /// `SignedData.version` is not 3.
+    SignedDataVersion,
+    /// `SignedData.crls` is present.
+    CrlsPresent,
+    /// An element of `SignedData.certificates` uses an alternative of `CertificateChoices` other than `certificate` (X.509).
+    CertificateAlternative,
+    /// `SignedData.signerInfos` does not have exactly one `SignerInfo`. The builder raises it for a second signer.
+    SignerInfoCount,
+    /// `SignedData.digestAlgorithms` does not contain the `SignerInfo`'s digest algorithm.
+    DigestAlgorithmMissing,
+    /// A `digestAlgorithms` entry that is not the `SignerInfo`'s. Accepted in every mode: no decoder raises it.
+    UnusedDigestAlgorithm,
+    /// `encapContentInfo.eContentType` is not `id-ct-pkixEvidence`.
+    EContentType,
+    /// `encapContentInfo.eContent` is absent (detached content).
+    EContentAbsent,
+    /// `SignerInfo.version` does not match its `sid`: 1 for `issuerAndSerialNumber`, 3 for `subjectKeyIdentifier`.
+    SignerInfoVersion,
+    /// `SignerInfo.sid` names, by `issuerAndSerialNumber`, a certificate that is not in `SignedData.certificates`.
+    SidCertificateNotIncluded,
+    /// `SignerInfo.signedAttrs` is absent.
+    SignedAttrsAbsent,
+    /// `signedAttrs` has other than exactly one `content-type` or `message-digest` attribute.
+    SignedAttributeCount,
+    /// A `content-type`, `message-digest` or `signing-certificate-v2` attribute has other than exactly one value.
+    AttributeValueCount,
+    /// The `content-type` signed attribute is not `id-ct-pkixEvidence`.
+    ContentTypeAttribute,
+    /// A signed attribute that the profile does not list, `signing-time` among them. Rejected by Strict decoding.
+    UnlistedSignedAttribute,
+    /// An unsigned attribute other than `countersignature`. Rejected by Strict decoding.
+    UnlistedUnsignedAttribute,
 
-    pub(crate) fn element_type_unknown() -> Self {
-        Self::InvalidInput("The element type is not known; its configuration may need to be loaded first.".into())
-    }
+    // ---- the PkixEvidence payload ----
+    /// `PkixEvidence.version` is not 1.
+    UnsupportedVersion,
+    /// `reportedElements` is empty: the Evidence must report at least one element.
+    NoReportedElements,
+    /// A `ReportedElement` has no claims: each element must contain at least one claim.
+    EmptyElement,
+    /// An element or claim type is not a valid OID: fewer than two arcs, a first arc above 2, or a second arc of
+    /// 40 or more under a first arc of 0 or 1.
+    InvalidObjectIdentifier,
+    /// A claim value that is not valid for its claim type, or, for a claim type the registry does not know, not
+    /// one well-formed DER value.
+    InvalidClaimValue,
+    /// A claim type that takes a value was given none.
+    MissingClaimValue,
+    /// A known claim type in an element of a type other than the one it belongs to, for example a key claim in the
+    /// `platform` element.
+    ClaimElementMismatch,
+    /// The `platform` element's `fipslevel` claim is not 1 to 4.
+    InvalidFipsLevel,
+    /// The `platform` element's `cceallevel` claim is not in the syntax of the draft's section 5.1.5, when its
+    /// `ccscheme` begins with `ISO15408`, `CCRA` or `EUCC`; see `valid_cc_eal_level` in `asn1.rs`.
+    InvalidCcEalLevel,
+    /// A `key` element claims `device-bound` but also claims that the key is not `local`, is `extractable`, or is
+    /// not `never-extractable`.
+    ContradictoryDeviceBound,
+    /// A second element of a type that may appear only once: the `transaction` or `platform` element, or a custom
+    /// element type whose registry entry does not allow duplicates.
+    DuplicateElement,
+    /// A second claim of a type that may appear only once in its element.
+    DuplicateClaim,
+    /// A `key` element has no `key_identifier` claim, which is mandatory.
+    MissingKeyIdentifier,
+    /// Two `key` elements have the same `key_identifier`: each key's identifier must be unique in the Evidence.
+    DuplicateKeyIdentifier,
 
-    pub(crate) fn claim_type_unknown() -> Self {
-        Self::ClaimTypeUnknown("The claim type is not known; its configuration may need to be loaded first.".into())
-    }
+    // ---- the signer ----
+    /// A key ID that is empty.
+    EmptyKeyId,
+    /// The signing key's SPKI is not the AK's.
+    SignerKeyMismatch,
+}
 
-    pub(crate) fn invalid_claim_value() -> Self {
-        Self::InvalidInput("The claim value is not valid for its claim type.".into())
-    }
-
-    pub(crate) fn invalid_der_value() -> Self {
-        Self::InvalidInput("The value is not a single, well-formed DER encoding.".into())
-    }
-
-    pub(crate) fn invalid_object_identifier() -> Self {
-        Self::InvalidInput("The element or claim type is not a valid object identifier.".into())
-    }
-
-    pub(crate) fn empty_element() -> Self {
-        Self::InvalidInput("An element must contain at least one claim.".into())
-    }
-
-    pub(crate) fn payload_encoding() -> Self {
-        Self::InvalidInput("Failed to DER-encode the Evidence payload.".into())
-    }
-
-    pub(crate) fn evidence_encoding() -> Self {
-        Self::InvalidInput("Failed to DER-encode the Evidence.".into())
-    }
-
-    pub(crate) fn no_reported_elements() -> Self {
-        Self::InvalidInput("The Evidence must contain at least one element.".into())
-    }
-
-    pub(crate) fn missing_claim_value() -> Self {
-        Self::InvalidInput("The claim requires a value, but none was given.".into())
-    }
-
-    pub(crate) fn empty_key_id() -> Self {
-        Self::InvalidInput("The key ID must not be empty.".into())
-    }
-
-    pub(crate) fn signer_key_mismatch() -> Self {
-        Self::InvalidInput("The signing key does not match the AK's SubjectPublicKeyInfo.".into())
-    }
-
-    /// A cryptographic failure while checking a builder's or signer's input.
-    pub(crate) fn crypto_input(error: CryptoError) -> Self {
-        Self::InvalidInput(format!("A cryptographic operation failed: {error}."))
-    }
-
-    /// A requirement of the draft that decoded Evidence violates.
-    pub(crate) fn profile_violation(error: asn1::EvidenceValidationError) -> Self {
-        Self::ProfileViolation(format!("invalid PKIX Evidence: {error:?}"))
+impl fmt::Display for EvidenceValidationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{self:?}")
     }
 }
 
-/// The error of the builder: [`asn1::EvidenceValidationError`] is rendered as an
-/// [`PkixAttestError::InvalidInput`]. Decoding renders it as a
-/// [`PkixAttestError::ProfileViolation`] instead.
-impl From<asn1::EvidenceValidationError> for PkixAttestError {
-    fn from(error: asn1::EvidenceValidationError) -> Self {
-        use asn1::EvidenceValidationError as Validation;
-        let message = match error {
-            Validation::NoReportedElements => "The Evidence must contain at least one element.",
-            Validation::EmptyElement => "An element must contain at least one claim.",
-            Validation::InvalidObjectIdentifier => "The element or claim type is not a valid object identifier.",
-            Validation::InvalidClaimValue => "The claim value is not valid for its claim type.",
-            Validation::ClaimElementMismatch => "The claim cannot belong to this element type.",
-            Validation::InvalidFipsLevel => "The FIPS 140 level must be between 1 and 4.",
-            Validation::InvalidCcEalLevel => "The Common Criteria EAL level must be one of EAL1 to EAL7.",
-            Validation::ContradictoryDeviceBound => {
-                "A device-bound key cannot also be non-local, extractable, or not never-extractable."
-            }
-            Validation::MissingKeyIdentifier => "Mandatory claim \"key_identifier\" is missing.",
-            Validation::DuplicateKeyIdentifier => {
-                "Two key elements have the same identifier; each \"key_identifier\" must be unique."
-            }
-            Validation::DuplicateElement | Validation::DuplicateClaim => {
-                "This element or claim type is already present, and duplicates are not allowed."
-            }
-            other => return Self::InvalidInput(format!("The Evidence failed validation: {other:?}.")),
-        };
-        Self::InvalidInput(message.to_string())
+impl std::error::Error for EvidenceValidationError {}
+
+impl From<EvidenceValidationError> for PkixAttestError {
+    fn from(error: EvidenceValidationError) -> Self {
+        Self::InvalidEvidence(error)
+    }
+}
+
+/// What a Strict decoder rejects: an element or claim that the registries do not know is
+/// [`PkixAttestError::UnknownType`]; anything else is something the profile does not list.
+impl From<UnrecognizedItem> for PkixAttestError {
+    fn from(item: UnrecognizedItem) -> Self {
+        use EvidenceValidationError as Invalid;
+        match item {
+            UnrecognizedItem::Element(_) | UnrecognizedItem::Claim { .. } => Self::UnknownType(item.to_string()),
+            UnrecognizedItem::SignedAttribute(_) => Invalid::UnlistedSignedAttribute.into(),
+            UnrecognizedItem::UnsignedAttribute(_) => Invalid::UnlistedUnsignedAttribute.into(),
+            UnrecognizedItem::DigestAlgorithm(_) => Invalid::UnusedDigestAlgorithm.into(),
+        }
+    }
+}
+
+/// A cryptographic failure on the signer's key or certificate.
+impl From<CryptoError> for PkixAttestError {
+    fn from(error: CryptoError) -> Self {
+        Self::Signer(format!("A cryptographic operation on the signer's key or certificate failed: {error}."))
     }
 }
 
 impl fmt::Display for PkixAttestError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidInput(message)
-            | Self::ClaimTypeUnknown(message)
-            | Self::InvalidEncoding(message)
-            | Self::ProfileViolation(message)
-            | Self::Incomplete(message)
-            | Self::Signer(message) => formatter.write_str(message),
-            Self::Unrecognized(item) => write!(formatter, "unrecognized {item}"),
+            Self::InvalidEvidence(error) => write!(formatter, "invalid Evidence: {error}"),
+            Self::UnknownType(what) => write!(formatter, "{what} is not in the registry"),
+            Self::RegistryConflict(message) | Self::Incomplete(message) | Self::Signer(message) => {
+                formatter.write_str(message)
+            }
         }
     }
 }

@@ -1,17 +1,11 @@
-//! # PKIX Key Attestation, CMS envelope
+//! # PKIX Key Attestation
 //!
-//! The Evidence payload, the claim and element registries and the Evidence builder for the CMS-based
-//! draft-ietf-rats-pkix-key-attestation (the `cms` branch of `ietf-rats-wg/key-attestation`, commit
-//! `b80ef90`). In that draft the Evidence is a CMS `ContentInfo` holding a `SignedData` with exactly
+//! The Evidence payload, the claim and element registries and the Evidence builder for
+//! draft-ietf-rats-pkix-key-attestation. In that draft the Evidence is a CMS `ContentInfo` holding a `SignedData` with exactly
 //! one `SignerInfo`, which encapsulates a `PkixEvidence` payload.
 //!
-//! This module is a self-contained sibling of the `pkixattest` module, which
-//! implements the earlier, pre-CMS envelope. The two share no code; the payload and the claim
-//! tables are copies of each other, apart from the `ak-spki` claim, which the CMS draft removed.
-//! What exists so far is the payload side and decoding. [`PkixEvidenceBuilder`] builds the `PkixEvidence`, and
-//! encodes it with [`EvidenceFormat::encode`](crate::formats::EvidenceFormat::encode); [`PkixEvidence::from_der`]
-//! decodes received Evidence and checks it against the draft's CMS profile. Signing and verifying Evidence are not
-//! implemented yet.
+//! This module is a self-contained implementation of the CMS profile required for producing and parsing
+//! PKIX Attestation.
 //!
 //! ```
 //! use attest::formats::pkixattest_cms::PkixEvidenceBuilder;
@@ -35,13 +29,14 @@
 //! and check it against the profile of the draft's section "CMS SignedData Profile": canonical DER, `SignedData`
 //! version 3, no `crls`, only `certificate` choices, exactly one `SignerInfo`, a `version` that fits the `sid`,
 //! `content-type` and `message-digest` signed attributes, and an `eContent` that is a valid `PkixEvidence`. A
-//! violation of one of those is [`PkixAttestError::ProfileViolation`]; input that is not DER, or does not decode as
-//! the type it should be, is [`PkixAttestError::InvalidEncoding`]. **Decoding does not verify the signature.**
+//! violation of one of those, or input that is not DER or does not decode as the type it should be, is
+//! [`PkixAttestError::InvalidEvidence`], with the [`EvidenceValidationError`] that says which. **Decoding does not
+//! verify the signature.**
 //!
-//! What the draft lets a receiver skip, `from_der` rejects with [`PkixAttestError::Unrecognized`]: signed attributes
-//! beyond `content-type`, `message-digest` and `signing-certificate-v2` (the forbidden `signing-time` is one),
-//! unsigned attributes other than `countersignature`, and elements and claims that the registries given to
-//! `from_der` do not have. Custom elements and claims are an extension point of the draft, so ones that the given
+//! What the draft lets a receiver skip, `from_der` rejects: signed attributes beyond `content-type`,
+//! `message-digest` and `signing-certificate-v2` (the forbidden `signing-time` is one) and unsigned attributes other
+//! than `countersignature`, as [`PkixAttestError::InvalidEvidence`]; and elements and claims that the registries
+//! given to `from_der` do not have, as [`PkixAttestError::UnknownType`]. Custom elements and claims are an extension point of the draft, so ones that the given
 //! registries do recognize are accepted. A `countersignature` is recognized by its attribute type, and its value is
 //! not decoded. An entry in `digestAlgorithms` beyond the `SignerInfo`'s is accepted.
 //!
@@ -55,7 +50,7 @@
 //! The Evidence has exactly one signer, the Attester's Attestation Key (AK).
 //! [`PkixEvidenceBuilder::add_signer`] registers it, as an [`AkSigner`] that names the AK by its
 //! certificate or by its SPKI and may hold its private key. A second call fails with
-//! [`PkixAttestError::InvalidInput`]. Registering a signer checks its inputs but does not change the
+//! [`EvidenceValidationError::SignerInfoCount`]. Registering a signer checks its inputs but does not change the
 //! payload: unlike in `pkixattest`, the AK is not named in a claim (the draft's `ak-spki` claim
 //! is gone, and its OID, `{ id-evidence-claim-transaction 2 }`, is reserved).
 //!
@@ -68,7 +63,7 @@
 //!   Custom claims may use caller-defined OIDs; those are kept as supplied, not rebased.
 //! - **`id-kp-attestationKey`.** The draft assigns no OID. [`oids::ATTESTATION_KEY_EKU_OID`]
 //!   (`1.3.6.1.4.1.32473.100.9999`, on the RFC 5612 documentation arc) is a placeholder used by
-//!   [`x509_extensions`]. It must be replaced when the final value is assigned.
+//!   `EvidenceFormat::x509_ak_extensions`. It must be replaced when the final value is assigned.
 //! - **`id-ct-pkixEvidence`.** The content type of the encapsulated payload will be assigned by IANA
 //!   under the S/MIME content-type arc (`1.2.840.113549.1.9.16.1`). [`oids::ID_CT_PKIX_EVIDENCE`]
 //!   (`1.3.6.1.4.1.32473.100.9998`, the prototyping value that the draft's IANA section names, on the
@@ -82,12 +77,10 @@
 //! constants are named after the draft's ASN.1 identifiers, upper-cased with underscores
 //! (`id-evidence-claim-key-identifier` is [`oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER`]).
 
-// Phases 2 and 3 add signing and verification (see the plan).
-
 pub mod errors;
 pub mod oids;
 
-pub use errors::PkixAttestError;
+pub use errors::{EvidenceValidationError, PkixAttestError};
 pub use known_claims::KnownClaimTypes;
 pub use known_elements::{ElementConfig, KnownElementTypes};
 pub use parser::UnrecognizedItem;
@@ -102,30 +95,11 @@ pub(crate) mod parser;
 mod profile;
 
 use asn1::*;
-use crate::crypto::{ExtensionRequests, KeyUsageBit};
+use crate::crypto::KeyUsageBit;
+use crate::formats::EvidenceFormat;
 use crate::crypto::x509::Certificate as CryptoCertificate;
 
-/// Certificate extensions that the draft's section "Attestation Key Certificate Chain" requires of
-/// the AK certificate:
-///
-/// > "the certificate MUST include the Extended Key Usage (EKU) certificate extension; containing
-/// > `id-kp-attestationKey`, as defined in this specification; and, the `KeyUsage` extension (KU)
-/// > MUST have the `digitalSignature` bit set."
-/// >
-/// > "An EKU that includes only a single KeyPurposeId of `id-kp-attestationKey` SHOULD be marked as
-/// > `critical`." Along with other attestation-related KeyPurposeIds, it SHOULD NOT be critical.
-///
-/// (Quoted from the draft; consult it for the normative text when adding profiles.) The
-/// constraints apply to the AK that signs the `SignerInfo`, not to countersigners.
-pub fn x509_extensions() -> ExtensionRequests {
-    ExtensionRequests {
-        key_usage: vec![KeyUsageBit::DigitalSignature],
-        extended_key_usage: vec![oids::ATTESTATION_KEY_EKU_OID.to_string()],
-        extended_key_usage_critical: true,
-    }
-}
-
-/// Checks that an AK certificate has what [`x509_extensions`] asks for: every requested Key Usage
+/// Checks that an AK certificate has what `EvidenceFormat::x509_ak_extensions` asks for: every requested Key Usage
 /// bit asserted, and every requested Extended Key Usage present. This is the verifying side of
 /// the same requirement, derived from the same definition, so the two cannot drift apart.
 ///
@@ -134,7 +108,7 @@ pub fn x509_extensions() -> ExtensionRequests {
 // Phase 3: the verifier calls this.
 #[allow(dead_code)]
 fn validate_ak_certificate(certificate: &CryptoCertificate) -> Result<(), String> {
-    let required = x509_extensions();
+    let required = PkixEvidence::x509_ak_extensions();
 
     if !required.key_usage.is_empty() {
         let usage = certificate
@@ -172,79 +146,8 @@ fn validate_ak_certificate(certificate: &CryptoCertificate) -> Result<(), String
 }
 
 #[cfg(test)]
-mod ak_certificate_tests {
-    /// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
-    const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
-
-    use super::*;
-    use crate::crypto::x509::{create_test_ca_certificate, issue_certificate};
-    use crate::crypto::{Signer, SigningAlg, SigningKey};
-
-    /// A certificate for a fresh key, issued with the given extension requests.
-    fn issue(requests: &ExtensionRequests) -> CryptoCertificate {
-        let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
-        let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        issue_certificate(&ca, &ca_key, "CN=AK", &key.subject_public_key_info_der().unwrap(), requests, CERT_LIFETIME).unwrap()
-    }
-
-    #[test]
-    fn a_certificate_issued_from_x509_extensions_is_accepted() {
-        // What the creation side requests is, by construction, what the verifying side accepts.
-        assert_eq!(validate_ak_certificate(&issue(&x509_extensions())), Ok(()));
-    }
-
-    #[test]
-    fn every_requested_extended_key_usage_is_required() {
-        let mut requests = x509_extensions();
-
-        // No EKU extension at all.
-        requests.extended_key_usage.clear();
-        assert_eq!(
-            validate_ak_certificate(&issue(&requests)),
-            Err("Extended Key Usage is absent".to_string())
-        );
-
-        // An EKU extension without the attestation EKU.
-        requests.extended_key_usage = vec!["1.2.3.4".to_string()];
-        assert_eq!(
-            validate_ak_certificate(&issue(&requests)),
-            Err("id-kp-attestationKey is absent".to_string())
-        );
-
-        // The attestation EKU among others is fine, and so is a non-critical EKU (only a SHOULD).
-        requests.extended_key_usage = vec!["1.2.3.4".to_string(), oids::ATTESTATION_KEY_EKU_OID.to_string()];
-        requests.extended_key_usage_critical = false;
-        assert_eq!(validate_ak_certificate(&issue(&requests)), Ok(()));
-    }
-
-    #[test]
-    fn key_usage_with_digital_signature_is_required() {
-        use crate::crypto::x509::{issue_test_certificate, test_extension};
-        use x509_cert::der::flagset::FlagSet;
-        use x509_cert::ext::pkix::{KeyUsage, KeyUsages};
-
-        let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
-        let spki = SigningKey::generate(SigningAlg::Ecdsa(256))
-            .unwrap()
-            .subject_public_key_info_der()
-            .unwrap();
-        let issue = |extensions| {
-            issue_test_certificate(&ca, &ca_key, "CN=AK", &spki, false, None, extensions).unwrap()
-        };
-
-        // No Key Usage extension at all.
-        assert_eq!(validate_ak_certificate(&issue(vec![])), Err("Key Usage is absent".to_string()));
-
-        // A Key Usage extension without digitalSignature.
-        let usage = test_extension("2.5.29.15", true, &KeyUsage(FlagSet::from(KeyUsages::KeyCertSign))).unwrap();
-        assert_eq!(
-            validate_ak_certificate(&issue(vec![usage])),
-            Err("digitalSignature is not asserted".to_string())
-        );
-    }
-}
+#[path = "tests/ak_certificate_tests.rs"]
+mod ak_certificate_tests;
 
 #[cfg(test)]
 #[path = "tests/draft08_tests.rs"]

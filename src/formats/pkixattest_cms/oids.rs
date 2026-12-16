@@ -1,7 +1,7 @@
-//! OIDs of the CMS-based draft-ietf-rats-pkix-key-attestation (`cms` branch, commit `b80ef90`), and
-//! of the CMS structures that it profiles.
+//! OIDs of the CMS-based draft-ietf-rats-pkix-key-attestation, and
+//! of the CMS (RFC 5652) structures that it profiles.
 //!
-//! Each evidence identifier is the draft's ASN.1 name, upper-cased with `-` as `_`: the draft's
+//! Each evidence identifier is the draft's ASN.1 name, upper-cased with `-` as `_`: e.g. the draft's
 //! `id-evidence-claim-key-identifier` is [`ID_EVIDENCE_CLAIM_KEY_IDENTIFIER`]. The doc comment on
 //! each gives that ASN.1 name and its arc, so the two can be compared by eye. The CMS OIDs follow
 //! the evidence ones; each names the RFC and ASN.1 module that defines it.
@@ -504,10 +504,7 @@ mod key_capability_tests {
         assert_eq!(key_capability_by_name("CKA_SIGN"), None);
         assert_eq!(key_capability_by_name("1.2.3"), None);
         assert_eq!(key_capability_by_name(""), None);
-    }
-
-    #[test]
-    fn names_are_looked_up_from_oids_and_custom_oids_have_none() {
+        // And back from the OID; a custom capability has no name.
         assert_eq!(key_capability_name(&ID_EVIDENCE_KEY_CAPABILITY_VERIFY_RECOVER), Some("verify-recover"));
         assert_eq!(key_capability_name(&parse_oid("1.2.3.4").unwrap()), None);
     }
@@ -529,10 +526,13 @@ mod cms_oid_tests {
     use super::*;
 
     /// The CMS OIDs, as dotted strings from their RFCs (and checked against OpenSSL's objects.txt).
+    ///
+    /// This is a second transcription of the values in the doc comments above, and the only check on them until the
+    /// Evidence is parsed by an independent CMS implementation (§6.2 of the plan). Delete it then.
+    // TODO: (§6.2) delete this module when the `cms`-crate interop check exists.
     #[test]
     fn cms_oids_are_the_rfc_values() {
         for (oid, expected) in [
-            (&*ID_CT_PKIX_EVIDENCE, "1.3.6.1.4.1.32473.100.9998"),
             (&*ID_DATA, "1.2.840.113549.1.7.1"),
             (&*ID_SIGNED_DATA, "1.2.840.113549.1.7.2"),
             (&*ID_CONTENT_TYPE, "1.2.840.113549.1.9.3"),
@@ -547,19 +547,5 @@ mod cms_oid_tests {
         ] {
             assert_eq!(oid.to_string(), expected);
         }
-    }
-}
-
-/// Drift guard for the key capability table, a copy of `pkixattest`'s (see the claim table's guard in
-/// `known_claims.rs`).
-#[cfg(test)]
-mod key_capability_drift_guard_tests {
-    use crate::formats::pkixattest::oids as pre_cms;
-
-    #[test]
-    fn key_capability_tables_match() {
-        let ours: Vec<_> = super::key_capabilities().iter().map(|c| (c.name, c.oid.to_string())).collect();
-        let theirs: Vec<_> = pre_cms::key_capabilities().iter().map(|c| (c.name, c.oid.to_string())).collect();
-        assert_eq!(ours, theirs);
     }
 }

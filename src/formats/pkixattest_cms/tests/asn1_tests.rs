@@ -142,6 +142,39 @@ fn in_profile_evidence_needs_no_opaque_slot_and_re_encodes_exactly() {
     }
 }
 
+/// In-profile Evidence with one extra unsigned attribute, of a type nobody knows; and that attribute, as reported.
+fn evidence_with_unknown_unsigned_attribute() -> (Vec<u8>, crate::formats::pkixattest_cms::UnrecognizedItem) {
+    let unknown = Oid::new(&[1u32, 2, 3, 4]).unwrap().to_owned();
+    let mut signed_data = sample_signed_data(None);
+    let mut signer_info = signed_data.signer_infos.to_vec()[0].clone();
+    signer_info.unsigned_attrs = Some(SetOf::from_vec(vec![attribute(&unknown, Any::new(vec![0x05, 0x00]))]));
+    signed_data.signer_infos = SetOf::from_vec(vec![signer_info]);
+    (wrap(&signed_data), crate::formats::pkixattest_cms::UnrecognizedItem::UnsignedAttribute(unknown))
+}
+
+/// A Strict decoder rejects what it does not recognize with the same item that a lenient decode reports.
+#[test]
+fn strict_decoding_rejects_an_unrecognized_item_with_the_item() {
+    use crate::formats::pkixattest_cms::PkixAttestError;
+    let (der, item) = evidence_with_unknown_unsigned_attribute();
+    assert_eq!(PkixEvidence::from_der(&der, None, None).unwrap_err(), PkixAttestError::Unrecognized(item));
+}
+
+/// `StrictIgnoreUnrecognized` rejects an unrecognized attribute like Strict; `Lenient` accepts and reports it.
+#[cfg(feature = "allow_lenient_parsing")]
+#[test]
+fn lenient_decoding_reports_the_item_that_strict_decoding_rejects() {
+    use crate::formats::pkixattest_cms::PkixAttestError;
+    use crate::formats::Strictness;
+    let (der, item) = evidence_with_unknown_unsigned_attribute();
+    assert_eq!(
+        PkixEvidence::from_der_with(&der, Strictness::StrictIgnoreUnrecognized, None, None).unwrap_err(),
+        PkixAttestError::Unrecognized(item.clone())
+    );
+    let evidence = PkixEvidence::from_der_with(&der, Strictness::Lenient, None, None).unwrap();
+    assert_eq!(evidence.unrecognized(), vec![item]);
+}
+
 /// With the choice of mode, in-profile Evidence has nothing to report in any of them.
 #[cfg(feature = "allow_lenient_parsing")]
 #[test]

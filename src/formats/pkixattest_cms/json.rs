@@ -12,6 +12,8 @@
 //! Elements of a custom type are built through the API instead: a JSON parser could not tell an
 //! element from a claim whose value is itself nested, so the form keeps the element level fixed.
 //! Custom *claims* on the built-in elements work, given registries that know them.
+//! 
+//! TODO: I'm not actually sure that this is true; custom elements should work, as long as they are registered.
 //!
 //! Binary claims are base64; time claims are integer Unix seconds or RFC 3339 strings; the
 //! `key_purpose` claim is a list of key capability names (such as `"sign"`) or dotted OIDs.

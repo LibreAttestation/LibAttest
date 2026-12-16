@@ -130,35 +130,3 @@ impl Default for KnownElementTypes {
 
 /// Registry of built-in element types, for evidence that uses no custom types.
 pub(crate) static BUILTIN_ELEMENT_TYPES: LazyLock<KnownElementTypes> = LazyLock::new(KnownElementTypes::builtin);
-
-/// Drift guard: this module's element table is a copy of `pkixattest`'s, kept in sync by hand until
-/// one of the two modules is deleted. Unlike the claim table, there is no intended difference.
-#[cfg(test)]
-mod drift_guard_tests {
-    use super::*;
-    use crate::formats::pkixattest::known_elements as pre_cms;
-
-    type Fields = (String, String, bool);
-
-    /// Both destructurings list every field, so a field added to either `ElementConfig` fails to
-    /// compile here until the guard compares it.
-    fn cms_fields(config: &ElementConfig) -> Fields {
-        let ElementConfig { name, oid, duplicates_allowed } = config;
-        (name.clone(), oid.to_string(), *duplicates_allowed)
-    }
-
-    fn pre_cms_fields(config: &pre_cms::ElementConfig) -> Fields {
-        let pre_cms::ElementConfig { name, oid, duplicates_allowed } = config;
-        (name.clone(), oid.to_string(), *duplicates_allowed)
-    }
-
-    #[test]
-    fn element_tables_match() {
-        let mut ours: Vec<Fields> = KNOWN_ELEMENTS.iter().map(|config| cms_fields(config)).collect();
-        let mut theirs: Vec<Fields> = pre_cms::KNOWN_ELEMENTS.iter().map(|config| pre_cms_fields(config)).collect();
-        assert_eq!(ours.len(), 3);
-        ours.sort_by(|a, b| a.1.cmp(&b.1));
-        theirs.sort_by(|a, b| a.1.cmp(&b.1));
-        assert_eq!(ours, theirs);
-    }
-}

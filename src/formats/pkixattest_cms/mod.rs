@@ -35,9 +35,9 @@
 //!
 //! What the draft lets a receiver skip, `from_der` rejects: signed attributes beyond `content-type`,
 //! `message-digest` and `signing-certificate-v2` (the forbidden `signing-time` is one) and unsigned attributes other
-//! than `countersignature`, as [`PkixAttestError::InvalidEvidence`]; and elements and claims that the registries
-//! given to `from_der` do not have, as [`PkixAttestError::UnknownType`]. Custom elements and claims are an extension point of the draft, so ones that the given
-//! registries do recognize are accepted. A `countersignature` is recognized by its attribute type, and its value is
+//! than `countersignature`; and elements and claims that the registries given to `from_der` do not have. Each is
+//! [`PkixAttestError::Unrecognized`], carrying the [`UnrecognizedItem`]. Custom elements and claims are an
+//! extension point of the draft, so ones that the given registries do recognize are accepted. A `countersignature` is recognized by its attribute type, and its value is
 //! not decoded. An entry in `digestAlgorithms` beyond the `SignerInfo`'s is accepted.
 //!
 //! With the `allow_lenient_parsing` feature, `PkixEvidence::from_der_with` and `from_pem_with` take a
@@ -150,5 +150,5 @@ fn validate_ak_certificate(certificate: &CryptoCertificate) -> Result<(), String
 mod ak_certificate_tests;
 
 #[cfg(test)]
-#[path = "tests/draft08_tests.rs"]
-mod draft08_tests;
+#[path = "tests/draft09_tests.rs"]
+mod draft09_tests;

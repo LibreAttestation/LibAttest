@@ -253,11 +253,11 @@ fn the_reserved_ak_spki_oid_is_an_ordinary_unrecognized_claim() {
     let mut builder = PkixEvidenceBuilder::new();
     assert!(matches!(
         builder.add_claim_by_name("ak-spki".into(), Some(ClaimValue::Bytes(SPKI_DER.to_vec()))),
-        Err(PkixAttestError::UnknownType(_))
+        Err(PkixAttestError::UnregisteredType(_))
     ));
     assert!(matches!(
         builder.add_claim_by_oid(&reserved, Some(ClaimValue::Bytes(SPKI_DER.to_vec()))),
-        Err(PkixAttestError::UnknownType(_))
+        Err(PkixAttestError::UnregisteredType(_))
     ));
     assert!(builder.elements().is_empty());
 

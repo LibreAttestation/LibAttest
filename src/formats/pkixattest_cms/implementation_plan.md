@@ -129,8 +129,8 @@ After Phase 1, during review:
 - `impl EvidenceFormat for pkixattest_cms::PkixEvidence` exists, ahead of Phase 6.1: `encode` is `to_der`,
   `decode` / `decode_with` read PEM or DER (a bare payload in PEM is rejected), `from_json` is an error, and
   `to_json` is an error until Phase 6. Tested in `asn1_tests.rs`.
-- `PkixAttestError` was consolidated (§8.1): `InvalidEvidence(EvidenceValidationError)`, `UnknownType`,
-  `RegistryConflict`, `Incomplete`, `Signer`. `EvidenceValidationError` lives in `errors.rs`, is public, and has one
+- `PkixAttestError` was consolidated (§8.1): `InvalidEvidence(EvidenceValidationError)`,
+  `Unrecognized(UnrecognizedItem)`, `UnregisteredType`, `RegistryConflict`, `Incomplete`, `Signer`. `EvidenceValidationError` lives in `errors.rs`, is public, and has one
   fieldless variant per rule.
 - The lenient decoders are an inline `mod lenient` at the end of `pkix_evidence.rs`, not a separate file.
 
@@ -162,8 +162,9 @@ then no phase changes it:
 - **Its existing tests keep passing**, since it stays in the build. Code outside it (`formats/`, `verifier/`, the CLI)
   keeps working for `pkix-attest` Evidence as it does today, but gains nothing new for it.
 - **The two modules may now diverge.** When the draft changes claims, elements or the payload, change only
-  `pkixattest_cms`, and delete or narrow the drift guard (decision 2) and the payload-equality test (Phase 0.6) rather
-  than updating `pkixattest` to match. Neither module's public API has to mirror the other's any more.
+  `pkixattest_cms`, and delete or narrow the payload-equality test (Phase 0.6) rather than updating `pkixattest` to
+  match. (The drift guards over the claim, element and key capability tables are already gone; the tables are checked
+  against the draft itself, in `draft09_tests.rs` and `oids.rs`.) Neither module's public API has to mirror the other's any more.
 - **Porting is fine.** Copying `pkixattest`'s tests or code into `pkixattest_cms` (Phases 2 and 3) doesn't touch it.
 - **When outside code must change for `pkixattest`** (for example a trait it implements changed), do the quickest
   thing that keeps it building and its tests passing. Don't refactor it.
@@ -179,16 +180,19 @@ The maintainer's review after Phase 1 corrected the patterns below. Follow them 
   is invalid". Which API they called tells them whether to reject it or fix their input.
 - **No `String`s where the variant name says it all.** `EvidenceValidationError` variants are fieldless: no OIDs,
   versions, counts, paths or decoder messages. `Display` is the `Debug` form. Add a rule as a new variant, not as a
-  message. `String` payloads are kept only where they tell the caller something they need (`UnknownType` names the
-  type to skip or register).
+  message. `String` payloads are kept only where they tell the caller something they need (`UnregisteredType` echoes the
+  name or OID the builder was given, which says which of several failed).
 - **No duplicated message text** and no constructor helpers that each spell out a sentence. A rule's name exists once.
-- **Keep symmetric cases symmetric.** An unknown element and an unknown claim are one variant, from the builder and
-  from Strict decoding alike.
+- **Keep symmetric cases symmetric.** An unknown element and an unknown claim are one variant: `Unrecognized` from
+  Strict decoding, `UnregisteredType` from the builder. Everything Strict decoding rejects as unrecognized, elements,
+  claims and attributes alike, is the one `Unrecognized` variant.
 - **Reuse a variant across phases** rather than adding a near-copy: a second signer, and `sign()` with none, are
   `SignerInfoCount`, the same variant decoding raises. A crypto failure on the signer's key or certificate is
   `Signer`.
-- **Report data and errors are different things.** `UnrecognizedItem` is the lenient report; Strict decoding maps it
-  to an error instead of carrying it as a payload.
+- **When an error is exactly a report item, carry the item.** What Strict decoding rejects is what a less strict mode
+  reports in `unrecognized()`, so `Unrecognized(UnrecognizedItem)` carries the same item: don't flatten it to a
+  string or spread it over unrelated variants. Don't bend the report type to fit other errors either: the builder's
+  by-name lookups have no OID, so they are a separate `UnregisteredType(String)`.
 
 **Code shape**
 - **No abstraction for its own sake.** A helper with a generic `T` that has one instantiation, or closures that only
@@ -307,7 +311,8 @@ This is a summary of the draft text. The draft is normative; this list is a chec
 2. **Clone, self-contained.** `pkixattest_cms` copies everything it needs from `pkixattest`, including
    `known_claims.rs`, `known_elements.rs`, `oids.rs`, `json.rs` and the builder, and imports nothing from it.
    The cost was keeping the claim registries in sync by hand until one module is deleted; since `pkixattest` is now
-   frozen (§0.6), they may diverge. Step 0.5 adds a test that catches drift, to be deleted or narrowed when they do. The one intended difference is the `ak-spki` claim, which the clone drops
+   frozen (§0.6), they may diverge. Step 0.5 added a test that caught drift; it is deleted, and the
+   tables are checked against the draft instead. The one intended difference is the `ak-spki` claim, which the clone drops
    (the draft removed it) and which stays in `pkixattest`.
 3. **CMS ASN.1 is hand-written in the module, and kept light.** No third-party CMS crate at run time. `rasn` (already
    a dependency) is used for derives only. Tests use a full CMS crate as an independent parser (decision 8). Keeping
@@ -542,8 +547,7 @@ pub enum Strictness {
   Lenient tolerance of malformed input is reported the same way as skipped items, so a caller can always see what was
   accepted that Strict would have rejected.
 - **Lenient** accepts such items, and `unrecognized()` lists each one as the module's own `UnrecognizedItem`.
-  **Strict** fails decoding at the first one found: an unknown element or claim is `PkixAttestError::UnknownType`,
-  and an unlisted attribute is `InvalidEvidence(UnlistedSignedAttribute)` or `UnlistedUnsignedAttribute`.
+  **Strict** fails decoding at the first one found, with `PkixAttestError::Unrecognized` carrying that same item.
   **StrictIgnoreUnrecognized** behaves like Strict, except that unrecognized elements and claims are accepted and
   listed by `unrecognized()`, as in Lenient. It is meant for Verifiers that want the strict envelope but follow the
   draft's SHOULD for claims, and treat unrecognized elements the same way. It needs the same skip-and-report code as Lenient, so it is gated behind
@@ -601,8 +605,8 @@ allow_lenient_parsing = []
 | `from_der`, `from_pem`, `decode`, `decode_as`, `Verifier::new` | Strict | Strict |
 | `format_sniffer` (whole module) | present; decodes Lenient | not compiled |
 | `unrecognized()`, `Verifier::strictness()`, and the report fields `strictness` and `ignored` (in both the `Verifier`'s and the format modules' `VerificationReport`), with their JSON rendering | present | not compiled: every report is Strict by construction |
-| Skip-and-continue decoding (the `lenient` module in `pkix_evidence.rs`), and collecting `UnrecognizedItem`s | present | not compiled: the first unrecognized item is a Strict error (`UnknownType` or `InvalidEvidence`) |
-| `UnrecognizedItem` | present | present: Strict maps the first one to its error |
+| Skip-and-continue decoding (the `lenient` module in `pkix_evidence.rs`), and collecting `UnrecognizedItem`s | present | not compiled: the first unrecognized item is a Strict error (`Unrecognized`) |
+| `UnrecognizedItem` | present | present: Strict's error carries the first one |
 | Opaque slots in the ASN.1 model (decision 3) | present | present: Strict needs them to name what it rejects |
 | CLI crate | builds; depends on the library with the feature forced on | n/a: the CLI always enables it |
 
@@ -651,7 +655,7 @@ src/formats/pkixattest_cms/
   tests/
     builder_tests.rs        [[test]]; cloned + adapted from pkixattest's test_pkix_evidence.rs
     custom_claim_tests.rs   [[test]]; caller-defined elements and claims
-    draft08_tests.rs        unit test; cloned payload tests
+    draft09_tests.rs        unit test; cloned payload tests
     sign_verify_tests.rs    (planned, Phase 2) [[test]]; round trips across algorithms and signer modes (from test_verify.rs)
     cms_crate_tests.rs      (planned, Phase 2) [[test]]; LibAttest output through src/codecs/cms/checks.rs (§6.2)
     asn1_tests.rs           unit test (#[path] from asn1.rs): opaque slots and re-encoding (Phase 1.6)
@@ -716,7 +720,7 @@ Rules that keep the suite light:
 
 | Phase | Class of bug | Exemplar | Where |
 |---|---|---|---|
-| 0 | the two modules' claim and element tables drift apart | drift guard over both tables, ignoring `ak-spki` (only in `pkixattest`) | `known_claims.rs` / `known_elements.rs` |
+| 0 | a claim, element or key capability table differs from the draft | each table restated from the draft (names, arcs, value types, duplicates), with no `ak-spki`. It replaced a drift guard against `pkixattest`'s tables, which `pkixattest`'s freeze made meaningless | `draft09_tests.rs` / `oids.rs` |
 | 0 | the CMS payload encodes differently from `TbsEvidence` | one payload, encoded by both modules | `asn1.rs` |
 | 0 | a codec accepts or produces non-canonical output | per codec, one round trip with a known vector and one rejected input (odd-length hex, bad Base64 padding, a PEM block with the wrong label) | `codecs/*.rs` |
 | 0 | PEM wrapping loses or accepts the wrong thing | one signed-Evidence PEM round trip; a bare payload inside a PEM block is rejected | `asn1_tests.rs`; Phase 2 adds it to `sign_verify_tests.rs` |
@@ -1327,8 +1331,9 @@ The error types decision 10 calls for.
 
   | Variant | Covers | What the caller does |
   |---|---|---|
-  | `InvalidEvidence(EvidenceValidationError)` | every rule of the draft that the Evidence breaks, received or being built, in the CMS envelope or the payload, including DER that is corrupt or not canonical, and attributes that Strict rejects. `EvidenceValidationError` (in `errors.rs`, public) has one fieldless variant per rule (the name is the meaning); its `Display` is its `Debug` | reject the Evidence, or fix what is being built |
-  | `UnknownType(String)` | an element or claim type that the registry doesn't know, named by name or OID: given to the builder, or rejected by Strict decoding | skip it, or register it. When Phase 6 wires this module into the attester, it branches on this where it branches on `pkixattest`'s `ClaimTypeUnknown` today (`src/attester/mod.rs`), as the draft's *Generation of Evidence* recommends |
+  | `InvalidEvidence(EvidenceValidationError)` | every rule of the draft that the Evidence breaks, received or being built, in the CMS envelope or the payload, including DER that is corrupt or not canonical. `EvidenceValidationError` (in `errors.rs`, public) has one fieldless variant per rule (the name is the meaning); its `Display` is its `Debug` | reject the Evidence, or fix what is being built |
+  | `Unrecognized(UnrecognizedItem)` | what Strict decoding rejects: an element or claim type the registries don't know, or an attribute the profile doesn't list. The item is the one `StrictIgnoreUnrecognized` or `Lenient` would list in `unrecognized()` (and so in the verifier's `ignored`) | register the type, or decode in a less strict mode |
+  | `UnregisteredType(String)` | the builder was given an element or claim type, by name or OID, that its registry doesn't know; the string is what the caller gave. It isn't an `UnrecognizedItem`: a name has no OID, and `add_claim_by_oid` doesn't know the claim's element | skip it, or register it. When Phase 6 wires this module into the attester, it branches on this where it branches on `pkixattest`'s `ClaimTypeUnknown` today (`src/attester/mod.rs`), as the draft's *Generation of Evidence* recommends |
   | `RegistryConflict(String)` | a type added to `KnownElementTypes` or `KnownClaimTypes` with a name another type has | fix the registry |
   | `Incomplete(String)` | `encode()` or `evidence()` while a signer is pending  | attach the missing signatures with `add_external_signature` |
   | `Signer(String)` | a crypto operation on the signer's key or certificate failed (including a key that doesn't match its certificate), an AK with no known CMS digest, or a local `Signer` failed or returned an empty signature | retry or report |
@@ -1336,8 +1341,8 @@ The error types decision 10 calls for.
   Received and built Evidence share `InvalidEvidence`: to the caller, either way the Evidence breaks the draft, and
   which API they called says whether to reject it or fix their input. A second signer is
   `SignerInfoCount`, and so is `sign()` with none, the same variant that
-  decoding uses. `UnrecognizedItem` is the lenient report (`unrecognized()`), not an error payload: Strict decoding
-  maps it to `UnknownType` or `InvalidEvidence`.
+  decoding uses. `UnrecognizedItem` is the lenient report (`unrecognized()`), and Strict decoding's error carries the same
+  item as `Unrecognized`.
 - **Verification** uses the `SignatureStatus` cloned from `pkixattest` (`Ok`, `Malformed`, `InvalidSignature`,
   `Unsupported`, `SignerIdentityMismatch`, `ValidButUntrusted`; the CMS verifier never reports
   `SignerIdentityMismatch`, which came with the clone and can go when `pkixattest` is deleted), with the detail in

@@ -20,9 +20,9 @@ fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expect
     assert_eq!(result.unwrap_err(), PkixAttestError::InvalidEvidence(expected));
 }
 
-/// The error is `UnknownType`, naming `what`.
+/// The error is `UnregisteredType`, naming `what`.
 fn assert_unknown<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, what: &str) {
-    assert_eq!(result.unwrap_err(), PkixAttestError::UnknownType(what.to_string()));
+    assert_eq!(result.unwrap_err(), PkixAttestError::UnregisteredType(what.to_string()));
 }
 
 /// The error is a `RegistryConflict` whose message contains `expected`.

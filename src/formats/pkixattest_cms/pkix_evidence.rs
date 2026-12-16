@@ -207,7 +207,7 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     ) -> Result<(), PkixAttestError> {
         match self.known_claim_types.get_by_name(claim_name.as_str()) {
             Some(claim_config) => self.add_claim_by_config(&claim_config, value, self.replace_if_dup),
-            None => Err(PkixAttestError::UnknownType(format!("claim \"{claim_name}\""))),
+            None => Err(PkixAttestError::UnregisteredType(format!("claim \"{claim_name}\""))),
         }
     }
 
@@ -229,7 +229,7 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     ) -> Result<(), PkixAttestError> {
         match self.known_claim_types.get_by_oid(oid) {
             Some(claim_config) => self.add_claim_by_config(&claim_config, value, self.replace_if_dup),
-            None => Err(PkixAttestError::UnknownType(format!("claim {oid}"))),
+            None => Err(PkixAttestError::UnregisteredType(format!("claim {oid}"))),
         }
     }
 
@@ -253,7 +253,7 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
         let element_config =
             match self.known_element_types.get_by_oid(&claim_config.element_type) {
                 Some(config) => config,
-                None => return Err(PkixAttestError::UnknownType(format!("element {}", claim_config.element_type))),
+                None => return Err(PkixAttestError::UnregisteredType(format!("element {}", claim_config.element_type))),
             };
         let claim = make_claim(claim_config, value)?;
 
@@ -276,13 +276,13 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
         claims: Vec<(String, ClaimValue)>,
     ) -> Result<(), PkixAttestError> {
         let element_config = self.known_element_types.get_by_name(element_name)
-            .ok_or_else(|| PkixAttestError::UnknownType(format!("element \"{element_name}\"")))?;
+            .ok_or_else(|| PkixAttestError::UnregisteredType(format!("element \"{element_name}\"")))?;
         let mut element = Element::new(element_config.oid.clone(), self.known_claim_types);
         for (name, value) in claims {
             let claim_config = self
                 .known_claim_types
                 .get_by_name(name.as_str())
-                .ok_or_else(|| PkixAttestError::UnknownType(format!("claim \"{name}\"")))?;
+                .ok_or_else(|| PkixAttestError::UnregisteredType(format!("claim \"{name}\"")))?;
             if claim_config.element_type != element_config.oid {
                 return Err(Invalid::ClaimElementMismatch.into());
             }
@@ -571,9 +571,9 @@ impl<'a> PkixEvidence<'a> {
         }
     }
 
-    /// Decodes received PKIX Evidence. This is Strict: an attribute, element or claim that the profile does not
-    /// list is [`PkixAttestError::InvalidEvidence`] (so is a `signing-time` attribute, which the draft forbids), and an
-    /// element or claim that the registries do not know is [`PkixAttestError::UnknownType`].
+    /// Decodes received PKIX Evidence. This is Strict: an attribute that the profile does not list (a `signing-time`
+    /// attribute, which the draft forbids, among them), or an element or claim that the registries do not know, is
+    /// [`PkixAttestError::Unrecognized`].
     ///
     /// The input must be canonical DER with no trailing data, and must satisfy the draft's CMS profile, including
     /// exactly one `SignerInfo` and a valid `PkixEvidence`. The signature is not verified.

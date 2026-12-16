@@ -14,22 +14,29 @@ pub enum PkixAttestError {
     /// not canonical.
     InvalidEvidence(EvidenceValidationError),
 
-    /// An element or claim type that the registry does not know, named by its name or OID: given to the builder,
-    /// or found by a Strict decoder. The caller may skip it, or register the type.
-    UnknownType(String),
+    /// Something in received Evidence that a Strict decoder does not recognize: an element or claim type that the
+    /// registries do not know, or an attribute that the profile does not list. It is the item that
+    /// `StrictIgnoreUnrecognized` or `Lenient` decoding would have skipped and listed in `unrecognized()`. The
+    /// caller may register the type, or decode in a less strict mode.
+    Unrecognized(UnrecognizedItem),
+
+    /// The builder was given an element or claim type, by name or OID, that the local registry does not have a
+    /// mapping for. The string is what the caller gave, for example `claim "foo"` or `element 1.2.3`. The caller may
+    /// skip it, or register the type.
+    UnregisteredType(String),
 
     /// A type given to [`KnownElementTypes::add`](super::KnownElementTypes::add) or
-    /// [`KnownClaimTypes::add`](super::KnownClaimTypes::add) has a name that another known type already has.
+    /// [`KnownClaimTypes::add`](super::KnownClaimTypes::add) has a name or OID that already exists in the local registry.
     RegistryConflict(String),
 
     // Phase 2: no code produces `Incomplete` until `sign()` exists.
 
-    /// The Evidence cannot be encoded while a registered signer is still waiting for its
+    /// The Evidence cannot be encoded while a registered signer is still waiting for its externally-generated
     /// signature. Attach the missing signature made elsewhere, for example in an offboard HSM.
     Incomplete(String),
 
-    /// The signer's key or certificate cannot be used (a cryptographic operation on it failed), or a local signer
-    /// failed or returned an empty signature.
+    /// Signature generation failed -- due to an error with the signer's key, certificate, or from
+    /// the underlying cryptographic module.
     Signer(String),
 }
 
@@ -54,8 +61,6 @@ pub enum EvidenceValidationError {
     SignerInfoCount,
     /// `SignedData.digestAlgorithms` does not contain the `SignerInfo`'s digest algorithm.
     DigestAlgorithmMissing,
-    /// A `digestAlgorithms` entry that is not the `SignerInfo`'s. Accepted in every mode: no decoder raises it.
-    UnusedDigestAlgorithm,
     /// `encapContentInfo.eContentType` is not `id-ct-pkixEvidence`.
     EContentType,
     /// `encapContentInfo.eContent` is absent (detached content).
@@ -72,10 +77,6 @@ pub enum EvidenceValidationError {
     AttributeValueCount,
     /// The `content-type` signed attribute is not `id-ct-pkixEvidence`.
     ContentTypeAttribute,
-    /// A signed attribute that the profile does not list, `signing-time` among them. Rejected by Strict decoding.
-    UnlistedSignedAttribute,
-    /// An unsigned attribute other than `countersignature`. Rejected by Strict decoding.
-    UnlistedUnsignedAttribute,
 
     // ---- the PkixEvidence payload ----
     /// `PkixEvidence.version` is not 1.
@@ -134,17 +135,10 @@ impl From<EvidenceValidationError> for PkixAttestError {
     }
 }
 
-/// What a Strict decoder rejects: an element or claim that the registries do not know is
-/// [`PkixAttestError::UnknownType`]; anything else is something the profile does not list.
+/// What a Strict decoder rejects.
 impl From<UnrecognizedItem> for PkixAttestError {
     fn from(item: UnrecognizedItem) -> Self {
-        use EvidenceValidationError as Invalid;
-        match item {
-            UnrecognizedItem::Element(_) | UnrecognizedItem::Claim { .. } => Self::UnknownType(item.to_string()),
-            UnrecognizedItem::SignedAttribute(_) => Invalid::UnlistedSignedAttribute.into(),
-            UnrecognizedItem::UnsignedAttribute(_) => Invalid::UnlistedUnsignedAttribute.into(),
-            UnrecognizedItem::DigestAlgorithm(_) => Invalid::UnusedDigestAlgorithm.into(),
-        }
+        Self::Unrecognized(item)
     }
 }
 
@@ -159,7 +153,8 @@ impl fmt::Display for PkixAttestError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidEvidence(error) => write!(formatter, "invalid Evidence: {error}"),
-            Self::UnknownType(what) => write!(formatter, "{what} is not in the registry"),
+            Self::Unrecognized(item) => write!(formatter, "unrecognized {item}"),
+            Self::UnregisteredType(what) => write!(formatter, "{what} is not in the registry"),
             Self::RegistryConflict(message) | Self::Incomplete(message) | Self::Signer(message) => {
                 formatter.write_str(message)
             }

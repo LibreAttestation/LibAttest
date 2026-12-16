@@ -109,7 +109,7 @@ pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationDat
     }
 }
 
-/// Like [`decode_as`](crate::formats::decode_as), with the caller's choice of [`Strictness`].
+/// Like [`decode_as`], with the caller's choice of [`Strictness`].
 ///
 /// Only available with the `allow_lenient_parsing` feature.
 #[cfg(feature = "allow_lenient_parsing")]

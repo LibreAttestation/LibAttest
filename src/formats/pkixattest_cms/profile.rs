@@ -11,8 +11,8 @@
 //! the rules read them (see [`decode_signed_data`]).
 //!
 //! What a less strict mode may skip (unrecognized attributes, elements and claims) is not decided here: these
-//! functions accept it, and the decoders in `pkix_evidence.rs` (its `lenient` module among them) decide, from
-//! [`parser`](super::parser)'s lists.
+//! functions accept it and list it, as they read it, in `PkixEvidence::unrecognized`. The decoders in
+//! `pkix_evidence.rs` (its `lenient` module among them) decide from that list.
 //!
 //! The draft's SHOULDs are not checked, and so cannot fail: a certified signer without `signing-certificate-v2`,
 //! and a `digestAlgorithms` entry that is not the `SignerInfo`'s.
@@ -22,22 +22,23 @@ use rasn::prelude::{Integer, ObjectIdentifier, OctetString};
 
 use crate::codecs::der::{check_tlv, decode_der_exact, encode};
 use crate::crypto::x509::Certificate as CryptoCertificate;
-use crate::formats::pkixattest_cms::{asn1, oids, EvidenceValidationError as Invalid, PkixAttestError};
-
-/// Evidence that passed every rule of the profile, with the parts that later steps need.
-pub(super) struct ValidatedEvidence {
-    pub(super) signed_data: asn1::SignedData,
-    pub(super) payload: asn1::PkixEvidence,
-    /// The `eContent` bytes: the DER of `payload`.
-    pub(super) payload_der: Vec<u8>,
-    /// The certificates of `SignedData.certificates`, in the order they were read.
-    pub(super) certificates: Vec<CryptoCertificate>,
-}
+use crate::formats::pkixattest_cms::known_claims::KnownClaimTypes;
+use crate::formats::pkixattest_cms::known_elements::KnownElementTypes;
+use crate::formats::pkixattest_cms::parser::UnrecognizedItem;
+use crate::formats::pkixattest_cms::{asn1, oids, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence};
+#[cfg(feature = "allow_lenient_parsing")]
+use crate::formats::Strictness;
 
 /// Checks the profile on `content_info`, which must already be canonical DER.
 ///
-/// Items that a less strict decoding mode may skip are accepted here; see the module documentation.
-pub(super) fn validate_profile(content_info: &asn1::ContentInfo) -> Result<ValidatedEvidence, PkixAttestError> {
+/// Items that a less strict decoding mode may skip are accepted here, and listed; see the module documentation.
+/// The registries decide which elements and claims are recognized. The Evidence is returned as decoded `Strict`; the
+/// decoders reject what their mode does not accept, and set `strictness`.
+pub(super) fn validate_profile<'reg>(
+    content_info: &asn1::ContentInfo,
+    known_element_types: &'reg KnownElementTypes,
+    known_claim_types: &'reg KnownClaimTypes,
+) -> Result<PkixEvidence<'reg>, PkixAttestError> {
     check_content_type(content_info)?;
     let signed_data = decode_signed_data(content_info)?;
     check_signed_data_version(&signed_data)?;
@@ -48,9 +49,24 @@ pub(super) fn validate_profile(content_info: &asn1::ContentInfo) -> Result<Valid
     let payload_der = check_encapsulated_content(&signed_data)?;
     check_signer_version(signer_info)?;
     check_sid_certificate_included(signer_info, &certificates)?;
-    check_signed_attributes(signer_info)?;
-    let payload = check_payload(&payload_der)?;
-    Ok(ValidatedEvidence { signed_data, payload, payload_der, certificates })
+    let unrecognized_signed_attributes = check_signed_attributes(signer_info)?;
+    let unrecognized_unsigned_attributes = unrecognized_unsigned_attributes(signer_info);
+    let (payload, unrecognized_payload) = check_payload(&payload_der, known_element_types, known_claim_types)?;
+
+    let mut unrecognized = unrecognized_payload;
+    unrecognized.extend(unrecognized_signed_attributes);
+    unrecognized.extend(unrecognized_unsigned_attributes);
+    Ok(PkixEvidence {
+        signed_data,
+        payload,
+        payload_der,
+        certificates,
+        known_element_types,
+        known_claim_types,
+        #[cfg(feature = "allow_lenient_parsing")]
+        strictness: Strictness::Strict,
+        unrecognized,
+    })
 }
 
 /// The one `SignerInfo` of Evidence that passed [`validate_profile`].
@@ -141,16 +157,19 @@ fn check_one_signer_info(signed_data: &asn1::SignedData) -> Result<&asn1::Signer
 /// > algorithm."
 ///
 /// Only the MUST is checked. An entry is the `SignerInfo`'s if its whole `AlgorithmIdentifier` encodes to the
-/// same bytes as the `SignerInfo`'s `digestAlgorithm`. Any other entry is accepted in every mode, and reported by
-/// `unrecognized()`.
-fn check_digest_algorithms(signed_data: &asn1::SignedData, signer_info: &asn1::SignerInfo) -> Result<(), PkixAttestError> {
+/// same bytes as the `SignerInfo`'s `digestAlgorithm`. Any other entry is ignored in every mode and not listed:
+/// the set is not signed, and verification uses only the `SignerInfo`'s `digestAlgorithm`.
+fn check_digest_algorithms(
+    signed_data: &asn1::SignedData,
+    signer_info: &asn1::SignerInfo,
+) -> Result<(), PkixAttestError> {
     // TODO: (review question 4) Is an exact match of the whole `AlgorithmIdentifier` right, or should it be by OID?
     //   Today: if one of the two has NULL parameters and the other has none, they do not match, and the Evidence
     //   is rejected in every mode.
     //   But RFC 5754 section 2 has receivers accept both forms for SHA-2, so this could reject valid CMS from
     //   other producers.
-    //   Suggestion: compare the `algorithm` OIDs only, here and in `unused_digest_algorithms` in
-    //   pkix_evidence.rs's `lenient` module. See also draft-ambiguities.md question 15.
+    //   Suggestion: compare the `algorithm` OIDs only. See also
+    //   draft-ambiguities.md question 15.
     let encode_algorithm = |algorithm| {
         encode(algorithm).map_err(|_| Invalid::InvalidEncoding)
     };
@@ -235,9 +254,9 @@ fn check_sid_certificate_included(
 /// > `PkixEvidence.transaction.timestamp`."
 ///
 /// That MUST is the one that a less strict mode relaxes: LibAttest never reads `signing-time`, so Lenient ignores
-/// and reports it, and Strict rejects it as unrecognized (`parser::unrecognized_attribute_items` lists it). So it,
-/// like every other signed attribute, is accepted here; see the module documentation.
-fn check_signed_attributes(signer_info: &asn1::SignerInfo) -> Result<(), PkixAttestError> {
+/// and reports it, and Strict rejects it as unrecognized. So it, like every other signed attribute that the
+/// profile does not list, is accepted here and returned, to be listed as unrecognized; see the module documentation.
+fn check_signed_attributes(signer_info: &asn1::SignerInfo) -> Result<Vec<UnrecognizedItem>, PkixAttestError> {
     let Some(attributes) = &signer_info.signed_attrs else {
         return Err(Invalid::SignedAttrsAbsent.into());
     };
@@ -261,7 +280,38 @@ fn check_signed_attributes(signer_info: &asn1::SignerInfo) -> Result<(), PkixAtt
     for attribute in attributes.iter().filter(|attribute| attribute.attr_type == *oids::ID_AA_SIGNING_CERTIFICATE_V2) {
         decode_canonical::<asn1::SigningCertificateV2>(one_value(attribute)?.as_bytes())?;
     }
-    Ok(())
+    Ok(attributes
+        .iter()
+        .filter(|attribute| !is_recognized_signed_attribute(&attribute.attr_type))
+        .map(|attribute| UnrecognizedItem::SignedAttribute(attribute.attr_type.clone()))
+        .collect())
+}
+
+// TODO: (review question 3) Should there be a note when the older ESS `signing-certificate` (v1) attribute is used
+//   without `signing-certificate-v2`?
+//   The plan asks for the report to say that v2 is absent in that case.
+//   Today: v1 is an unrecognized signed attribute like any other, so Strict rejects it, and Lenient accepts it and
+//   lists only its OID (1.2.840.113549.1.9.16.2.12). Nothing says that v2 is missing.
+//   Suggestion: add the note to the verification result's `status_msg` in Phase 3, along with review question 2.
+/// The signed attributes that the profile lists: `content-type`, `message-digest` and `signing-certificate-v2`.
+/// `signing-time` is deliberately not one of them: the draft forbids it.
+fn is_recognized_signed_attribute(attr_type: &ObjectIdentifier) -> bool {
+    *attr_type == *oids::ID_CONTENT_TYPE
+        || *attr_type == *oids::ID_MESSAGE_DIGEST
+        || *attr_type == *oids::ID_AA_SIGNING_CERTIFICATE_V2
+}
+
+/// The unsigned attributes other than `countersignature`, in the order they were read, to be listed as
+/// unrecognized. The profile has no rule for unsigned attributes, so nothing here can fail. A countersignature is
+/// recognized by its OID alone; its value is never looked at.
+fn unrecognized_unsigned_attributes(signer_info: &asn1::SignerInfo) -> Vec<UnrecognizedItem> {
+    signer_info
+        .unsigned_attrs
+        .iter()
+        .flat_map(|attributes| attributes.to_vec())
+        .filter(|attribute| attribute.attr_type != *oids::ID_COUNTERSIGNATURE)
+        .map(|attribute| UnrecognizedItem::UnsignedAttribute(attribute.attr_type.clone()))
+        .collect()
 }
 
 /// The value of the one attribute of type `oid` in `attributes`.
@@ -288,10 +338,33 @@ fn one_value<'a>(attribute: &'a asn1::Attribute) -> Result<&'a rasn::prelude::An
 ///
 /// The bytes must decode as one canonical-DER `PkixEvidence` with nothing after it, and pass its structural
 /// validation (claim types, duplicates, FIPS and Common Criteria levels, `device-bound`, and so on).
-fn check_payload(payload_der: &[u8]) -> Result<asn1::PkixEvidence, PkixAttestError> {
+///
+/// Also returns the elements and claims that the registries do not know, in document order, to be listed as
+/// unrecognized. The claims of an unrecognized element are not listed separately.
+fn check_payload(
+    payload_der: &[u8],
+    known_element_types: &KnownElementTypes,
+    known_claim_types: &KnownClaimTypes,
+) -> Result<(asn1::PkixEvidence, Vec<UnrecognizedItem>), PkixAttestError> {
     let payload: asn1::PkixEvidence = decode_canonical(payload_der)?;
     payload.validate()?;
-    Ok(payload)
+
+    let mut unrecognized = Vec::new();
+    for element in &payload.reported_elements {
+        if known_element_types.get_by_oid(&element.element_type).is_none() {
+            unrecognized.push(UnrecognizedItem::Element(element.element_type.clone()));
+            continue;
+        }
+        for claim in &element.claims {
+            if known_claim_types.get_by_oid(&claim.claim_type).is_none() {
+                unrecognized.push(UnrecognizedItem::Claim {
+                    element_type: element.element_type.clone(),
+                    claim_type: claim.claim_type.clone(),
+                });
+            }
+        }
+    }
+    Ok((payload, unrecognized))
 }
 
 /// Decodes `der` as a `T` with nothing after it, and requires that `T` re-encodes to the same bytes.

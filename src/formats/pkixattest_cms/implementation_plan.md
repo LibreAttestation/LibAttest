@@ -55,13 +55,18 @@ says so. The review may change this plan, so re-read it first.
 
 **`pkixattest` is frozen** (§0.6): no remaining phase changes it.
 
+**Decision 14 (verification in the type) was added during review, 2026-12-17.** Decoded Evidence has no claim
+accessors; claims come only from the `PkixEvidence<'reg, Verified>` that `verify()` returns. It changes Phases 3, 4
+and 6.
+
 **What works today.** `pkixattest_cms` builds and encodes the unsigned payload, registers one signer, and decodes signed
 Evidence and checks it against the profile in all three modes. There is no `sign()`, `verify()` or countersignature
 support yet, and the format isn't in `SupportedFormat`, the sniffer, the `Verifier` or the CLI.
 
 ### 0.1 Open review questions
 
-Questions 1 to 4 are each a `TODO: (review question N)` comment in the source, with the current behaviour and a suggestion. The
+Questions 1 to 4 are each a `TODO: (review question N)` comment in the source, with the current behaviour and a suggestion;
+5 to 7 are in this plan only. The
 maintainer answers them during the review; don't settle them without an answer. When one is answered, change the code,
 remove the TODO, and update this plan and `draft-ambiguities.md`. List them with
 `grep -rn 'TODO: (review question' src`.
@@ -70,9 +75,11 @@ remove the TODO, and update this plan and `draft-ambiguities.md`. List them with
 |---|---|---|---|
 | 1 | Reject more than one `signing-certificate-v2` attribute? Accepted today. | `profile.rs`, `check_signed_attributes` | Phase 3 |
 | 2 | Where are SCv2 `policies` and `issuerSerial` reported? Nowhere today. | `asn1.rs`, `SigningCertificateV2` | Phase 3 |
-| 3 | Note that SCv2 is absent when ESS v1 is used instead? Only the v1 OID is reported today. | `parser.rs`, `is_recognized_signed_attribute` | Phase 3 |
+| 3 | Note that SCv2 is absent when ESS v1 is used instead? Only the v1 OID is reported today. | `profile.rs`, `is_recognized_signed_attribute` | Phase 3 |
 | 4 | Match `digestAlgorithms` by OID instead of the whole `AlgorithmIdentifier`? Whole today, so NULL and absent parameters don't match. | `profile.rs`, `check_digest_algorithms` | Phase 2 |
 | 5 | How does the `Verifier` report CMS results without changing `pkixattest`? Its `VerificationReport` re-exports `pkixattest`'s `SignatureReport`, `SignatureStatus` and `UnrecognizedItem` (`verifier/attestation_results.rs`), and the CMS `UnrecognizedItem` has more variants. Suggestion: the report uses the CMS module's types, and the `pkix-attest` path in `verifier/` converts into them until `pkixattest` is deleted. | Phase 6.3 | Phase 6 |
+| 6 | How does the `Verifier` hand out verified claims? Today `Verifier::verify` returns `(bool, VerificationReport)` and no claims, so an application reads them from a separate decode of the same bytes: the risk decision 14 closes, one level up. Suggestion: for CMS Evidence, the `Verifier` returns the `PkixEvidence<'reg, Verified>` (for example in a `VerifiedAttestationData` enum), and the `pkix-attest` path stays as it is until `pkixattest` is deleted. | `verifier/mod.rs` | Phase 6 |
+| 7 | How is unverified Evidence displayed? `EvidenceFormat::to_json` and the CLI's display output render the claims of Evidence that may never have been verified, a way around decision 14. Suggestion: `to_json` puts the claims under a top-level `"verified": false` for `PkixEvidence<'reg, Unverified>`, and `"verified": true` with the report for `PkixEvidence<'reg, Verified>`. Alternative: the unverified JSON leaves the claims out. | `formats/mod.rs`, CLI `verify` | Phase 6 |
 
 ### 0.2 Working agreements
 
@@ -112,10 +119,16 @@ Phase 0:
 - The CLI's `--key-id` no longer accepts stray `+` characters.
 
 Phase 1:
-- `validate_profile(&ContentInfo) -> Result<ValidatedEvidence, PkixAttestError>` takes no `Strictness`. It holds the
-  rules that are the same in every mode. What a mode may skip is listed by `parser.rs` and decided by `from_der`
-  (`pkix_evidence.rs`) and `from_der_with` (the `lenient` module in `pkix_evidence.rs`). There is no `ProfileReport`.
+- `validate_profile(&ContentInfo, &'reg KnownElementTypes, &'reg KnownClaimTypes) -> Result<PkixEvidence<'reg>,
+  PkixAttestError>` takes no `Strictness`, and builds the `PkixEvidence` itself (its fields are `pub(super)`; there
+  is no intermediate struct). It holds the rules that are the same in every mode. What a mode may skip, each check
+  lists as it reads it, in `PkixEvidence::unrecognized` (document order; compiled in every build, since Strict
+  reads it too); the registries decide which elements and claims are known. `from_der` (`pkix_evidence.rs`) and `from_der_with` (the `lenient` module) decide from that one
+  list, and `unrecognized()` returns it as stored: nothing walks the Evidence a second time. `parser.rs` holds only
+  the `UnrecognizedItem` type. There is no `ProfileReport`.
 - The attribute variants of `UnrecognizedItem` hold only the OID, since there is one signer.
+- Extra `digestAlgorithms` entries are not an `UnrecognizedItem`: the set is unsigned and verification uses only the
+  `SignerInfo`'s `digestAlgorithm`, so they are ignored in every mode and not listed.
 - `crls` is a `SET OF` opaque elements: Glint rejects an implicitly tagged open type. The encoding is the same.
 - One recursive `codecs::der::check_tlv` over `ContentInfo.content` covers every opaque slot inside it.
 - A `digestAlgorithms` without the `SignerInfo`'s digest is a `InvalidEvidence` (the draft says MUST).
@@ -147,7 +160,9 @@ After Phase 1, during review:
   is no `sign()` yet; switch it to LibAttest's own signed output, as Phase 1.6 asks.
 - **Phase 3:** port the verification tests that still apply, including intermediates in path building. Remove the
   `#[allow(dead_code)]`s marked "Phase 3" (`payload_der()`, the AK certificate check in `mod.rs`). Decide what SCv2 with
-  an empty `certs` means; the profile check accepts it.
+  an empty `certs` means; the profile check accepts it. `PkixEvidence::from_der`'s doc says "The signature is not
+  verified": make it point at `PkixEvidence::verify` (as a doc link, once it exists). Move `elements()` to
+  `impl PkixEvidence<'reg, Verified>` (decision 14).
 - **Phase 2 or 6, before the format is wired in:** for an unsigned payload, this module's
   `PkixEvidenceBuilder::decode` accepts unrecognized elements and claims, and `decode_with` ignores its `Strictness`. That
   contradicts §3.2, and the doc comment still calls it a stand-in until Phase 1. Make both follow the modes, as
@@ -370,7 +385,10 @@ This is a summary of the draft text. The draft is normative; this list is a chec
      `pkixattest`, but without one such a signer can't be verified at all (`Malformed`). It may also return the AK's
      certificate, which makes the signer certified (Phase 3). LibAttest ships a stock resolver built from pinned
      keys, and `Verifier` and the CLI always pass it, so callers who only pin keys don't have to write one.
-   - The signer's report is exposed, so callers can apply a looser policy themselves.
+   - The signer's report is exposed, on success and on failure. A looser trust policy is applied through the trust
+     inputs (the resolver, the trust anchors), so that verification passes, not by reading the claims of Evidence
+     that failed: those are reachable only through `PkixEvidence<'reg, Verified>` (decision 14). An `Unsupported` algorithm
+     can't be loosened.
 6. **Three modes: Lenient, Strict and StrictIgnoreUnrecognized.** The draft allows both ignoring and rejecting
    unrecognized attributes, and asks HSM-internal Verifiers to be strict. For claims, it says a Verifier that doesn't
    recognize a claim type SHOULD ignore it, unless local policy requires rejection. `StrictIgnoreUnrecognized`
@@ -503,6 +521,54 @@ This is a summary of the draft text. The draft is normative; this list is a chec
     `Certificate::subject_matches` (RFC 5280 §7.1), keep their own logic. Test assertions (`assert_eq!` on encodings)
     are exempt, since they aren't library code and need the diff output. The sections below mark each such
     comparison with "(`ct_eq_bytes`)". The rule is in `STYLE_AND_QUALITY.md`.
+14. **Claims of received Evidence are reachable only through verification** (added 2026-12-17). Decoding and
+    verifying stay separate steps: `from_der` has no trust inputs, and an Endorser countersigns without verifying. But
+    if decoded Evidence has claim accessors, decode-then-read-the-claims is the easiest code to write, it compiles,
+    and it never checks a signature: a CVE waiting in every application. So the types make verification the only way
+    to the claims.
+    - **One type, with its verification state as a type parameter:** `PkixEvidence<'reg, S: VerificationState>`,
+      where `S` is `Unverified` or `Verified`. It has a field `state: S`, so the state can carry data. The parameter
+      has no default: every place that holds Evidence (`AttestationData`, the `Verifier`, the trait impls) says which
+      state it holds.
+      - `VerificationState` is a sealed trait, so no other crate can add a state.
+      - `Verified` has a private field (the report), so no other crate can construct one: the only way to a
+        `PkixEvidence<'reg, Verified>` is `verify()`.
+    - **Three `impl` blocks:**
+      - **`impl<'reg, S: VerificationState>`, every state:** `to_der`, `to_pem`, `evidence()`, `signer_info()`,
+        `certificates()`, the registries, `strictness()` and `unrecognized()` (type OIDs, no values), and `verify`.
+        These are safe before trust is established, or needed to establish it. The raw accessors hand out bytes and
+        ASN.1, not interpreted claims: reading claims through them means decoding `eContent` by hand, which nobody
+        does by accident.
+      - **`impl<'reg> PkixEvidence<'reg, Unverified>`:** the constructors (`from_der`, `from_pem` and the `*_with`
+        pair), the signing API (`pending_signers`, `to_be_signed`, `add_external_signature`) and `countersign`. The
+        constructors can't be in the generic block: `PkixEvidence::from_der(…)` would leave `S` uninferred (E0282).
+        Signing and countersigning change the Evidence, so they don't keep a verification.
+      - **`impl<'reg> PkixEvidence<'reg, Verified>`:** `elements()` and every other claim accessor; `report()`, which
+        says which AK signed, how it was trusted and at what time, since "verified" holds for one trust store at one
+        time; and `into_unverified()`, which gives the verification up (to countersign after verifying, for
+        example).
+    - **`verify(self, …) -> Result<PkixEvidence<'reg, Verified>, VerificationFailed<'reg, S>>`**, in the
+      every-state block, so that Evidence can be verified again, for example against another certification path or
+      trust anchor. It consumes the Evidence:
+      - on success, the result holds the new report, replacing any earlier one;
+      - on failure, `VerificationFailed { evidence, report }` gives back the Evidence **in the state it was in**, with
+        the failed attempt's report. A failed re-verification doesn't undo an earlier one, whose report still says
+        what it was verified against. The caller can retry with other trust.
+      - It replaces `pkixattest`'s `(bool, report)`, whose `bool` is easy to ignore, and whose claims are read from a
+        different value than the one checked. `VerificationFailed` is not a `PkixAttestError`: the Evidence decoded,
+        and the report says why it isn't trusted (decision 10).
+    - **Built Evidence is unverified too.** `sign()` returns a `PkixEvidence<'reg, Unverified>`: no trust was
+      established, and the producer has its claims in the builder.
+    - **Callers that stay unverified:** countersigning (it needs `SignerInfo.signature` and `to_der()`, no claims),
+      `decode_as` and the format sniffer (they only decode), and `AttestationData::SignedPkixEvidenceCms`, which holds a
+      `PkixEvidence<'a, Unverified>`. How the
+      `Verifier` hands out verified claims is review question 6, and how unverified Evidence is displayed (the
+      CLI, `to_json`) is review question 7 (§0.1).
+    - **Enforced by a test:** a `compile_fail` doctest that `elements()` can't be called on what `from_der` returns
+      (§6.1).
+    - **Today's code** has `PkixEvidence<'reg>` with `elements()`; Phase 3 adds the parameter and the states.
+    - `pkixattest` is frozen and keeps its API (§0.6). Whether this becomes a library-wide rule in
+      `STYLE_AND_QUALITY.md`, for every format, is the maintainer's call.
 
 ## 3. Lenient / Strict mode
 
@@ -608,7 +674,7 @@ allow_lenient_parsing = []
 | `from_der`, `from_pem`, `decode`, `decode_as`, `Verifier::new` | Strict | Strict |
 | `format_sniffer` (whole module) | present; decodes Lenient | not compiled |
 | `unrecognized()`, `Verifier::strictness()`, and the report fields `strictness` and `ignored` (in both the `Verifier`'s and the format modules' `VerificationReport`), with their JSON rendering | present | not compiled: every report is Strict by construction |
-| Skip-and-continue decoding (the `lenient` module in `pkix_evidence.rs`), and collecting `UnrecognizedItem`s | present | not compiled: the first unrecognized item is a Strict error (`Unrecognized`) |
+| Skip-and-continue decoding (the `lenient` module in `pkix_evidence.rs`) | present | not compiled. The `PkixEvidence::unrecognized` field is still compiled: `profile.rs` fills it, and the first item is a Strict error (`Unrecognized`) |
 | `UnrecognizedItem` | present | present: Strict's error carries the first one |
 | Opaque slots in the ASN.1 model (decision 3) | present | present: Strict needs them to name what it rejects |
 | CLI crate | builds; depends on the library with the feature forced on | n/a: the CLI always enables it |
@@ -731,6 +797,7 @@ Rules that keep the suite light:
 | 2 | signing or encoding is wrong for an algorithm or a `sid` form | one round trip each: ML-DSA-44, ECDSA P-256, RSA-PSS (all `issuerAndSerialNumber`), one SKID signer; each output goes through §6.2 | `sign_verify_tests.rs` |
 | 2 | Evidence that the profile forbids can be emitted | `to_der()` with a pending signer fails (`Incomplete`); a second `add_signer` fails (`SignerInfoCount`) | `sign_verify_tests.rs` |
 | 2 | the external path signs the wrong bytes | one external signer: `to_be_signed()`, a separate `Signer`, `add_external_signature`; the result passes §6.2 and verifies | `sign_verify_tests.rs` |
+| 3 | an application reads claims it never verified | a `compile_fail` doctest: `elements()` on what `from_der` returns doesn't compile (decision 14) | `pkix_evidence.rs` |
 | 3 | `message-digest` isn't checked | `eContent` changed after signing (`InvalidSignature`) | `sign_verify_tests.rs` |
 | 3 | a re-certified AK is rejected | two included certificates with the AK's SKI: the first fails path validation and the second passes (`Ok`, whichever order `certificates` is in); the same with SCv2 naming the second, which is used without trying the first | `sign_verify_tests.rs` |
 | 3 | the candidate cap is missing | nine included certificates with the signer's SKI (`Malformed`, no signature verified) | `sign_verify_tests.rs` |
@@ -816,12 +883,13 @@ Summary; the detailed steps are in this file at `8f85f54`, and §0.4 records whe
    (decision 3). `eContent` and `signedAttrs` are `OPTIONAL`, so their absence is a rule's variant
    (`EContentAbsent`, `SignedAttrsAbsent`), not `InvalidEncoding`.
 2. **`profile.rs`:** `validate_profile` checks every rule that is the same in every mode, each function quoting the
-   draft, including exactly one `SignerInfo`. What a mode may skip is listed by `parser.rs` and decided by the decoders.
+   draft, including exactly one `SignerInfo`. What a mode may skip is listed in `PkixEvidence::unrecognized` as it is
+   read, and decided by the decoders.
 3. **Decoding:** `PkixEvidence::from_der` / `from_pem` (Strict) and the gated `from_der_with` / `from_pem_with`. They
    require canonical DER, run `check_tlv` over `ContentInfo.content`, run `validate_profile`, and parse every included
    certificate.
 4. **Accessors:** `elements()`, `evidence()`, `signer_info()`, `certificates()`, `to_der()`, and the gated
-   `unrecognized()` and `strictness()`. **Phase 2 must keep this rule:** `signer_info()` returns `None` while the signer
+   `unrecognized()` and `strictness()`. (`elements()` moves to `PkixEvidence<'reg, Verified>` in Phase 3, decision 14.) **Phase 2 must keep this rule:** `signer_info()` returns `None` while the signer
    is pending, since a pending `SignerInfo`'s signed attributes are in the stored `[0]` form; `pending_signers()` and
    `to_be_signed()` are the only way to a pending signer. Decoded Evidence has none, so `signer_info()` is `Some`.
 5. **No per-rule negative tests** in this plan; they come with the deferred corpus (§5.2).
@@ -881,7 +949,10 @@ Summary; the detailed steps are in this file at `8f85f54`, and §0.4 records whe
 
 ### Phase 3: Verification
 
-`PkixEvidence::verify(&self, trust: &TrustedKeysAndCerts, resolver: Option<&KeyIdResolver>, ek_trust: Option<&EkTrust>, time: u64) -> (bool, VerificationReport)`.
+`PkixEvidence::verify(self, trust: &TrustedKeysAndCerts, resolver: Option<&KeyIdResolver>, ek_trust: Option<&EkTrust>, time: u64) -> Result<PkixEvidence<'reg, Verified>, VerificationFailed<'reg, S>>`,
+in every state (decision 14). It consumes the Evidence: on success the claims are reachable through
+`PkixEvidence<'reg, Verified>`, and on failure `VerificationFailed` returns the Evidence, in the state it was in, and
+the report. The report is in both, and records `time`.
 `ek_trust` holds the EK keys, EK certificates and EK trust anchors for countersignatures (Phase 4). It is kept
 apart from the AK trust store so that trusting an Endorser never makes its key acceptable as an AK, and the reverse.
 `ek_trust: None` selects generic mode, in which countersignatures are ignored.
@@ -977,6 +1048,11 @@ For the `SignerInfo`:
 Overall result per decision 5: the `SignerInfo` is `Ok`. There is nothing to check across signers: the profile has
 exactly one, which decoding already enforced (Phase 1.2).
 
+**The verification state (decision 14).** Add the sealed `VerificationState` with `Unverified` and `Verified`, the
+`S` parameter of `PkixEvidence`, and `VerificationFailed`. Split `PkixEvidence`'s methods into the three `impl` blocks,
+moving `elements()` to `PkixEvidence<'reg, Verified>`. Tests that read claims from decoded Evidence change to verify it first, with
+the fixture keys, or to read the claims from the builder. Add the `compile_fail` doctest (§6.1).
+
 Then wire `ParsedEvidence::PkixAttestCms` into `verifier/mod.rs`, through `Verifier::new` (Strict) and
 `Verifier::new_with` (§3.2).
 
@@ -1068,7 +1144,9 @@ certificates are configured separately from AK keys and certificates, and the tw
 
    `VerificationReport.countersignatures: Vec<CountersignatureReport>` lists every countersignature found on the
    `SignerInfo`, in order of appearance. `Attribute` (OID plus raw DER values) is exported for the report and for `countersign()`.
-4. **Generate:** `PkixEvidence::countersign(key, cert, chain, extra_signed_attrs)` appends to
+4. **Generate:** `PkixEvidence::countersign(key, cert, chain, extra_signed_attrs)`, on `PkixEvidence<'reg, Unverified>`,
+   since an Endorser needs no claims and countersigning changes the Evidence (decision 14; verified Evidence is
+   countersigned through `into_unverified()`), appends to
    the `SignerInfo`'s `unsignedAttrs`, and adds `cert` and `chain` to `SignedData.certificates` (de-duplicated).
    Neither is covered by the AK signatures, so they remain valid. `cert` may be `None` with a `key_id`, giving a
    SKID `sid`. `extra_signed_attrs` lets a caller add vendor attributes, such as a cluster or endorsement assertion.
@@ -1085,7 +1163,7 @@ Out of scope for this plan, see §5.2. The number is kept so that later phases k
 1. **`formats/mod.rs`:**
    - add `SupportedFormat::PkixAttestCms`;
    - add `AttestationData::PkixEvidenceCms(pkixattest_cms::PkixEvidenceBuilder<'a, 'a>)` (unsigned) and
-     `SignedPkixEvidenceCms(pkixattest_cms::PkixEvidence)`;
+     `SignedPkixEvidenceCms(pkixattest_cms::PkixEvidence<'a, Unverified>)` (decision 14);
    - `EvidenceFormat` is already implemented for both (the signed `PkixEvidence`'s impl was done ahead of this
      phase, see §0.4). What is left of it here: `to_json` for signed Evidence, which returns `InvalidEncoding` until
      this phase gives it a JSON form (it has a `TODO`);
@@ -1105,8 +1183,9 @@ Out of scope for this plan, see §5.2. The number is kept so that later phases k
    existing AK methods. `set_key_id_resolver` (one setter, for every format) replaces the stock `PinnedKeyResolver` (Phase 3), which is otherwise
    built from the pinned AK keys, so a `Verifier` always has a resolver for CMS Evidence. `pkix-attest` Evidence keeps
    today's behaviour: it gets no stock resolver (Phase 8 is withdrawn). How the report carries CMS results without
-   changing `pkixattest`'s types is review question 5 (§0.1). Calling none of them keeps generic mode. `VerificationReport` gains `countersignatures`.
-4. **JSON:**
+   changing `pkixattest`'s types is review question 5, and how it hands out verified claims is review question 6
+   (§0.1). Calling none of them keeps generic mode. `VerificationReport` gains `countersignatures`.
+4. **JSON** (how unverified Evidence shows its claims is review question 7):
    `{"PkixEvidence": {…}, "signerInfo": {sid, digestAlgorithm, signatureAlgorithm, signedAttrs, unsignedAttrs, countersignatures}, "certificates": [...], "ignored": [...]}`.
 5. **CLI:**
    - `--format pkix-attest-cms` for `attest`, `verify` and `create-ak`, and a new `countersign` command (below);
@@ -1165,6 +1244,8 @@ Out of scope for this plan, see §5.2. The number is kept so that later phases k
 6. **Docs and tests:**
    - the Phase 6 CLI row of §6.1;
    - a CMS section in `docs/cli_examples.md` (updated for the CLI move in Phase 0);
+   - a Security Considerations section in `pkixattest_cms`'s `//!` docs for decision 14: decoding doesn't verify, and
+     claims come only from `PkixEvidence<'reg, Verified>`;
    - list the format in `formats`' module docs (`src/formats/mod.rs`), and document `pkixattest_cms`'s
      `Strictness` option in its own `//!` docs (`pkixattest`'s were done in Phase 0), with a doctest that decodes with `from_der_with`;
    - document `Verifier::new` (Strict) and `Verifier::new_with` in `verifier`'s module docs, and the
@@ -1273,20 +1354,36 @@ pub mod pkixattest_cms {
     pub use errors::PkixAttestError;                    // §8.1
     pub use parser::UnrecognizedItem;
     pub use pkix_evidence::{ClaimValueType, Element, PkixEvidenceBuilder, PkixEvidence};  // `Ak`, `AkSigner`: `crypto::ak`
+    pub use verify::{VerificationState, Unverified, Verified, VerificationFailed};       // decision 14
     pub use verify::{VerificationReport, SignatureReport, SignatureStatus};
     pub use countersign::{Attribute, CountersignatureReport, EkTrust};  // status: Option<SignatureStatus>
 
-    impl<'a> PkixEvidence<'a> {
+    pub trait VerificationState: sealed::Sealed {}                     // sealed: Unverified and Verified only
+    pub struct Unverified;
+    pub struct Verified { report: VerificationReport }                  // private: only verify() makes one
+
+    pub struct PkixEvidence<'a, S: VerificationState> { …, state: S }  // no default for S
+
+    impl<'a, S: VerificationState> PkixEvidence<'a, S> {                 // every state
+        pub fn to_der(&self) -> Result<Vec<u8>, PkixAttestError>;            // Incomplete while a signer is pending
+        pub fn evidence(&self) -> Result<asn1::ContentInfo, PkixAttestError>;   // Incomplete while pending
+        pub fn to_pem(&self) -> Result<String, PkixAttestError>;             // "EVIDENCE"
+        pub fn signer_info(&self) -> Option<&SignerInfo>;                  // None while the signer is pending
+        pub fn certificates(&self) -> &[Certificate];
+        pub fn verify(self, trust: &TrustedKeysAndCerts<'_>, resolver: Option<&KeyIdResolver>,
+                      ek_trust: Option<&EkTrust<'_>>, time: u64)
+                      -> Result<PkixEvidence<'a, Verified>, VerificationFailed<'a, S>>;  // again with other trust
+        // No claim accessors (decision 14).
+    }
+
+    impl<'a> PkixEvidence<'a, Unverified> {
         pub fn from_der(der: &[u8], …) -> Result<Self, PkixAttestError>;    // always Strict
         #[cfg(feature = "allow_lenient_parsing")]
         pub fn from_der_with(der: &[u8], strictness: Strictness, …) -> Result<Self, PkixAttestError>;
         pub fn from_pem(text: &str, …) -> Result<Self, PkixAttestError>;    // always Strict
         #[cfg(feature = "allow_lenient_parsing")]
         pub fn from_pem_with(text: &str, strictness: Strictness, …) -> Result<Self, PkixAttestError>;
-        pub fn to_der(&self) -> Result<Vec<u8>, PkixAttestError>;            // Incomplete while a signer is pending
-        pub fn evidence(&self) -> Result<asn1::ContentInfo, PkixAttestError>;   // Incomplete while pending
-        pub fn to_pem(&self) -> Result<String, PkixAttestError>;             // "EVIDENCE"
-        // Signing: PkixEvidenceBuilder::add_signer / sign(self), cloned from pkixattest (Phase 2.3).
+        // Signing: PkixEvidenceBuilder::add_signer / sign(self) -> PkixEvidence<'a, Unverified> (Phase 2.3).
         pub fn pending_signers(&self) -> Vec<Ak>;                          // cloned
         pub fn to_be_signed(&self) -> Result<Vec<u8>, PkixAttestError>;   // CMS only: DER SET OF signedAttrs
         pub fn add_external_signature(&mut self, ak: &Ak, signature_algorithm_der: &[u8],
@@ -1296,14 +1393,18 @@ pub mod pkixattest_cms {
                            chain: Option<&[&Certificate]>,
                            extra_signed_attrs: &[Attribute])
                            -> Result<(), PkixAttestError>;                  // Phase 4
-        pub fn verify(&self, trust: &TrustedKeysAndCerts<'_>, resolver: Option<&KeyIdResolver>,
-                      ek_trust: Option<&EkTrust<'_>>, time: u64)
-                      -> (bool, VerificationReport);
-        pub fn elements(&self) -> Vec<Element<'a>>;                        // cloned (Phase 0.1); no payload()
-        pub fn signer_info(&self) -> Option<&SignerInfo>;                  // None while the signer is pending
     }
-    
-    impl EvidenceFormat for PkixEvidence { .. }  // done ahead of Phase 6; DER or PEM in, DER out; no JSON yet
+
+    impl<'a> PkixEvidence<'a, Verified> {
+        pub fn elements(&self) -> Vec<Element<'a>>;                        // and every other claim accessor
+        pub fn report(&self) -> &VerificationReport;                       // which AK, how trusted, at what time
+        pub fn into_unverified(self) -> PkixEvidence<'a, Unverified>;      // give the verification up
+    }
+
+    // On failure: the Evidence in the state it was in, and the failed attempt's report.
+    pub struct VerificationFailed<'a, S: VerificationState> { pub evidence: PkixEvidence<'a, S>, pub report: VerificationReport }
+
+    impl EvidenceFormat for PkixEvidence<'_, Unverified> { .. }  // done ahead of Phase 6; DER or PEM in, DER out; no JSON yet
 }
 
 pub mod verifier {

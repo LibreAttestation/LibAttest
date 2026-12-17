@@ -6,9 +6,6 @@ use std::fmt;
 use rasn::prelude::ObjectIdentifier;
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 
-use crate::formats::pkixattest_cms::known_claims::KnownClaimTypes;
-use crate::formats::pkixattest_cms::known_elements::KnownElementTypes;
-use crate::formats::pkixattest_cms::{asn1, oids};
 
 /// Something in received Evidence that this module's decoders do not recognize, and that a decoding mode may skip.
 ///
@@ -33,9 +30,6 @@ pub enum UnrecognizedItem {
     SignedAttribute(ObjectIdentifier),
     /// An unsigned attribute of the `SignerInfo` other than `countersignature`.
     UnsignedAttribute(ObjectIdentifier),
-    /// An entry of `SignedData.digestAlgorithms` that is not the digest algorithm of the `SignerInfo`. The draft
-    /// says it SHOULD NOT be there; every decoding mode accepts it.
-    DigestAlgorithm(ObjectIdentifier),
 }
 
 impl fmt::Display for UnrecognizedItem {
@@ -47,7 +41,6 @@ impl fmt::Display for UnrecognizedItem {
             }
             Self::SignedAttribute(oid) => write!(formatter, "signed attribute {oid}"),
             Self::UnsignedAttribute(oid) => write!(formatter, "unsigned attribute {oid}"),
-            Self::DigestAlgorithm(oid) => write!(formatter, "digest algorithm {oid}"),
         }
     }
 }
@@ -62,7 +55,6 @@ impl Serialize for UnrecognizedItem {
             ),
             Self::SignedAttribute(oid) => ("signed_attribute", vec![("oid", oid.to_string())]),
             Self::UnsignedAttribute(oid) => ("unsigned_attribute", vec![("oid", oid.to_string())]),
-            Self::DigestAlgorithm(oid) => ("digest_algorithm", vec![("oid", oid.to_string())]),
         };
         let mut item = serializer.serialize_struct("UnrecognizedItem", fields.len() + 1)?;
         item.serialize_field("type", kind)?;
@@ -71,59 +63,4 @@ impl Serialize for UnrecognizedItem {
         }
         item.end()
     }
-}
-
-/// The elements and claims of `payload` that the registries do not recognize, in document order. The claims of an
-/// unrecognized element are not listed separately.
-pub(super) fn unrecognized_payload_items<'t>(
-    payload: &'t asn1::PkixEvidence,
-    known_element_types: &'t KnownElementTypes,
-    known_claim_types: &'t KnownClaimTypes,
-) -> impl Iterator<Item = UnrecognizedItem> + 't {
-    payload.reported_elements.iter().flat_map(move |element| {
-        let element_known = known_element_types.get_by_oid(&element.element_type).is_some();
-        let element_item = (!element_known).then(|| UnrecognizedItem::Element(element.element_type.clone()));
-        let claims = element_known.then_some(&element.claims[..]).unwrap_or(&[]);
-        let claim_items = claims
-            .iter()
-            .filter(move |claim| known_claim_types.get_by_oid(&claim.claim_type).is_none())
-            .map(move |claim| UnrecognizedItem::Claim {
-                element_type: element.element_type.clone(),
-                claim_type: claim.claim_type.clone(),
-            });
-        element_item.into_iter().chain(claim_items)
-    })
-}
-
-/// The attributes of `signer_info` that this module does not recognize: first the signed ones, then the unsigned
-/// ones, each in the order they were read. A countersignature is recognized by its OID alone; its value is never
-/// looked at.
-pub(super) fn unrecognized_attribute_items(signer_info: &asn1::SignerInfo) -> impl Iterator<Item = UnrecognizedItem> + '_ {
-    let signed = signer_info
-        .signed_attrs
-        .iter()
-        .flat_map(|attributes| attributes.to_vec())
-        .filter(|attribute| !is_recognized_signed_attribute(&attribute.attr_type))
-        .map(|attribute| UnrecognizedItem::SignedAttribute(attribute.attr_type.clone()));
-    let unsigned = signer_info
-        .unsigned_attrs
-        .iter()
-        .flat_map(|attributes| attributes.to_vec())
-        .filter(|attribute| attribute.attr_type != *oids::ID_COUNTERSIGNATURE)
-        .map(|attribute| UnrecognizedItem::UnsignedAttribute(attribute.attr_type.clone()));
-    signed.chain(unsigned)
-}
-
-// TODO: (review question 3) Should there be a note when the older ESS `signing-certificate` (v1) attribute is used
-//   without `signing-certificate-v2`?
-//   The plan asks for the report to say that v2 is absent in that case.
-//   Today: v1 is an unrecognized signed attribute like any other, so Strict rejects it, and Lenient accepts it and
-//   lists only its OID (1.2.840.113549.1.9.16.2.12). Nothing says that v2 is missing.
-//   Suggestion: add the note to the verification result's `status_msg` in Phase 3, along with review question 2.
-/// The signed attributes that the profile lists: `content-type`, `message-digest` and `signing-certificate-v2`.
-/// `signing-time` is deliberately not one of them: the draft forbids it.
-fn is_recognized_signed_attribute(attr_type: &ObjectIdentifier) -> bool {
-    *attr_type == *oids::ID_CONTENT_TYPE
-        || *attr_type == *oids::ID_MESSAGE_DIGEST
-        || *attr_type == *oids::ID_AA_SIGNING_CERTIFICATE_V2
 }

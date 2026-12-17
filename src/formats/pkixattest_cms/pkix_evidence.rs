@@ -19,8 +19,8 @@ use crate::codecs::der::{decode_der_exact, encode_any, is_canonical_der};
 use crate::crypto::ak::{Ak, AkSigner};
 use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::formats::pkixattest_cms::asn1::ReportedClaim;
-use crate::formats::pkixattest_cms::parser::{unrecognized_attribute_items, unrecognized_payload_items, UnrecognizedItem};
-use crate::formats::pkixattest_cms::profile::{self, ValidatedEvidence};
+use crate::formats::pkixattest_cms::parser::UnrecognizedItem;
+use crate::formats::pkixattest_cms::profile;
 
 const PKIX_ATTEST_CMS_METADATA: FormatMetadata = FormatMetadata {
     name: "PkixAttestCms",
@@ -462,110 +462,95 @@ impl SignerSlot {
 /// # Lifetimes
 /// `'reg` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this evidence borrows,
 /// used to decide which elements and claims are recognized.
+///
+/// The fields are `pub(super)` so that `profile.rs`, which checks decoded Evidence, can build one.
 #[derive(Debug, Clone)]
 pub struct PkixEvidence<'reg> {
-    signed_data: asn1::SignedData,
-    payload: asn1::PkixEvidence,
+    pub(super) signed_data: asn1::SignedData,
+    pub(super) payload: asn1::PkixEvidence,
     /// The `eContent` bytes, which are the DER of `payload`.
-    payload_der: Vec<u8>,
-    certificates: Vec<CryptoCertificate>,
+    // TODO: (re-evaluate after Phase 3) This copies `signed_data.encap_content_info.e_content`, which is kept as well.
+    //   Its only reader is `payload_der()`, for the Phase 3 `message-digest` check. Consider dropping the field and
+    //   having `payload_der()` read `eContent` from `signed_data`.
+    pub(super) payload_der: Vec<u8>,
+    /// The certificates of `SignedData.certificates`, in the order they were read.
+    pub(super) certificates: Vec<CryptoCertificate>,
 
-    known_element_types: &'reg KnownElementTypes,
-    known_claim_types: &'reg KnownClaimTypes,
+    pub(super) known_element_types: &'reg KnownElementTypes,
+    pub(super) known_claim_types: &'reg KnownClaimTypes,
 
     /// The mode this Evidence was decoded with; Strict for Evidence that was built, not decoded.
     #[cfg(feature = "allow_lenient_parsing")]
-    strictness: Strictness,
+    pub(super) strictness: Strictness,
+
+    /// What the profile does not list or the registries do not know, in document order: elements and claims, then
+    /// signed and unsigned attributes. The claims of an unrecognized element are not listed separately. Empty for
+    /// Evidence that was built, not decoded.
+    ///
+    /// `profile.rs` fills it in every build, and the decoders reject what their mode does not accept, so it holds only
+    /// what was accepted: always empty after a Strict decode.
+    pub(super) unrecognized: Vec<UnrecognizedItem>,
 }
 
 impl<'reg> PkixEvidence<'reg> {
-    /// The one place a `PkixEvidence` is constructed. Evidence that was built, or decoded by a Strict decoder, is
-    /// Strict.
-    fn new(
-        validated: ValidatedEvidence,
-        known_element_types: &'reg KnownElementTypes,
-        known_claim_types: &'reg KnownClaimTypes,
-    ) -> Self {
-        Self {
-            signed_data: validated.signed_data,
-            payload: validated.payload,
-            payload_der: validated.payload_der,
-            certificates: validated.certificates,
-            known_element_types,
-            known_claim_types,
-            #[cfg(feature = "allow_lenient_parsing")]
-            strictness: Strictness::Strict,
-        }
-    }
 
-    /// Decodes received PKIX Evidence. This is Strict: an attribute that the profile does not list (a `signing-time`
-    /// attribute, which the draft forbids, among them), or an element or claim that the registries do not know, is
-    /// [`PkixAttestError::Unrecognized`].
-    ///
-    /// The input must be canonical DER with no trailing data, and must satisfy the draft's CMS profile, including
-    /// exactly one `SignerInfo` and a valid `PkixEvidence`. The signature is not verified.
+    /// Decodes received PKIX Evidence.
     ///
     /// `None` for either registry will use the built-in list.
+    ///
+    /// This is a Strict decoder: a CMS SignerInfo attribute that the profile does not list,
+    /// or an element or claim that the registries do not know, is [`PkixAttestError::Unrecognized`].
+    ///
+    /// The input must be canonical DER with no trailing data, and must satisfy the draft's CMS profile,
+    /// including exactly one `SignerInfo` and a valid `PkixEvidence`. A CMS SignerInfo attribute that
+    /// the profile does not list or an element or claim that the registries do not know, is [`PkixAttestError::Unrecognized`].
+    ///
+    /// The signature is not verified.
     pub fn from_der(
         der: &[u8],
         known_element_types: Option<&'reg KnownElementTypes>,
         known_claim_types: Option<&'reg KnownClaimTypes>,
     ) -> Result<Self, PkixAttestError> {
-        let validated = Self::decode_checked(der)?;
         let known_element_types = known_element_types.unwrap_or(&BUILTIN_ELEMENT_TYPES);
         let known_claim_types = known_claim_types.unwrap_or(&BUILTIN_CLAIM_TYPES);
-        if let Some(item) = Self::first_unrecognized(&validated, known_element_types, known_claim_types) {
-            return Err(item.into());
+        let decoded = Self::decode_checked(der, known_element_types, known_claim_types)?;
+        // Strict rejects the first unrecognized item.
+        if let Some(item) = decoded.unrecognized.first() {
+            return Err(item.clone().into());
         }
-        Ok(Self::new(validated, known_element_types, known_claim_types))
-    }
-
-    /// Everything that every decoding mode requires of received Evidence: canonical DER with no trailing data,
-    /// and every rule of the CMS profile (see `profile.rs`).
-    fn decode_checked(der: &[u8]) -> Result<ValidatedEvidence, PkixAttestError> {
-        let (content_info, remainder) = codecs::der::decode_with_remainder::<asn1::ContentInfo>(der)
-            .map_err(|_| Invalid::InvalidEncoding)?;
-        if !remainder.is_empty() {
-            return Err(Invalid::InvalidEncoding.into());
-        }
-
-        let canonical = codecs::der::encode(&content_info).map_err(|_| Invalid::InvalidEncoding)?;
-        if !ct::ct_eq_bytes(&canonical, der) {
-            return Err(Invalid::InvalidEncoding.into());
-        }
-
-        profile::validate_profile(&content_info)
-    }
-
-    /// The first thing in `validated`, in document order, that a Strict decoder rejects: an element or claim that
-    /// the registries do not know, then an attribute that the profile does not list.
-    fn first_unrecognized(
-        validated: &ValidatedEvidence,
-        known_element_types: &KnownElementTypes,
-        known_claim_types: &KnownClaimTypes,
-    ) -> Option<UnrecognizedItem> {
-        let attributes = profile::only_signer_info(&validated.signed_data).into_iter().flat_map(unrecognized_attribute_items);
-        unrecognized_payload_items(&validated.payload, known_element_types, known_claim_types)
-            .chain(attributes)
-            .next()
+        Ok(decoded)
     }
 
     /// Decodes received PKIX Evidence from PEM: one block labelled `EVIDENCE` (see
     /// [`formats::EVIDENCE_PEM_LABEL`] and [`codecs::pem`]), holding what [`Self::from_der`] accepts.
     /// Anything else is [`Invalid::InvalidEncoding`].
     pub fn from_pem(
-        text: &str,
+        pem: &str,
         known_element_types: Option<&'reg KnownElementTypes>,
         known_claim_types: Option<&'reg KnownClaimTypes>,
     ) -> Result<Self, PkixAttestError> {
-        let der = Self::unwrap_pem(text)?;
+        let der = formats::unwrap_evidence_pem(pem.as_bytes()).map_err(|_| Invalid::InvalidEncoding)?;
         Self::from_der(&der, known_element_types, known_claim_types)
     }
 
-    /// The DER inside one `EVIDENCE` PEM block.
-    fn unwrap_pem(text: &str) -> Result<Vec<u8>, PkixAttestError> {
-        formats::unwrap_evidence_pem(text.as_bytes())
-            .map_err(|_| Invalid::InvalidEncoding.into())
+    /// Internal constructor.
+    /// This backs both `from_der` and `from_der_with`.
+    ///
+    /// Everything that every decoding mode requires of received Evidence: canonical DER with no trailing data,
+    /// and every rule of the CMS profile (see `profile.rs`).
+    /// Anything skipped is listed in `unrecognized`, for the caller to decide on; `strictness` is `Strict`.
+    fn decode_checked(
+        der: &[u8],
+        known_element_types: &'reg KnownElementTypes,
+        known_claim_types: &'reg KnownClaimTypes,
+    ) -> Result<Self, PkixAttestError> {
+        let (content_info, remainder) = codecs::der::decode_with_remainder::<asn1::ContentInfo>(der)
+            .map_err(|_| Invalid::InvalidEncoding)?;
+        if !remainder.is_empty() {
+            return Err(Invalid::InvalidEncoding.into());
+        }
+
+        profile::validate_profile(&content_info, known_element_types, known_claim_types)
     }
 
     /// The Evidence as PEM: one block labelled `EVIDENCE`, with [`Self::to_der`]'s DER inside.
@@ -875,16 +860,13 @@ mod lenient {
     //! | `StrictIgnoreUnrecognized` | rejected | accepted, reported |
     //! | `Lenient` | accepted, reported | accepted, reported |
     //!
-    //! An unused `digestAlgorithms` entry is accepted and reported in every mode. Every other rule is the same in
+    //! An unused `digestAlgorithms` entry is ignored, and not reported, in every mode. Every other rule is the same in
     //! every mode.
 
-    use rasn::prelude::ObjectIdentifier;
-
-    use crate::codecs;
+    use crate::formats;
     use crate::formats::pkixattest_cms::known_claims::{KnownClaimTypes, BUILTIN_CLAIM_TYPES};
     use crate::formats::pkixattest_cms::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
-    use crate::formats::pkixattest_cms::parser::{unrecognized_attribute_items, unrecognized_payload_items, UnrecognizedItem};
-    use crate::formats::pkixattest_cms::profile;
+    use crate::formats::pkixattest_cms::parser::UnrecognizedItem;
     use crate::formats::pkixattest_cms::PkixAttestError;
     use crate::formats::Strictness;
 
@@ -904,53 +886,37 @@ mod lenient {
             known_element_types: Option<&'reg KnownElementTypes>,
             known_claim_types: Option<&'reg KnownClaimTypes>,
         ) -> Result<Self, PkixAttestError> {
-            match strictness {
-                Strictness::Strict => Self::from_der(der, known_element_types, known_claim_types),
-                Strictness::StrictIgnoreUnrecognized => {
-                    let validated = Self::decode_checked(der)?;
-                    let attributes = profile::only_signer_info(&validated.signed_data)
-                        .into_iter()
-                        .flat_map(unrecognized_attribute_items)
-                        .next();
-                    if let Some(item) = attributes {
-                        return Err(item.into());
-                    }
-                    Ok(Self::decoded(validated, strictness, known_element_types, known_claim_types))
-                }
-                Strictness::Lenient => {
-                    let validated = Self::decode_checked(der)?;
-                    Ok(Self::decoded(validated, strictness, known_element_types, known_claim_types))
+            if strictness == Strictness::Strict {
+                return Self::from_der(der, known_element_types, known_claim_types);
+            }
+            let known_element_types = known_element_types.unwrap_or(&BUILTIN_ELEMENT_TYPES);
+            let known_claim_types = known_claim_types.unwrap_or(&BUILTIN_CLAIM_TYPES);
+            let mut decoded = Self::decode_checked(der, known_element_types, known_claim_types)?;
+            // StrictIgnoreUnrecognized accepts unrecognized elements and claims, but not attributes.
+            if strictness == Strictness::StrictIgnoreUnrecognized {
+                let attribute = decoded.unrecognized.iter().find(|item| {
+                    matches!(item, UnrecognizedItem::SignedAttribute(_) | UnrecognizedItem::UnsignedAttribute(_))
+                });
+                if let Some(item) = attribute {
+                    return Err(item.clone().into());
                 }
             }
+            decoded.strictness = strictness;
+            Ok(decoded)
         }
 
         /// Like [`Self::from_pem`], with the caller's choice of [`Strictness`]; see [`Self::from_der_with`].
         ///
         /// Only available with the `allow_lenient_parsing` feature.
         pub fn from_pem_with(
-            text: &str,
+            pem: &str,
             strictness: Strictness,
             known_element_types: Option<&'reg KnownElementTypes>,
             known_claim_types: Option<&'reg KnownClaimTypes>,
         ) -> Result<Self, PkixAttestError> {
-            let der = Self::unwrap_pem(text)?;
+            let der = formats::unwrap_evidence_pem(pem.as_bytes())
+                    .map_err(|_| formats::pkixattest_cms::errors::EvidenceValidationError::InvalidEncoding)?;
             Self::from_der_with(&der, strictness, known_element_types, known_claim_types)
-        }
-
-        /// Evidence that passed [`Self::decode_checked`] and whatever its mode allows of its unrecognized items.
-        fn decoded(
-            validated: profile::ValidatedEvidence,
-            strictness: Strictness,
-            known_element_types: Option<&'reg KnownElementTypes>,
-            known_claim_types: Option<&'reg KnownClaimTypes>,
-        ) -> Self {
-            let mut decoded = Self::new(
-                validated,
-                known_element_types.unwrap_or(&BUILTIN_ELEMENT_TYPES),
-                known_claim_types.unwrap_or(&BUILTIN_CLAIM_TYPES),
-            );
-            decoded.strictness = strictness;
-            decoded
         }
 
         /// The mode this Evidence was decoded with. Evidence that was built, not decoded, is `Strict`.
@@ -961,39 +927,14 @@ mod lenient {
         }
 
         /// What this Evidence has that the profile does not list or the registries do not know, and that its decoding
-        /// mode accepted, in document order: entries of `digestAlgorithms` that are not the `SignerInfo`'s, then
-        /// elements and claims, then signed and unsigned attributes (`signing-time` among them).
+        /// mode accepted, in document order: elements and claims, then signed and unsigned attributes (`signing-time`
+        /// among them).
         ///
-        /// The claims of an unrecognized element are not listed separately. Evidence decoded `Strict` has none of the
-        /// last three kinds; an unused digest algorithm is accepted, and listed, in every mode.
+        /// The claims of an unrecognized element are not listed separately. Evidence decoded `Strict` has none.
         ///
         /// Only available with the `allow_lenient_parsing` feature.
-        pub fn unrecognized(&self) -> Vec<UnrecognizedItem> {
-            let attributes = profile::only_signer_info(&self.signed_data).into_iter().flat_map(unrecognized_attribute_items);
-            self.unused_digest_algorithms()
-                .into_iter()
-                .map(UnrecognizedItem::DigestAlgorithm)
-                .chain(unrecognized_payload_items(&self.payload, self.known_element_types, self.known_claim_types))
-                .chain(attributes)
-                .collect()
-        }
-
-        /// The `digestAlgorithms` entries other than the `SignerInfo`'s digest algorithm (see `profile.rs`, which
-        /// accepts them), by OID.
-        fn unused_digest_algorithms(&self) -> Vec<ObjectIdentifier> {
-            let Some(signer_info) = profile::only_signer_info(&self.signed_data) else {
-                return Vec::new();
-            };
-            let used = codecs::der::encode(&signer_info.digest_algorithm).unwrap_or_default();
-            self.signed_data
-                .digest_algorithms
-                .to_vec()
-                .into_iter()
-                .filter(|algorithm| {
-                    !codecs::der::encode(*algorithm).is_ok_and(|encoded| bouncycastle_utils::ct::ct_eq_bytes(&encoded, &used))
-                })
-                .map(|algorithm| algorithm.algorithm.clone())
-                .collect()
+        pub fn unrecognized(&self) -> &[UnrecognizedItem] {
+            &self.unrecognized
         }
     }
 }

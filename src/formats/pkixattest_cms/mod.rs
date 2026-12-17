@@ -38,12 +38,11 @@
 //! than `countersignature`; and elements and claims that the registries given to `from_der` do not have. Each is
 //! [`PkixAttestError::Unrecognized`], carrying the [`UnrecognizedItem`]. Custom elements and claims are an
 //! extension point of the draft, so ones that the given registries do recognize are accepted. A `countersignature` is recognized by its attribute type, and its value is
-//! not decoded. An entry in `digestAlgorithms` beyond the `SignerInfo`'s is accepted.
+//! not decoded. An entry in `digestAlgorithms` beyond the `SignerInfo`'s is ignored: the set is not signed.
 //!
 //! With the `allow_lenient_parsing` feature, `PkixEvidence::from_der_with` and `from_pem_with` take a
 //! `Strictness`. `StrictIgnoreUnrecognized` accepts unrecognized elements and claims, and `Lenient` also accepts
-//! unrecognized attributes. `PkixEvidence::unrecognized` lists what was accepted, `digestAlgorithms` entries
-//! included. See `draft-ambiguities.md` for the places where the draft's prose is unclear.
+//! unrecognized attributes. `PkixEvidence::unrecognized` lists what was accepted. See `draft-ambiguities.md` for the places where the draft's prose is unclear.
 //!
 //! ## The signer
 //!

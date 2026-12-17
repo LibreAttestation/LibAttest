@@ -5,7 +5,8 @@
 //! verification tests come with those features (Phases 2 and 3).
 
 use attest::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate};
-use attest::formats::pkixattest_cms::{AkSigner, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidenceBuilder};
+use attest::crypto::ak::AkSigner;
+use attest::formats::pkixattest_cms::{EvidenceValidationError as Invalid, PkixAttestError, PkixEvidenceBuilder};
 use attest::formats::pkixattest_cms::oids;
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::{Signer, SigningAlg, SigningKey};

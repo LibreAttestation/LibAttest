@@ -48,7 +48,7 @@
 //! ## The signer
 //!
 //! The Evidence has exactly one signer, the Attester's Attestation Key (AK).
-//! [`PkixEvidenceBuilder::add_signer`] registers it, as an [`AkSigner`] that names the AK by its
+//! [`PkixEvidenceBuilder::add_signer`] registers it, as an [`AkSigner`](crate::crypto::ak::AkSigner) that names the AK by its
 //! certificate or by its SPKI and may hold its private key. A second call fails with
 //! [`EvidenceValidationError::SignerInfoCount`]. Registering a signer checks its inputs but does not change the
 //! payload: unlike in `pkixattest`, the AK is not named in a claim (the draft's `ak-spki` claim
@@ -77,21 +77,19 @@
 //! constants are named after the draft's ASN.1 identifiers, upper-cased with underscores
 //! (`id-evidence-claim-key-identifier` is [`oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER`]).
 
-pub mod errors;
-pub mod oids;
-
-pub use errors::{EvidenceValidationError, PkixAttestError};
-pub use known_claims::KnownClaimTypes;
-pub use known_elements::{ElementConfig, KnownElementTypes};
-pub use parser::UnrecognizedItem;
-pub use pkix_evidence::{Ak, AkSigner, ClaimValueType, Element, PkixEvidence, PkixEvidenceBuilder};
-
 pub(crate) mod asn1;
+pub mod errors;
+pub use errors::{EvidenceValidationError, PkixAttestError};
 mod json;
 pub mod known_claims;
+pub use known_claims::KnownClaimTypes;
 pub mod known_elements;
+pub use known_elements::{ElementConfig, KnownElementTypes};
+pub mod oids;
 mod pkix_evidence;
+pub use pkix_evidence::{ClaimValueType, Element, PkixEvidence, PkixEvidenceBuilder};
 pub(crate) mod parser;
+pub use parser::UnrecognizedItem;
 mod profile;
 
 use asn1::*;

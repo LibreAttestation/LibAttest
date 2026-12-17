@@ -6,7 +6,7 @@ use crate::attester::ClaimValue;
 use crate::formats::{FormatError, FormatMetadata};
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::Strictness;
-use crate::{formats, Signer};
+use crate::formats;
 use crate::formats::pkixattest_cms::known_claims::{ClaimConfig, KnownClaimTypes, BUILTIN_CLAIM_TYPES};
 use crate::formats::pkixattest_cms::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
 use crate::formats::pkixattest_cms::{PkixAttestError, asn1, validate_claim_der, oids};
@@ -16,6 +16,7 @@ use oids::{parse_oid, valid_oid_arcs};
 use bouncycastle_utils::ct;
 use crate::crypto::{ExtensionRequests, KeyUsageBit};
 use crate::codecs::der::{decode_der_exact, encode_any, is_canonical_der};
+use crate::crypto::ak::{Ak, AkSigner};
 use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::formats::pkixattest_cms::asn1::ReportedClaim;
 use crate::formats::pkixattest_cms::parser::{unrecognized_attribute_items, unrecognized_payload_items, UnrecognizedItem};
@@ -45,27 +46,31 @@ fn x509_ak_extensions() -> ExtensionRequests {
     }
 }
 
-/// The builder of the Evidence payload for the CMS-based PkixAttest format.
+/// A builder for the Evidence payload for the PkixAttest format.
 ///
-/// `'a` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this
+/// # Signing
+///
+/// The Attester's Attestation Key needs to be registered with [`PkixEvidenceBuilder::add_signer`]
+/// and then either the signature will be automatically computed and applied by
+/// [`PkixEvidenceBuilder::sign`]
+///
+/// # Lifetimes
+/// `'reg` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this
 /// evidence (and every [`Element`] created from it) borrows. Build any custom types into the
 /// registries first, then create the evidence.
 ///
-/// `'k` is the lifetime of the private key borrowed by the signer registered with
-/// [`PkixEvidenceBuilder::add_signer`] and [`AkSigner::with_key`]. A builder that holds no key can
-/// use any `'k`; [`PkixEvidenceBuilder::new`] does not constrain it.
-///
-/// The Evidence has exactly one signer, the Attester's Attestation Key: register it with
-/// [`PkixEvidenceBuilder::add_signer`].
+/// `'ak` is the lifetime of the private key borrowed by the signer registered with
+/// [`PkixEvidenceBuilder::add_signer`] and [`AkSigner::with_key`](crate::crypto::ak::AkSigner::with_key). A builder that holds no key can
+/// use any `'ak`; [`PkixEvidenceBuilder::new`] does not constrain it.
 #[derive(Clone)]
-pub struct PkixEvidenceBuilder<'a, 'k> {
-    elements: Vec<Element<'a>>,
+pub struct PkixEvidenceBuilder<'reg, 'ak> {
+    elements: Vec<Element<'reg>>,
 
     /// The signer registered with `add_signer`; the Evidence has exactly one.
-    signer: Option<AkSigner<'k>>,
+    signer: Option<AkSigner<'ak>>,
 
-    known_element_types: &'a KnownElementTypes,
-    known_claim_types: &'a KnownClaimTypes,
+    known_element_types: &'reg KnownElementTypes,
+    known_claim_types: &'reg KnownClaimTypes,
 
     /// How to handle the case where a second claim is added of a claim type that does not
     /// allow duplicates.
@@ -75,22 +80,22 @@ pub struct PkixEvidenceBuilder<'a, 'k> {
     pub replace_if_dup: bool,
 }
 
-impl<'k> PkixEvidenceBuilder<'static, 'k> {
+impl<'ak> PkixEvidenceBuilder<'static, 'ak> {
     /// Evidence that recognizes only the built-in element and claim types.
     ///
     /// To create an instance with customized Element and Claim registries, use [PkixEvidenceBuilder::new_with_types].
-    pub fn new() -> PkixEvidenceBuilder<'static, 'k> {
+    pub fn new() -> PkixEvidenceBuilder<'static, 'ak> {
         PkixEvidenceBuilder::new_with_types(None, None)
     }
 }
 
-impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
+impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// Evidence that recognizes the given (possibly customized) element and claim types.
     /// `None` for either parameter will use the built-in list.
     pub fn new_with_types(
-        known_element_types: Option<&'a KnownElementTypes>,
-        known_claim_types: Option<&'a KnownClaimTypes>,
-    ) -> PkixEvidenceBuilder<'a, 'k> {
+        known_element_types: Option<&'reg KnownElementTypes>,
+        known_claim_types: Option<&'reg KnownClaimTypes>,
+    ) -> PkixEvidenceBuilder<'reg, 'ak> {
         PkixEvidenceBuilder {
             elements: Vec::new(),
             signer: None,
@@ -118,16 +123,16 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     /// `None` for either registry will use the built-in list.
     pub fn from_json_with_types(
         json: &str,
-        known_element_types: Option<&'a KnownElementTypes>,
-        known_claim_types: Option<&'a KnownClaimTypes>,
-    ) -> Result<PkixEvidenceBuilder<'a, 'k>, FormatError> {
+        known_element_types: Option<&'reg KnownElementTypes>,
+        known_claim_types: Option<&'reg KnownClaimTypes>,
+    ) -> Result<PkixEvidenceBuilder<'reg, 'ak>, FormatError> {
         let mut evidence = PkixEvidenceBuilder::new_with_types(known_element_types, known_claim_types);
         super::json::parse_structured(json, &mut evidence)?;
         Ok(evidence)
     }
 
     /// The claim registry this evidence uses.
-    pub(super) fn known_claim_types(&self) -> &'a KnownClaimTypes {
+    pub(super) fn known_claim_types(&self) -> &'reg KnownClaimTypes {
         self.known_claim_types
     }
 
@@ -142,11 +147,11 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
         self.replace_if_dup = replace_if_dup;
     }
 
-    pub fn elements(&self) -> &Vec<Element<'a>> {
+    pub fn elements(&self) -> &Vec<Element<'reg>> {
         &self.elements
     }
 
-    pub fn add_element(&mut self, element: Element<'a>) -> Result<(), PkixAttestError> {
+    pub fn add_element(&mut self, element: Element<'reg>) -> Result<(), PkixAttestError> {
         if !valid_oid_arcs(element.oid.as_ref()) {
             return Err(Invalid::InvalidObjectIdentifier.into());
         }
@@ -171,7 +176,7 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     /// Creates a new Element from the friendly name.
     ///
     /// Uses this object's list of known element types.
-    pub fn new_element_from_string(&self, name: String) -> Result<Element<'a>, ()> {
+    pub fn new_element_from_string(&self, name: String) -> Result<Element<'reg>, ()> {
         match self.known_element_types.get_by_name(&name) {
             Some(element_config) => Ok(Element::new(element_config.oid, self.known_claim_types)),
             None => Err(()),
@@ -183,7 +188,7 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     /// Uses this object's list of known element types.
     pub fn add_claim_to_element(
         &self,
-        element: &mut Element<'a>,
+        element: &mut Element<'reg>,
         claim: asn1::ReportedClaim,
     ) -> Result<(), PkixAttestError> {
         element.add_claim(claim, self.replace_if_dup)
@@ -324,42 +329,40 @@ impl<'a, 'k> PkixEvidenceBuilder<'a, 'k> {
     ///
     /// The payload is not changed: the AK is not named in a claim. On any error, `self` is
     /// unchanged.
-    pub fn add_signer(&mut self, signer: AkSigner<'k>) -> Result<(), PkixAttestError> {
+    pub fn add_signer(&mut self, signer: AkSigner<'ak>) -> Result<(), PkixAttestError> {
         if self.signer.is_some() {
             return Err(Invalid::SignerInfoCount.into());
         }
-        let AkSigner { ak, key_id, key } = signer;
+        let AkSigner { ak, key_id, priv_key: key } = signer;
         if matches!(key_id.as_deref(), Some([])) {
             return Err(Invalid::EmptyKeyId.into());
         }
-        let spki = ak_spki_der(&ak)?;
-        let ak = match ak {
-            Ak::Spki(_) => Ak::Spki(spki.clone()),
-            certificate => certificate,
-        };
-
-        if let Ak::Certificate { certificate, chain } = &ak {
-            certificate.to_rasn_certificate()?;
-            for intermediate in chain {
-                intermediate.to_rasn_certificate()?;
+        match &ak {
+            Ak::Certificate { certificate, chain } => {
+                certificate.to_rasn_certificate()?;
+                for intermediate in chain {
+                    intermediate.to_rasn_certificate()?;
+                }
+                if let Some(key) = key {
+                    certificate.check_matches_signer(key)?;
+                }
             }
-            if let Some(key) = key {
-                certificate.check_matches_signer(key)?;
-            }
-        } else if let Some(key) = key {
-            let key_spki = key.subject_public_key_info_der()?;
-            if !ct::ct_eq_bytes(&canonical_spki(&key_spki)?, &spki) {
-                return Err(Invalid::SignerKeyMismatch.into());
+            Ak::Spki(spki) => {
+                decode_der_exact::<SubjectPublicKeyInfo>(spki).map_err(|_| Invalid::InvalidClaimValue)?;
+                if let Some(key) = key {
+                    if !ct::ct_eq_bytes(&key.subject_public_key_info_der()?, spki) {
+                        return Err(Invalid::SignerKeyMismatch.into());
+                    }
+                }
             }
         }
 
-        // For `Ak::Spki`, `ak` already holds the canonical SPKI.
-        self.signer = Some(AkSigner { ak, key_id, key });
+        self.signer = Some(AkSigner { ak, key_id, priv_key: key });
         Ok(())
     }
 }
 
-impl<'a, 'k> formats::EvidenceFormat for PkixEvidenceBuilder<'a, 'k> {
+impl<'reg, 'ak> formats::EvidenceFormat for PkixEvidenceBuilder<'reg, 'ak> {
     /// Parses structured PkixAttest JSON with the built-in types. See
     /// [`PkixEvidenceBuilder::from_json_with_types`] for the JSON form and for custom registries.
     fn from_json(json_blob: &str) -> Result<Self, FormatError> {
@@ -431,67 +434,6 @@ impl<'a, 'k> formats::EvidenceFormat for PkixEvidenceBuilder<'a, 'k> {
     }
 }
 
-/// One Attestation Key that will sign the Evidence, and how it is identified. Register it with
-/// [`PkixEvidenceBuilder::add_signer`].
-///
-/// `'k` is the lifetime of the private key attached with [`AkSigner::with_key`], if any.
-#[derive(Clone)]
-pub struct AkSigner<'k> {
-    ak: Ak,
-    key_id: Option<Vec<u8>>,
-    key: Option<&'k dyn Signer>,
-}
-
-impl std::fmt::Debug for AkSigner<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("AkSigner")
-            .field("ak", &self.ak)
-            .field("key_id", &self.key_id)
-            .field("has_key", &self.key.is_some())
-            .finish()
-    }
-}
-
-/// An Attestation Key: the key that signs the Evidence.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ak {
-    /// A certified AK. `chain` holds intermediates to carry in the Evidence's `certificates`.
-    Certificate {
-        certificate: CryptoCertificate,
-        chain: Vec<CryptoCertificate>,
-    },
-    /// An uncertified AK, as a DER SubjectPublicKeyInfo.
-    Spki(Vec<u8>),
-}
-
-impl<'k> AkSigner<'k> {
-    /// A certified AK. `chain` holds intermediate CA certificates to carry in the Evidence's
-    /// `certificates`; don't include the trust anchor.
-    pub fn from_certificate(certificate: CryptoCertificate, chain: Vec<CryptoCertificate>) -> Self {
-        AkSigner { ak: Ak::Certificate { certificate, chain }, key_id: None, key: None }
-    }
-
-    /// An uncertified AK, given as its DER SubjectPublicKeyInfo.
-    pub fn from_spki(spki_der: Vec<u8>) -> Self {
-        AkSigner { ak: Ak::Spki(spki_der), key_id: None, key: None }
-    }
-
-    /// The key ID that identifies this signer, instead of one derived from the AK. It must not be
-    /// empty; [`PkixEvidenceBuilder::add_signer`] checks.
-    pub fn with_key_id(mut self, key_id: Vec<u8>) -> Self {
-        self.key_id = Some(key_id);
-        self
-    }
-
-    /// Attaches the private key of this AK. [`PkixEvidenceBuilder::add_signer`] checks that it matches
-    /// the AK's certificate or SPKI.
-    pub fn with_key(mut self, key: &'k dyn Signer) -> Self {
-        self.key = Some(key);
-        self
-    }
-}
-
 /// The registered signer of an Evidence, and whether its signature has been made.
 // Phase 2: the signed type holds this while a signature is pending.
 #[allow(dead_code)]
@@ -504,60 +446,45 @@ struct SignerSlot {
 
 #[allow(dead_code)] // Phase 2: `add_external_signature` finds the pending signer with this.
 impl SignerSlot {
-    /// True if this signer's AK has the given canonical SPKI.
-    fn has_spki(&self, canonical_spki: &[u8]) -> bool {
-        ak_spki_der(&self.ak).is_ok_and(|spki| ct::ct_eq_bytes(&spki, canonical_spki))
+    /// True if this signer's AK has exactly the given DER SPKI.
+    fn has_spki(&self, spki: &[u8]) -> bool {
+        self.ak.spki_der().is_ok_and(|ak_spki| ct::ct_eq_bytes(&ak_spki, spki))
     }
 }
 
-/// Canonical DER of a SubjectPublicKeyInfo: decoded, then re-encoded.
-fn canonical_spki(der: &[u8]) -> Result<Vec<u8>, PkixAttestError> {
-    let spki = decode_der_exact::<SubjectPublicKeyInfo>(der).map_err(|_| PkixAttestError::from(Invalid::InvalidClaimValue))?;
-    codecs::der::encode(&spki).map_err(|_| PkixAttestError::from(Invalid::InvalidClaimValue))
-}
-
-/// The canonical DER SPKI of an AK.
-fn ak_spki_der(ak: &Ak) -> Result<Vec<u8>, PkixAttestError> {
-    match ak {
-        Ak::Certificate { certificate, .. } => canonical_spki(
-            &certificate.subject_public_key_info_der()?,
-        ),
-        Ak::Spki(der) => canonical_spki(der),
-    }
-}
-
-/// CMS-based PKIX Evidence: a `ContentInfo` holding a `SignedData` with exactly one `SignerInfo`, which
-/// encapsulates a `PkixEvidence`.
+/// The main data structure for a PKIX Evidence in a CMS envelope:
+/// a `ContentInfo` holding a `SignedData` with exactly one `SignerInfo`, which encapsulates a `PkixEvidence`.
 ///
-/// There is one way to get one so far: decode Evidence you received with [`PkixEvidence::from_der`] or
-/// [`PkixEvidence::from_pem`]. Signing, with `PkixEvidenceBuilder::sign`, comes in a later phase. Decoding checks
-/// the draft's CMS profile (see the module documentation), but does not verify the signature.
+/// This object has no public constructor, so the ways to get one are:
+/// * By constructing one with [`PkixEvidenceBuilder`] and signing it with [`PkixEvidenceBuilder::sign`].
+/// * By parsing one with [`PkixEvidence::from_der`] or [`PkixEvidence::from_pem`].
 ///
-/// `'a` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this evidence borrows,
+/// # Lifetimes
+/// `'reg` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this evidence borrows,
 /// used to decide which elements and claims are recognized.
 #[derive(Debug, Clone)]
-pub struct PkixEvidence<'a> {
+pub struct PkixEvidence<'reg> {
     signed_data: asn1::SignedData,
     payload: asn1::PkixEvidence,
     /// The `eContent` bytes, which are the DER of `payload`.
     payload_der: Vec<u8>,
     certificates: Vec<CryptoCertificate>,
 
-    known_element_types: &'a KnownElementTypes,
-    known_claim_types: &'a KnownClaimTypes,
+    known_element_types: &'reg KnownElementTypes,
+    known_claim_types: &'reg KnownClaimTypes,
 
     /// The mode this Evidence was decoded with; Strict for Evidence that was built, not decoded.
     #[cfg(feature = "allow_lenient_parsing")]
     strictness: Strictness,
 }
 
-impl<'a> PkixEvidence<'a> {
+impl<'reg> PkixEvidence<'reg> {
     /// The one place a `PkixEvidence` is constructed. Evidence that was built, or decoded by a Strict decoder, is
     /// Strict.
     fn new(
         validated: ValidatedEvidence,
-        known_element_types: &'a KnownElementTypes,
-        known_claim_types: &'a KnownClaimTypes,
+        known_element_types: &'reg KnownElementTypes,
+        known_claim_types: &'reg KnownClaimTypes,
     ) -> Self {
         Self {
             signed_data: validated.signed_data,
@@ -581,8 +508,8 @@ impl<'a> PkixEvidence<'a> {
     /// `None` for either registry will use the built-in list.
     pub fn from_der(
         der: &[u8],
-        known_element_types: Option<&'a KnownElementTypes>,
-        known_claim_types: Option<&'a KnownClaimTypes>,
+        known_element_types: Option<&'reg KnownElementTypes>,
+        known_claim_types: Option<&'reg KnownClaimTypes>,
     ) -> Result<Self, PkixAttestError> {
         let validated = Self::decode_checked(der)?;
         let known_element_types = known_element_types.unwrap_or(&BUILTIN_ELEMENT_TYPES);
@@ -628,8 +555,8 @@ impl<'a> PkixEvidence<'a> {
     /// Anything else is [`Invalid::InvalidEncoding`].
     pub fn from_pem(
         text: &str,
-        known_element_types: Option<&'a KnownElementTypes>,
-        known_claim_types: Option<&'a KnownClaimTypes>,
+        known_element_types: Option<&'reg KnownElementTypes>,
+        known_claim_types: Option<&'reg KnownClaimTypes>,
     ) -> Result<Self, PkixAttestError> {
         let der = Self::unwrap_pem(text)?;
         Self::from_der(&der, known_element_types, known_claim_types)
@@ -647,11 +574,11 @@ impl<'a> PkixEvidence<'a> {
             .map_err(|_| Invalid::InvalidEncoding.into())
     }
 
-    pub fn known_element_types(&self) -> &'a KnownElementTypes {
+    pub fn known_element_types(&self) -> &'reg KnownElementTypes {
         self.known_element_types
     }
 
-    pub fn known_claim_types(&self) -> &'a KnownClaimTypes {
+    pub fn known_claim_types(&self) -> &'reg KnownClaimTypes {
         self.known_claim_types
     }
 
@@ -662,7 +589,7 @@ impl<'a> PkixEvidence<'a> {
     /// Elements and claims that this evidence's registries do not recognize are included as decoded (only the
     /// decoders that accept them, which need the `allow_lenient_parsing` feature, can produce such Evidence). Each
     /// element is a copy: changing it does not change the Evidence.
-    pub fn elements(&self) -> Vec<Element<'a>> {
+    pub fn elements(&self) -> Vec<Element<'reg>> {
         self.payload
             .reported_elements
             .iter()
@@ -707,7 +634,7 @@ impl<'a> PkixEvidence<'a> {
     }
 }
 
-impl<'a> formats::EvidenceFormat for PkixEvidence<'a> {
+impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg> {
     /// Always an error: signed Evidence cannot be built from JSON. Build a [`PkixEvidenceBuilder`] from JSON and
     /// sign it.
     fn from_json(_json_blob: &str) -> Result<Self, FormatError> {
@@ -768,19 +695,19 @@ impl<'a> formats::EvidenceFormat for PkixEvidence<'a> {
 }
 
 #[derive(Clone, Debug)]
-pub struct Element<'a> {
+pub struct Element<'reg> {
     oid: ObjectIdentifier,
     claims: Vec<ReportedClaim>,
     /// The claim types of the PkixEvidenceBuilder that this Element was created from.
-    known_claim_types: &'a KnownClaimTypes,
+    known_claim_types: &'reg KnownClaimTypes,
 }
 
 /// Note that Element does not define a ::from_string() because this should be done through
 /// PkixAttest.new_element_from_string() so that it can search the custom types as well as the
 /// statically-known types.
-impl<'a> Element<'a> {
+impl<'reg> Element<'reg> {
     /// Private constructor; has to be constructed via a PkixEvidenceBuilder
-    fn new(oid: ObjectIdentifier, known_claim_types: &'a KnownClaimTypes) -> Element<'a> {
+    fn new(oid: ObjectIdentifier, known_claim_types: &'reg KnownClaimTypes) -> Element<'reg> {
         Element {
             oid,
             claims: Vec::new(),
@@ -963,7 +890,7 @@ mod lenient {
 
     use super::PkixEvidence;
 
-    impl<'a> PkixEvidence<'a> {
+    impl<'reg> PkixEvidence<'reg> {
         /// Like [`Self::from_der`], with the caller's choice of [`Strictness`].
         ///
         /// `Strict` is exactly [`Self::from_der`]. `StrictIgnoreUnrecognized` accepts elements and claims that are not
@@ -974,8 +901,8 @@ mod lenient {
         pub fn from_der_with(
             der: &[u8],
             strictness: Strictness,
-            known_element_types: Option<&'a KnownElementTypes>,
-            known_claim_types: Option<&'a KnownClaimTypes>,
+            known_element_types: Option<&'reg KnownElementTypes>,
+            known_claim_types: Option<&'reg KnownClaimTypes>,
         ) -> Result<Self, PkixAttestError> {
             match strictness {
                 Strictness::Strict => Self::from_der(der, known_element_types, known_claim_types),
@@ -1003,8 +930,8 @@ mod lenient {
         pub fn from_pem_with(
             text: &str,
             strictness: Strictness,
-            known_element_types: Option<&'a KnownElementTypes>,
-            known_claim_types: Option<&'a KnownClaimTypes>,
+            known_element_types: Option<&'reg KnownElementTypes>,
+            known_claim_types: Option<&'reg KnownClaimTypes>,
         ) -> Result<Self, PkixAttestError> {
             let der = Self::unwrap_pem(text)?;
             Self::from_der_with(&der, strictness, known_element_types, known_claim_types)
@@ -1014,8 +941,8 @@ mod lenient {
         fn decoded(
             validated: profile::ValidatedEvidence,
             strictness: Strictness,
-            known_element_types: Option<&'a KnownElementTypes>,
-            known_claim_types: Option<&'a KnownClaimTypes>,
+            known_element_types: Option<&'reg KnownElementTypes>,
+            known_claim_types: Option<&'reg KnownClaimTypes>,
         ) -> Self {
             let mut decoded = Self::new(
                 validated,

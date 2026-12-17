@@ -70,7 +70,7 @@ static TRANSACTION_ELEMENT_CONFIG: LazyLock<ElementConfig> = LazyLock::new(|| El
 /// The set of element types that a [`PkixEvidenceBuilder`](super::PkixEvidenceBuilder) recognizes:
 /// the built-in ones plus any custom ones.
 ///
-/// This is built up front and then borrowed immutably (`&'a KnownElementTypes`), so it cannot
+/// This is built up front and then borrowed immutably (`&'reg KnownElementTypes`), so it cannot
 /// change while any PkixEvidenceBuilder that uses it exists.
 #[derive(Debug, Clone)]
 pub struct KnownElementTypes {

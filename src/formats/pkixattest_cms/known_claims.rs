@@ -462,7 +462,7 @@ pub static CLAIM_TRANSACTION_TIMESTAMP: LazyLock<ClaimConfig> = LazyLock::new(||
 /// The set of claim types that a [`PkixEvidenceBuilder`](super::PkixEvidenceBuilder) and its Elements recognize:
 /// the built-in ones plus any custom ones.
 ///
-/// This is built up front and then borrowed immutably (`&'a KnownClaimTypes`) by every
+/// This is built up front and then borrowed immutably (`&'reg KnownClaimTypes`) by every
 /// PkixEvidenceBuilder and Element that uses it, so it cannot change while they exist.
 #[derive(Debug, Clone)]
 pub struct KnownClaimTypes {

@@ -133,6 +133,9 @@ After Phase 1, during review:
   `Unrecognized(UnrecognizedItem)`, `UnregisteredType`, `RegistryConflict`, `Incomplete`, `Signer`. `EvidenceValidationError` lives in `errors.rs`, is public, and has one
   fieldless variant per rule.
 - The lenient decoders are an inline `mod lenient` at the end of `pkix_evidence.rs`, not a separate file.
+- `Ak` and `AkSigner` are not specific to a format: they are in `crypto::ak` (`src/crypto/ak.rs`, for helpers about
+  attestation keys that every format shares), and `pkixattest_cms` no longer re-exports them. A format's builder
+  checks an `AkSigner` when it is registered (`add_signer`); `AkSigner`'s fields are `pub(crate)` for that.
 
 ### 0.5 Leftovers for later phases
 
@@ -864,7 +867,7 @@ Summary; the detailed steps are in this file at `8f85f54`, and §0.4 records whe
      AK's certificate. `Signer` if nothing is pending. The encoding is done by a crate-private
      `signed_attrs_tbs(&SignerInfo)`, which local signing in `sign()` and verification (Phase 3 step 4) also use.
    - **`add_external_signature`** keeps `pkixattest`'s signature, including the `&Ak` argument, which must match
-     the registered signer by canonical SPKI (`ct_eq_bytes`), else `InvalidEvidence(SignerKeyMismatch)`. It fills the pending
+     the registered signer by its SPKI bytes (`ct_eq_bytes`; no re-encoding), else `InvalidEvidence(SignerKeyMismatch)`. It fills the pending
      `SignerInfo`'s `signatureAlgorithm` and `signature`, and doesn't verify the value.
    - Set `digestAlgorithms` to the signer's digest algorithm alone, and de-duplicate intermediates into
      `certificates`, in `sign()`. Both are already known there, from registration.
@@ -1269,7 +1272,7 @@ pub mod pkixattest_cms {
     pub use known_elements::{ElementConfig, KnownElementTypes};
     pub use errors::PkixAttestError;                    // §8.1
     pub use parser::UnrecognizedItem;
-    pub use pkix_evidence::{Ak, AkSigner, ClaimValueType, Element, PkixEvidenceBuilder, PkixEvidence};
+    pub use pkix_evidence::{ClaimValueType, Element, PkixEvidenceBuilder, PkixEvidence};  // `Ak`, `AkSigner`: `crypto::ak`
     pub use verify::{VerificationReport, SignatureReport, SignatureStatus};
     pub use countersign::{Attribute, CountersignatureReport, EkTrust};  // status: Option<SignatureStatus>
 

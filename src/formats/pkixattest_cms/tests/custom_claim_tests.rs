@@ -9,8 +9,9 @@ use attest::formats::pkixattest_cms::known_claims::ClaimConfig;
 use attest::formats::pkixattest_cms::oids;
 use attest::formats::pkixattest_cms::{
     ClaimValueType, ElementConfig, EvidenceValidationError as Invalid, KnownClaimTypes, KnownElementTypes, PkixAttestError,
-    PkixEvidenceBuilder, AkSigner,
+    PkixEvidenceBuilder,
 };
+use attest::crypto::ak::AkSigner;
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::Signer;
 use rasn::prelude::{ObjectIdentifier, Oid};

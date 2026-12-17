@@ -10,6 +10,7 @@
 //! declare the extensions they need as plain data ([`ExtensionRequests`]) and consume the DER
 //! produced here.
 
+pub mod ak;
 mod ecdsa;
 pub mod key_resolver;
 mod mldsa;

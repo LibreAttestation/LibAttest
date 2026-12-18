@@ -102,6 +102,16 @@ pub(super) fn wrap(signed_data: &SignedData) -> Vec<u8> {
     encode(&content_info).unwrap()
 }
 
+/// RFC 5754 section 2: SHA-2 parameters may be absent or NULL, so they don't decide which digest an entry names.
+#[test]
+fn digest_algorithms_are_matched_by_oid_alone() {
+    let mut signed_data = sample_signed_data(None);
+    let mut with_null = sha256_identifier();
+    with_null.parameters = Some(Any::new(vec![0x05, 0x00]));
+    signed_data.digest_algorithms = SetOf::from_vec(vec![with_null]);
+    PkixEvidence::from_der(&wrap(&signed_data), None, None).unwrap();
+}
+
 #[test]
 fn in_profile_evidence_needs_no_opaque_slot_and_re_encodes_exactly() {
     let certificate = ak_certificate();

@@ -66,7 +66,7 @@ support yet, and the format isn't in `SupportedFormat`, the sniffer, the `Verifi
 
 ### 0.1 Open review questions
 
-Questions 1 to 4 are each a `TODO: (review question N)` comment in the source, with the current behaviour and a suggestion;
+Questions 1 to 3 are each a `TODO: (review question N)` comment in the source, with the current behaviour and a suggestion;
 5 to 7 are in this plan only. The
 maintainer answers them during the review; don't settle them without an answer. When one is answered, change the code,
 remove the TODO, and update this plan and `draft-ambiguities.md`. List them with
@@ -77,7 +77,6 @@ remove the TODO, and update this plan and `draft-ambiguities.md`. List them with
 | 1 | Reject more than one `signing-certificate-v2` attribute? Accepted today. | `profile.rs`, `check_signed_attributes` | Phase 3 |
 | 2 | Where are SCv2 `policies` and `issuerSerial` reported? Nowhere today. | `asn1.rs`, `SigningCertificateV2` | Phase 3 |
 | 3 | Note that SCv2 is absent when ESS v1 is used instead? Only the v1 OID is reported today. | `profile.rs`, `is_recognized_signed_attribute` | Phase 3 |
-| 4 | Match `digestAlgorithms` by OID instead of the whole `AlgorithmIdentifier`? Whole today, so NULL and absent parameters don't match. | `profile.rs`, `check_digest_algorithms` | Phase 2 |
 | 5 | How does the `Verifier` report CMS results without changing `pkixattest`? Its `VerificationReport` re-exports `pkixattest`'s `SignatureReport`, `SignatureStatus` and `UnrecognizedItem` (`verifier/attestation_results.rs`), and the CMS `UnrecognizedItem` has more variants. Suggestion: the report uses the CMS module's types, and the `pkix-attest` path in `verifier/` converts into them until `pkixattest` is deleted. | Phase 6.3 | Phase 6 |
 | 6 | How does the `Verifier` hand out verified claims? Today `Verifier::verify` returns `(bool, VerificationReport)` and no claims, so an application reads them from a separate decode of the same bytes: the risk decision 14 closes, one level up. Suggestion: for CMS Evidence, the `Verifier` returns the `PkixEvidence<'reg, Verified>` (for example in a `VerifiedAttestationData` enum), and the `pkix-attest` path stays as it is until `pkixattest` is deleted. | `verifier/mod.rs` | Phase 6 |
 | 7 | How is unverified Evidence displayed? `EvidenceFormat::to_json` and the CLI's display output render the claims of Evidence that may never have been verified, a way around decision 14. Suggestion: `to_json` puts the claims under a top-level `"verified": false` for `PkixEvidence<'reg, Unverified>`, and `"verified": true` with the report for `PkixEvidence<'reg, Verified>`. Alternative: the unverified JSON leaves the claims out. | `formats/mod.rs`, CLI `verify` | Phase 6 |
@@ -133,6 +132,8 @@ Phase 1:
 - `crls` is a `SET OF` opaque elements: Glint rejects an implicitly tagged open type. The encoding is the same.
 - One recursive `codecs::der::check_tlv` over `ContentInfo.content` covers every opaque slot inside it.
 - A `digestAlgorithms` without the `SignerInfo`'s digest is a `InvalidEvidence` (the draft says MUST).
+- A `digestAlgorithms` entry is matched to the `SignerInfo`'s digest by OID alone (review question 4, answered
+  2026-12-17): parameters are consulted only where an OID is ambiguous, which no digest algorithm's is.
 - `content-type`, `message-digest` and `signing-certificate-v2` must each have exactly one value.
 - New draft questions 15 to 17 are in `draft-ambiguities.md`.
 
@@ -647,7 +648,7 @@ pub enum Strictness {
   non-canonical input is rejected in every mode, with the same error.
 - **Over time, the same flag will also cover input that is technically malformed but can still be parsed**, for
   example BER where DER is required, or an `AlgorithmIdentifier` with NULL parameters where they should be absent
-  (and the reverse). That is out of scope here; when it comes, it goes behind the same `Strictness::Lenient` and the
+  (and the reverse; not digest algorithms, which every mode matches by OID alone). That is out of scope here; when it comes, it goes behind the same `Strictness::Lenient` and the
   same `allow_lenient_parsing` feature (§3.4), with Strict unchanged. It may reach down into `codecs` (decision 12).
   Lenient tolerance of malformed input is reported the same way as skipped items, so a caller can always see what was
   accepted that Strict would have rejected.

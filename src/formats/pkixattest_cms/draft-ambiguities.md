@@ -181,11 +181,10 @@ HSM "can use existing CMS implementations": they can verify, but stock tools won
 and receivers should accept both). The draft doesn't say whether an entry that differs from `SignerInfo.digestAlgorithm`
 only in that is "the digest algorithm". Whether entries beyond that one are an error is also left to "SHOULD NOT".
 
-**Suggestion:** say that the two `AlgorithmIdentifier` values are compared as encoded, or by OID.
+**Suggestion:** say that the two `AlgorithmIdentifier` values are compared by OID.
 
-**LibAttest:** the whole `AlgorithmIdentifier` must encode to the same bytes, so a NULL-parameters entry beside an
-absent-parameters `digestAlgorithm` is a `InvalidEvidence` (MUST). Any other entry is accepted in every mode and
-listed by `unrecognized()`.
+**LibAttest:** by OID alone, in every mode; the parameters are not compared. Any other entry is accepted in every
+mode and not listed.
 
 ### 17. How many values does a signed attribute have?
 

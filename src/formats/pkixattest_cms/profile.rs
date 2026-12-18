@@ -156,30 +156,16 @@ fn check_one_signer_info(signed_data: &asn1::SignedData) -> Result<&asn1::Signer
 /// > "`digestAlgorithms` MUST contain the digest algorithm of the `SignerInfo`, and SHOULD NOT contain any other
 /// > algorithm."
 ///
-/// Only the MUST is checked. An entry is the `SignerInfo`'s if its whole `AlgorithmIdentifier` encodes to the
-/// same bytes as the `SignerInfo`'s `digestAlgorithm`. Any other entry is ignored in every mode and not listed:
-/// the set is not signed, and verification uses only the `SignerInfo`'s `digestAlgorithm`.
+/// Only the MUST is checked. An entry is the `SignerInfo`'s if it has the same `algorithm` OID. The parameters are
+/// not compared: the OID alone identifies a digest algorithm, and RFC 5754 section 2 has receivers accept SHA-2
+/// with absent or NULL parameters. Any other entry is ignored in every mode and not listed: the set is not signed,
+/// and verification uses only the `SignerInfo`'s `digestAlgorithm`.
 fn check_digest_algorithms(
     signed_data: &asn1::SignedData,
     signer_info: &asn1::SignerInfo,
 ) -> Result<(), PkixAttestError> {
-    // TODO: (review question 4) Is an exact match of the whole `AlgorithmIdentifier` right, or should it be by OID?
-    //   Today: if one of the two has NULL parameters and the other has none, they do not match, and the Evidence
-    //   is rejected in every mode.
-    //   But RFC 5754 section 2 has receivers accept both forms for SHA-2, so this could reject valid CMS from
-    //   other producers.
-    //   Suggestion: compare the `algorithm` OIDs only. See also
-    //   draft-ambiguities.md question 15.
-    let encode_algorithm = |algorithm| {
-        encode(algorithm).map_err(|_| Invalid::InvalidEncoding)
-    };
-    let signer_digest = encode_algorithm(&signer_info.digest_algorithm)?;
-    let mut contained = false;
-    for algorithm in signed_data.digest_algorithms.to_vec() {
-        // Compared against every entry, not stopping at the first match.
-        contained |= ct::ct_eq_bytes(&encode_algorithm(algorithm)?, &signer_digest);
-    }
-    if !contained {
+    let signer_digest = &signer_info.digest_algorithm.algorithm;
+    if !signed_data.digest_algorithms.to_vec().iter().any(|entry| entry.algorithm == *signer_digest) {
         return Err(Invalid::DigestAlgorithmMissing.into());
     }
     Ok(())

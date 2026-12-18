@@ -190,8 +190,8 @@ enum Subcommands {
         #[arg(long = "ak-cert", value_name = "FILE")]
         /// AK certificate(s) (DER, PEM, or a PEM bundle) for signers that the Evidence identifies only
         /// by a keyId or a bare public key. Validated like a certificate in the Evidence (KU/EKU and a
-        /// path to --ca-certs); without a path the result is untrusted (exit 1), unless the AK
-        /// certificate is self-signed, in which case it is its own trust anchor. May be repeated.
+        /// path to --ca-certs); without a path the result is untrusted (exit 1). To trust a self-signed
+        /// AK certificate, also pass it to --ca-certs. May be repeated.
         ak_cert: Vec<String>,
         
         #[arg(long = "ca-certs", value_name = "FILE")]

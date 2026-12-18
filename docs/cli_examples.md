@@ -30,8 +30,8 @@ verification failed. Usage or input errors return `2`.
 
 When the Evidence identifies its signer only by a key ID or a bare public key,
 supply the AK certificate out of band with `--ak-cert`. It is validated like a
-certificate in the Evidence, so it must chain to `--ca-certs` (or be
-self-signed):
+certificate in the Evidence, so it must chain to `--ca-certs`. A self-signed AK
+certificate is no exception: to trust one, pass it to `--ca-certs` as well.
 
 ```bash
 attesttool attest --sim hsm-sim --format pkix-attest --ak-key ak.priv --sig-alg mldsa44 \

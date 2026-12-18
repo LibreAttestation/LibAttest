@@ -327,7 +327,7 @@ fn verify_ak_key_and_ak_cert_inputs() {
         assert_eq!(report["signatures"][0]["status"], "ok", "{cert_file}");
         assert!(report["signatures"][0]["trust_anchor"].is_string());
     }
-    // Without CA certificates it is validated but untrusted, because it is not self-signed.
+    // Without CA certificates it is validated but untrusted: --ak-cert alone trusts nothing.
     let output = verify(&["--ak-cert", "ak.crt"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(report(&output)["signatures"][0]["status"], "valid_but_untrusted");

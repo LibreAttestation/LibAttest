@@ -277,7 +277,7 @@ test_bare_key_signer_round_trip() {
 
     expect_exit 0 "a bare-key signer verifies with its --ak-cert and CA" \
         "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" --ca-certs "$TMP/ca/ca.crt" -i "$TMP/spki.der"
-    expect_exit 1 "an --ak-cert without CA certificates is untrusted (it is not self-signed)" \
+    expect_exit 1 "an --ak-cert without CA certificates is untrusted" \
         "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" -i "$TMP/spki.der"
 
     expect_exit 2 "--ak-key conflicts with --ak-cert" \
@@ -326,7 +326,7 @@ if [ "${ATTESTTOOL_KNOWN_GAPS:-0}" = 1 ]; then
             >"$TMP/ak.crt.pem"
         expect_exit 0 "a keyId-only signer verifies with its PEM --ak-cert and CA" \
             "$ATTESTTOOL" verify --ak-cert "$TMP/ak.crt.pem" --ca-certs "$TMP/ca/ca.crt" -i "$TMP/keyid.der"
-        expect_exit 1 "an --ak-cert without CA certificates is untrusted (it is not self-signed)" \
+        expect_exit 1 "an --ak-cert without CA certificates is untrusted" \
             "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" -i "$TMP/keyid.der"
 
         # Control for the trust decision: the same Evidence and --ak-cert, with another root.

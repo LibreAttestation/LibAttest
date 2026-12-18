@@ -155,9 +155,9 @@ impl Verifier {
         Ok(())
     }
 
-    /// Adds AK certificates supplied out of band. A self-signed AK
-    /// certificate is its own trust anchor; any other AK certificate is untrusted unless it chains
-    /// to a certificate added with [`Self::add_trust_anchors`].
+    /// Adds AK certificates supplied out of band. This trusts none of them: an AK certificate is
+    /// untrusted unless it chains to a certificate added with [`Self::add_trust_anchors`]. That
+    /// includes a self-signed one, which is trusted only if it is itself added there.
     /// Not necessary for verifying Evidence that carries AK certificates in the Evidence.
     pub fn add_ak_certificates(&mut self, certificates: Vec<Certificate>) {
         for certificate in certificates {

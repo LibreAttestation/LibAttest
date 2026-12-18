@@ -50,8 +50,9 @@ attesttool verify [-f pkix-attest] [-i FILE]
 - `--ak-cert` supplies AK certificates (DER, PEM, or a PEM bundle) for signers
   identified only by a `keyId` or a bare public key, and may be repeated. They
   are validated like a certificate in the Evidence. Without `--ca-certs` the
-  validation still runs and is reported, but the result is untrusted (exit 1)
-  unless the AK certificate is self-signed.
+  validation still runs and is reported, but the result is untrusted (exit 1).
+  That includes a self-signed AK certificate: to trust one, also pass it to
+  `--ca-certs`.
 - `--ak-key` pins a bare public key (DER `SubjectPublicKeyInfo` or PEM
   `PUBLIC KEY`; exactly one per file, certificates are rejected) that is
   trusted as given. It may be repeated, and cannot be combined with `--ak-cert`

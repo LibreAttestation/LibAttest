@@ -5,6 +5,8 @@ certificates. **Regenerating them is a deliberate act.** The private keys are fo
 
 ```
 root.crt -> int.crt -> ak-ecdsa, ak-mldsa44, ak-rsapss, ak-ed25519, ak-no-eku, countersigner
+ak-ecdsa-selfsigned.crt                      a second, self-signed certificate for ak-ecdsa.key, with the same Subject
+                                             Key Identifier, which chains to no trust anchor
 uncertified-ak.key / uncertified-ak.spki     an AK with no certificate (ECDSA P-256)
 ak-rsa3072.key, ak-rsa4096.key               RSA AKs with no certificate, for the hash that follows the modulus size
 ```
@@ -62,4 +64,12 @@ ec uncertified-ak.key
 openssl pkey -in uncertified-ak.key -pubout -out uncertified-ak.spki
 
 rm -r "$work"
+```
+
+`ak-ecdsa-selfsigned.crt` was added later, from the existing `ak-ecdsa.key`:
+
+```sh
+openssl req -new -x509 -key ak-ecdsa.key -subj "/CN=Test Attester" -days 36500 -sha256 -out ak-ecdsa-selfsigned.crt \
+    -addext "basicConstraints=critical,CA:FALSE" -addext "keyUsage=critical,digitalSignature" \
+    -addext "extendedKeyUsage=critical,1.3.6.1.4.1.32473.100.9999" -addext "subjectKeyIdentifier=hash"
 ```

@@ -20,7 +20,7 @@ use crate::crypto::ak::{Ak, AkSigner};
 use crate::crypto::x509::{rfc5280_key_identifier, Certificate as CryptoCertificate};
 use crate::formats::pkixattest_cms::asn1::ReportedClaim;
 use crate::formats::pkixattest_cms::parser::UnrecognizedItem;
-use crate::formats::pkixattest_cms::{profile, signed_attrs};
+use crate::formats::pkixattest_cms::{profile, signed_attrs, Unverified, VerificationState, Verified};
 
 const PKIX_ATTEST_CMS_METADATA: FormatMetadata = FormatMetadata {
     name: "PkixAttestCms",
@@ -382,7 +382,7 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// [`PkixEvidenceBuilder::add_claim_by_config`], are signed like any other.
     ///
     /// With no signer registered this is [`Invalid::SignerInfoCount`].
-    pub fn sign(self) -> Result<PkixEvidence<'reg>, PkixAttestError> {
+    pub fn sign(self) -> Result<PkixEvidence<'reg, Unverified>, PkixAttestError> {
         let Some(AkSigner { ak, key_id, priv_key }) = &self.signer else {
             return Err(Invalid::SignerInfoCount.into());
         };
@@ -450,6 +450,7 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
             #[cfg(feature = "allow_lenient_parsing")]
             strictness: Strictness::Strict,
             unrecognized: Vec::new(),
+            state: Unverified,
         };
         #[cfg(debug_assertions)]
         evidence.debug_check_complete()?;
@@ -544,9 +545,12 @@ impl<'reg, 'ak> formats::EvidenceFormat for PkixEvidenceBuilder<'reg, 'ak> {
 /// `'reg` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this evidence borrows,
 /// used to decide which elements and claims are recognized.
 ///
+/// `S` is the [`VerificationState`]. Decoded and built Evidence is [`Unverified`], and has no claim accessors: only
+/// the `PkixEvidence<'reg, Verified>` that [`PkixEvidence::verify`] returns gives the claims.
+///
 /// The fields are `pub(super)` so that `profile.rs`, which checks decoded Evidence, can build one.
 #[derive(Debug, Clone)]
-pub struct PkixEvidence<'reg> {
+pub struct PkixEvidence<'reg, S: VerificationState> {
     pub(super) signed_data: asn1::SignedData,
     pub(super) payload: asn1::PkixEvidence,
     /// The `eContent` bytes, which are the DER of `payload`.
@@ -574,9 +578,11 @@ pub struct PkixEvidence<'reg> {
     /// `profile.rs` fills it in every build, and the decoders reject what their mode does not accept, so it holds only
     /// what was accepted: always empty after a Strict decode.
     pub(super) unrecognized: Vec<UnrecognizedItem>,
+
+    pub(super) state: S,
 }
 
-impl<'reg> PkixEvidence<'reg> {
+impl<'reg> PkixEvidence<'reg, Unverified> {
 
     /// Decodes received PKIX Evidence.
     ///
@@ -586,10 +592,9 @@ impl<'reg> PkixEvidence<'reg> {
     /// or an element or claim that the registries do not know, is [`PkixAttestError::Unrecognized`].
     ///
     /// The input must be canonical DER with no trailing data, and must satisfy the draft's CMS profile,
-    /// including exactly one `SignerInfo` and a valid `PkixEvidence`. A CMS SignerInfo attribute that
-    /// the profile does not list or an element or claim that the registries do not know, is [`PkixAttestError::Unrecognized`].
+    /// including exactly one `SignerInfo` and a valid `PkixEvidence`.
     ///
-    /// The signature is not verified.
+    /// The signature is not verified: see [`PkixEvidence::verify`].
     pub fn from_der(
         der: &[u8],
         known_element_types: Option<&'reg KnownElementTypes>,
@@ -707,7 +712,9 @@ impl<'reg> PkixEvidence<'reg> {
         }
         Ok(())
     }
+}
 
+impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
     /// The Evidence as PEM: one block labelled `EVIDENCE`, with [`Self::to_der`]'s DER inside.
     pub fn to_pem(&self) -> Result<String, PkixAttestError> {
         codecs::pem::encode(formats::EVIDENCE_PEM_LABEL, &self.to_der()?)
@@ -722,28 +729,7 @@ impl<'reg> PkixEvidence<'reg> {
         self.known_claim_types
     }
 
-    /// The Evidence's elements, in document order, as the [`Element`]s that [`PkixEvidenceBuilder::elements`]
-    /// gives for a builder, so claims are read the same way from both, for example to appraise a nonce after
-    /// verification.
-    ///
-    /// Elements and claims that this evidence's registries do not recognize are included as decoded (only the
-    /// decoders that accept them, which need the `allow_lenient_parsing` feature, can produce such Evidence). Each
-    /// element is a copy: changing it does not change the Evidence.
-    pub fn elements(&self) -> Vec<Element<'reg>> {
-        self.payload
-            .reported_elements
-            .iter()
-            .map(|reported| Element {
-                oid: reported.element_type.clone(),
-                claims: reported.claims.clone(),
-                known_claim_types: self.known_claim_types,
-            })
-            .collect()
-    }
-
     /// The `eContent`: the DER of the `PkixEvidence` that the `SignerInfo` signs, through its `message-digest`.
-    // Phase 3: the verifier digests it.
-    #[allow(dead_code)]
     pub(crate) fn payload_der(&self) -> &[u8] {
         &self.payload_der
     }
@@ -784,12 +770,41 @@ impl<'reg> PkixEvidence<'reg> {
         // Every check of `from_der` except that the elements and claims are in the registries: those are an
         // extension point of the draft, and a caller may add ones of its own.
         #[cfg(debug_assertions)]
-        Self::decode_checked(&der, self.known_element_types, self.known_claim_types)?;
+        PkixEvidence::decode_checked(&der, self.known_element_types, self.known_claim_types)?;
         Ok(der)
     }
 }
 
-impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg> {
+impl<'reg> PkixEvidence<'reg, Verified> {
+    /// The Evidence's elements, in document order, as the [`Element`]s that [`PkixEvidenceBuilder::elements`]
+    /// gives for a builder, so claims are read the same way from both, for example to appraise a nonce after
+    /// verification.
+    ///
+    /// Elements and claims that this evidence's registries do not recognize are included as decoded (only the
+    /// decoders that accept them, which need the `allow_lenient_parsing` feature, can produce such Evidence). Each
+    /// element is a copy: changing it does not change the Evidence.
+    ///
+    /// Only verified Evidence has claims. Decoding alone does not give them:
+    ///
+    /// ```compile_fail,E0599
+    /// use attest::formats::pkixattest_cms::PkixEvidence;
+    /// let evidence = PkixEvidence::from_der(&[], None, None).unwrap();
+    /// evidence.elements();
+    /// ```
+    pub fn elements(&self) -> Vec<Element<'reg>> {
+        self.payload
+            .reported_elements
+            .iter()
+            .map(|reported| Element {
+                oid: reported.element_type.clone(),
+                claims: reported.claims.clone(),
+                known_claim_types: self.known_claim_types,
+            })
+            .collect()
+    }
+}
+
+impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
     /// Always an error: signed Evidence cannot be built from JSON. Build a [`PkixEvidenceBuilder`] from JSON and
     /// sign it.
     fn from_json(_json_blob: &str) -> Result<Self, FormatError> {
@@ -1086,7 +1101,7 @@ mod lenient {
     use crate::formats::pkixattest_cms::PkixAttestError;
     use crate::formats::Strictness;
 
-    use super::{profile, PkixEvidence, PkixEvidenceBuilder};
+    use super::{profile, PkixEvidence, PkixEvidenceBuilder, Unverified, VerificationState};
     use crate::formats::FormatError;
 
     impl PkixEvidenceBuilder<'_, '_> {
@@ -1103,8 +1118,9 @@ mod lenient {
         }
     }
 
-    impl<'reg> PkixEvidence<'reg> {
-        /// Like [`Self::from_der`], with the caller's choice of [`Strictness`].
+    impl<'reg> PkixEvidence<'reg, Unverified> {
+        /// Like [`Self::from_der`], with the caller's choice of [`Strictness`]. The signature is not verified: see
+        /// [`PkixEvidence::verify`].
         ///
         /// `Strict` is exactly [`Self::from_der`]. `StrictIgnoreUnrecognized` accepts elements and claims that are not
         /// in the registries, and [`Self::unrecognized`] lists them. `Lenient` also accepts the attributes that the
@@ -1149,7 +1165,9 @@ mod lenient {
                     .map_err(|_| formats::pkixattest_cms::errors::EvidenceValidationError::InvalidEncoding)?;
             Self::from_der_with(&der, strictness, known_element_types, known_claim_types)
         }
+    }
 
+    impl<S: VerificationState> PkixEvidence<'_, S> {
         /// The mode this Evidence was decoded with. Evidence that was built, not decoded, is `Strict`.
         ///
         /// Only available with the `allow_lenient_parsing` feature.

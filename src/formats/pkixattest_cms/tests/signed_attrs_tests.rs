@@ -6,10 +6,10 @@ use sha2::{Digest, Sha256};
 use crate::codecs::der::encode;
 use crate::crypto::ak::AkSigner;
 use crate::crypto::x509::parse_certificates;
-use crate::formats::pkixattest_cms::{oids, PkixEvidence, PkixEvidenceBuilder};
+use crate::formats::pkixattest_cms::{oids, PkixEvidence, PkixEvidenceBuilder, Unverified};
 
 /// Evidence with a pending signer: the fixture AK, certified or not.
-fn pending(certified: bool) -> PkixEvidence<'static> {
+fn pending(certified: bool) -> PkixEvidence<'static, Unverified> {
     let certificate = parse_certificates(include_bytes!("fixtures/ak-ecdsa.crt")).unwrap().remove(0);
     let signer = if certified {
         AkSigner::from_certificate(certificate, Vec::new())

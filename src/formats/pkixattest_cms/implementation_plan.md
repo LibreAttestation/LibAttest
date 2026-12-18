@@ -35,7 +35,7 @@ libraries, is deferred to a follow-up phase (§5.2); this plan tests each mode w
 
 ## 0. Status and how to resume
 
-Last updated 2026-12-17. This section says where the work stands. Update it at the end of every phase, along with
+Last updated 2026-12-18. This section says where the work stands. Update it at the end of every phase, along with
 anything in the rest of the file that the phase made untrue.
 
 | Phase | State | Commit on `cms` |
@@ -43,8 +43,8 @@ anything in the rest of the file that the phase made untrue.
 | 0 Clone and scaffold | done | `b2b069b` |
 | 1 CMS ASN.1 model and profile validation | done | `8f85f54`, plus `b2c4783` (review questions as TODOs) and the review commits through `04e3673` |
 | 2 Generation (signing) | done | "Phase 2: Generation (signing)" |
-| 3 Verification | **next** | |
-| 4 Countersignatures | not started | |
+| 3 Verification | done | "Phase 3: Verification" |
+| 4 Countersignatures | **next** | |
 | 5 Sample corpus | deferred (§5.2) | |
 | 6 Format, CLI and JSON integration | not started (the CLI and format wiring covers `pkixattest` only) | |
 | 7 Interop and hardening | not started | |
@@ -59,8 +59,8 @@ anything in the rest of the file that the phase made untrue.
 accessors; claims come only from the `PkixEvidence<'reg, Verified>` that `verify()` returns. It changes Phases 3, 4
 and 6.
 
-**What works today.** `pkixattest_cms` builds, signs (locally or with an external signature) and encodes Evidence, and
-decodes it and checks it against the profile in all three modes. There is no `verify()` or countersignature support
+**What works today.** `pkixattest_cms` builds, signs (locally or with an external signature) and encodes Evidence,
+decodes it and checks it against the profile in all three modes, and verifies it. There is no countersignature support
 yet, and the format isn't in `SupportedFormat`, the sniffer, the `Verifier` or the CLI.
 
 ### 0.1 Open review questions
@@ -76,16 +76,12 @@ remove the TODO, and update this plan and `draft-ambiguities.md`. List them with
 | 6 | How does the `Verifier` hand out verified claims? Today `Verifier::verify` returns `(bool, VerificationReport)` and no claims, so an application reads them from a separate decode of the same bytes: the risk decision 14 closes, one level up. Suggestion: for CMS Evidence, the `Verifier` returns the `PkixEvidence<'reg, Verified>` (for example in a `VerifiedAttestationData` enum), and the `pkix-attest` path stays as it is until `pkixattest` is deleted. | `verifier/mod.rs` | Phase 6 |
 | 7 | How is unverified Evidence displayed? `EvidenceFormat::to_json` and the CLI's display output render the claims of Evidence that may never have been verified, a way around decision 14. Suggestion: `to_json` puts the claims under a top-level `"verified": false` for `PkixEvidence<'reg, Unverified>`, and `"verified": true` with the report for `PkixEvidence<'reg, Verified>`. Alternative: the unverified JSON leaves the claims out. | `formats/mod.rs`, CLI `verify` | Phase 6 |
 
-**Answered 2026-12-17, not yet in the code** (its TODO stays until it is):
-- **2:** SCv2 `policies` and `issuerSerial` are reported in new structured fields of the CMS `VerificationReport`.
-  They are still not checked. They are raw DER on `SignatureReport`: `scv2_policies: Option<Vec<u8>>`, and
-  `scv2_issuer_serials: Vec<(usize, Vec<u8>)>`, each entry's index in SCv2's `certs` and its `issuerSerial`. No new
-  ASN.1 types.
+Questions 1 (a second `signing-certificate-v2` is rejected), 2 (SCv2's `policies` and `issuerSerial`), 3 (no note for
+ESS v1) and 4 (`digestAlgorithms` matched by OID) are answered and in the code. For question 2: they are reported as
+raw DER on `SignatureReport`, `scv2_policies: Option<Vec<u8>>` and `scv2_issuer_serials: Vec<(usize, Vec<u8>)>` (each
+entry's index in SCv2's `certs` and its `issuerSerial`), and are not checked. No new ASN.1 types.
 
-Questions 1 (a second `signing-certificate-v2` is rejected), 3 (no note for ESS v1) and 4 (`digestAlgorithms`
-matched by OID) are answered and in the code.
-
-**Decided 2026-12-18** (the signing side is in the code; accepting any hash is Phase 3's):
+**Decided 2026-12-18** (in the code):
 - **RSA-PSS hash when producing follows the modulus size:** below 3072 bits SHA-256, from 3072 to below 4096 SHA-384,
   4096 and above SHA-512. It applies to LibAttest's RSA signer (in `crypto`, so `pkix-attest` and the CLI follow it
   too) and to the CMS `digestAlgorithm`, taken from the AK's public key for local and external signers alike.
@@ -127,11 +123,10 @@ The sections below have been corrected to match the code, and Phases 0 and 1 are
 Phase 0:
 - `VerifierError::Parse` was merged into `VerifierError::Decode(FormatError)`, and `FormatError` has a separate
   `PkixAttestCmsError` variant for this module's errors.
-- The builder's payload accessor is `to_payload_evidence()`. Its unsigned `decode` isn't Strict yet (§0.5).
+- The builder's payload accessor is `to_payload_evidence()`.
 - `Verifier::new(_, None)` sniffs with the feature and fails with `FormatRequired` without it. That is the one exception
   to "features change the API, not behaviour" (§3.2).
-- `PinnedKeyResolver` doesn't exist yet; only `KeyIdResolver` and `ResolvedKey` do. It is built in `crypto/`, as
-  Phase 3 step 0.
+- `PinnedKeyResolver` is in `crypto::key_resolver` (Phase 3 step 0).
 - The CLI's `--key-id` no longer accepts stray `+` characters.
 
 Phase 1:
@@ -170,11 +165,6 @@ After Phase 1, during review:
 
 ### 0.5 Leftovers for later phases
 
-- **Phase 3:** port the verification tests that still apply, including intermediates in path building. Remove the
-  `#[allow(dead_code)]`s marked "Phase 3" (`payload_der()`, the AK certificate check in `mod.rs`). SCv2 with an
-  empty `certs` stays accepted by the profile check and is `Malformed` at verification (Phase 3 step 3). `PkixEvidence::from_der`'s doc says "The signature is not
-  verified": make it point at `PkixEvidence::verify` (as a doc link, once it exists). Move `elements()` to
-  `impl PkixEvidence<'reg, Verified>` (decision 14).
 - **Phase 6:** add a CLI test that `verify` prints the unrecognized items.
 - **Phase 6:** the sniffer test for CMS goes in this module's integration tests (Phase 6.2). Each format tests its own
   sniffing; `format_sniffer.rs` keeps only `sniffer_rejects_unrecognized_data`.
@@ -609,7 +599,6 @@ This is a summary of the draft text. The draft is normative; this list is a chec
       CLI, `to_json`) is review question 7 (§0.1).
     - **Enforced by a test:** a `compile_fail` doctest that `elements()` can't be called on what `from_der` returns
       (§6.1).
-    - **Today's code** has `PkixEvidence<'reg>` with `elements()`; Phase 3 adds the parameter and the states.
     - `pkixattest` is frozen and keeps its API (§0.6). Whether this becomes a library-wide rule in
       `STYLE_AND_QUALITY.md`, for every format, is the maintainer's call.
 
@@ -761,7 +750,7 @@ src/formats/pkixattest_cms/
   pkix_evidence.rs          PkixEvidenceBuilder (cloned) + PkixEvidence, the signed type
                             (decode / encode / accessors; sign is Phase 2); its gated `lenient` module has
                             from_der_with, from_pem_with, strictness(), unrecognized() (§3.4)
-  verify.rs                 (planned, Phase 3) PkixEvidence::verify(): per-SignerInfo reports (cloned + adapted)
+  verify.rs                 PkixEvidence::verify(), the verification state and the reports (cloned + adapted)
   countersign.rs            (planned, Phase 4) add / verify countersignatures
   json.rs                   cloned claim rendering; envelope rendering is Phase 6.4
   tests/
@@ -770,6 +759,7 @@ src/formats/pkixattest_cms/
     draft09_tests.rs        unit test; cloned payload tests
     sign_verify_tests.rs    [[test]]; round trips across algorithms and signer modes (from test_verify.rs)
     cms_crate_tests.rs      [[test]]; LibAttest output through src/codecs/cms/checks.rs (§6.2)
+    verify_tests.rs         unit test (#[path] from verify.rs): edited signed attributes and certificates
     asn1_tests.rs           unit test (#[path] from asn1.rs): opaque slots and re-encoding (Phase 1.6)
     fixtures/               the checked-in test PKI (§5.1)
 

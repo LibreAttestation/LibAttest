@@ -3,6 +3,7 @@
 //! slow in debug builds; in particular RSA keys are never generated here, a fixed one is imported.
 
 use super::*;
+use crate::crypto::key_resolver::{PinnedKeyResolver, ResolvedKey};
 use crate::crypto::x509::{Certificate, create_csr, create_test_ca_certificate, issue_certificate, parse_certificates};
 use crate::codecs;
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
@@ -500,4 +501,28 @@ fn unsupported_algorithm_errors_are_told_apart_from_bad_input() {
     ] {
         assert!(!bad_input.is_unsupported(), "{bad_input:?}");
     }
+}
+
+#[test]
+fn pinned_key_resolver_finds_a_key_by_derived_or_mapped_key_id() {
+    let pinned = |pem: &str| {
+        let spki = der::pem::decode_vec(pem.as_bytes()).unwrap().1;
+        PublicKey::from_spki_der(&spki).unwrap()
+    };
+    let key = pinned(include_str!("../../formats/pkixattest_cms/tests/fixtures/uncertified-ak.spki"));
+    let other = PublicKey::from_spki_der(&rsa_2048_key().subject_public_key_info_der().unwrap()).unwrap();
+    let expected = Some(ResolvedKey::Uncertified(key.spki_der().to_vec()));
+    let resolver = PinnedKeyResolver::new(&[other, pinned(include_str!(
+        "../../formats/pkixattest_cms/tests/fixtures/uncertified-ak.spki"
+    ))])
+    .with_mapping(b"serial 1", &key);
+
+    // From OpenSSL, over the 65-byte point at the end of the SPKI:
+    // openssl pkey -pubin -in uncertified-ak.spki -outform DER | tail -c 65 | sha1sum   (and sha256sum)
+    let method_1 = codecs::hex::decode("a2c014cf59030387a88f6452edb9ec985c6a8e70").unwrap();
+    assert_eq!(resolver.resolve(&method_1), expected);
+    let rfc7093_method_1 = codecs::hex::decode("ca8ed786473c9fed0def91f15ae1cbb8c48acc24").unwrap();
+    assert_eq!(resolver.resolve(&rfc7093_method_1), expected);
+    assert_eq!(resolver.resolve(b"serial 1"), expected);
+    assert_eq!(resolver.resolve(b"serial 2"), None);
 }

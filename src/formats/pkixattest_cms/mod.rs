@@ -61,7 +61,7 @@
 //! `content-type` and `message-digest` signed attributes, and an `eContent` that is a valid `PkixEvidence`. A
 //! violation of one of those, or input that is not DER or does not decode as the type it should be, is
 //! [`PkixAttestError::InvalidEvidence`], with the [`EvidenceValidationError`] that says which. **Decoding does not
-//! verify the signature.**
+//! verify the signature**; see "Verifying" below.
 //!
 //! What the draft lets a receiver skip, `from_der` rejects: signed attributes beyond `content-type`,
 //! `message-digest` and `signing-certificate-v2` (the forbidden `signing-time` is one) and unsigned attributes other
@@ -73,6 +73,39 @@
 //! With the `allow_lenient_parsing` feature, `PkixEvidence::from_der_with` and `from_pem_with` take a
 //! `Strictness`. `StrictIgnoreUnrecognized` accepts unrecognized elements and claims, and `Lenient` also accepts
 //! unrecognized attributes. `PkixEvidence::unrecognized` lists what was accepted. See `draft-ambiguities.md` for the places where the draft's prose is unclear.
+//!
+//! ## Verifying
+//!
+//! Decoded Evidence has no claim accessors. [`PkixEvidence::verify`] consumes it and returns a
+//! `PkixEvidence<'reg, Verified>`, which gives the claims; on failure it returns the Evidence with a
+//! [`VerificationReport`] that says why. The caller supplies the trust anchors for a certified AK, and a
+//! [`KeyIdResolver`](crate::crypto::key_resolver::KeyIdResolver) for an AK identified only by a key ID.
+//!
+//! ```
+//! use attest::crypto::ak::AkSigner;
+//! use attest::crypto::key_resolver::PinnedKeyResolver;
+//! use attest::crypto::x509::TrustedKeysAndCerts;
+//! use attest::crypto::PublicKey;
+//! use attest::formats::pkixattest_cms::{PkixEvidence, PkixEvidenceBuilder};
+//! use attest::{Signer, SigningAlg, SigningKey};
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
+//! # let spki = ak.subject_public_key_info_der()?;
+//! # let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None)?;
+//! # builder.add_signer(AkSigner::from_spki(spki.clone()).with_key(&ak))?;
+//! # let received = builder.sign()?.to_der()?;
+//! // The AK is uncertified, and its public key is pinned.
+//! let pinned = PinnedKeyResolver::new(&[PublicKey::from_spki_der(&spki)?]);
+//! let resolver = move |key_id: &[u8]| pinned.resolve(key_id);
+//! let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &[] };
+//! # let time = 0;
+//!
+//! let evidence = PkixEvidence::from_der(&received, None, None)?;
+//! let verified = evidence.verify(&trust, Some(&resolver), time).map_err(|failed| format!("{:?}", failed.report))?;
+//! assert_eq!(verified.elements().len(), 1);
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! ## The signer
 //!
@@ -124,6 +157,9 @@ pub(crate) mod parser;
 pub use parser::UnrecognizedItem;
 mod profile;
 mod signed_attrs;
+mod verify;
+pub use verify::{SignatureReport, SignatureStatus, VerificationReport};
+pub use verify::{Unverified, VerificationFailed, VerificationState, Verified};
 
 use asn1::*;
 use crate::crypto::KeyUsageBit;
@@ -136,8 +172,6 @@ use crate::crypto::x509::Certificate as CryptoCertificate;
 ///
 /// Criticality of the EKU is not checked: the draft says it SHOULD be critical, not that it MUST.
 /// The error is a short description of the first requirement that is not met.
-// Phase 3: the verifier calls this.
-#[allow(dead_code)]
 fn validate_ak_certificate(certificate: &CryptoCertificate) -> Result<(), String> {
     let required = PkixEvidence::x509_ak_extensions();
 

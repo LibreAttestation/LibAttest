@@ -94,7 +94,7 @@ fn in_profile_evidence_needs_no_opaque_slot_and_re_encodes_exactly() {
 
         // The certificate in the Evidence is the one that was put in.
         assert_eq!(evidence.certificates().len(), usize::from(certified));
-        assert_eq!(evidence.elements().len(), 3);
+        assert_eq!(evidence.payload.reported_elements.len(), 3);
 
         // PEM carries the same DER.
         assert_eq!(PkixEvidence::from_pem(&evidence.to_pem().unwrap(), None, None).unwrap().to_der().unwrap(), der);

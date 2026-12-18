@@ -7,9 +7,9 @@ mod cms_checks;
 mod common;
 
 use attest::crypto::ak::AkSigner;
-use attest::crypto::x509::Certificate;
 use attest::codecs;
-use attest::crypto::PublicKey;
+use attest::crypto::key_resolver::PinnedKeyResolver;
+use attest::crypto::x509::{Certificate, TrustedKeysAndCerts};
 use attest::formats::pkixattest_cms::{PkixEvidence, PkixEvidenceBuilder};
 use attest::formats::EvidenceFormat;
 use attest::{Signer, SigningKey};
@@ -24,22 +24,21 @@ fn builder<'ak>() -> PkixEvidenceBuilder<'static, 'ak> {
     PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap()
 }
 
-/// The `cms` crate's checks, plus what they don't cover: that LibAttest decodes its own output, and that the
-/// signature verifies for every algorithm, ML-DSA included.
+/// The `cms` crate's checks, plus what they don't cover: that LibAttest decodes and verifies its own output, for
+/// every algorithm, ML-DSA included.
 fn check(der: &[u8], expected: ExpectedShape) {
     assert_parses_as_cms(der, &expected);
     let evidence = PkixEvidence::from_der(der, None, None).unwrap();
     assert_eq!(evidence.to_der().unwrap(), der);
-    assert_eq!(evidence.elements(), builder().elements().clone());
-    let signer_info = evidence.signer_info().unwrap();
-    PublicKey::from_spki_der(&expected.ak_spki_der)
-        .unwrap()
-        .verify(
-            &rasn::der::encode(&signer_info.signature_algorithm).unwrap(),
-            &rasn::der::encode(signer_info.signed_attrs.as_ref().unwrap()).unwrap(),
-            &signer_info.signature,
-        )
-        .unwrap();
+
+    // For an uncertified AK: found by its derived key ID, or by the mapping of "kid".
+    let ak = common::public_key(&expected.ak_spki_der);
+    let pinned = PinnedKeyResolver::new(std::slice::from_ref(&ak)).with_mapping(b"kid", &ak);
+    let resolver = move |key_id: &[u8]| pinned.resolve(key_id);
+    let root = [common::root_ca()];
+    let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &root };
+    let verified = evidence.verify(&trust, Some(&resolver), common::TIME).unwrap_or_else(|failed| panic!("{:?}", failed.report));
+    assert_eq!(verified.elements(), builder().elements().clone());
 }
 
 fn certified((key, certificate): (SigningKey, Certificate)) {
@@ -110,7 +109,7 @@ fn external_signature() {
     let (key, certificate) = common::ecdsa_ak();
     let mut builder = builder();
     let payload_der = builder.encode().unwrap();
-    builder.add_signer(AkSigner::from_certificate(certificate.clone(), Vec::new())).unwrap();
+    builder.add_signer(AkSigner::from_certificate(certificate.clone(), vec![common::int_ca()])).unwrap();
     let mut evidence = builder.sign().unwrap();
 
     let signature = key.sign(&evidence.to_be_signed().unwrap()).unwrap();

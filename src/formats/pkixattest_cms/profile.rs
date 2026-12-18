@@ -25,7 +25,7 @@ use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::formats::pkixattest_cms::known_claims::KnownClaimTypes;
 use crate::formats::pkixattest_cms::known_elements::KnownElementTypes;
 use crate::formats::pkixattest_cms::parser::UnrecognizedItem;
-use crate::formats::pkixattest_cms::{asn1, oids, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence};
+use crate::formats::pkixattest_cms::{asn1, oids, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence, Unverified};
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::Strictness;
 
@@ -38,7 +38,7 @@ pub(super) fn decode_and_validate_profile<'reg>(
     content_info: &asn1::ContentInfo,
     known_element_types: &'reg KnownElementTypes,
     known_claim_types: &'reg KnownClaimTypes,
-) -> Result<PkixEvidence<'reg>, PkixAttestError> {
+) -> Result<PkixEvidence<'reg, Unverified>, PkixAttestError> {
     check_content_type(content_info)?;
     let signed_data = decode_signed_data(content_info)?;
     check_signed_data_version(&signed_data)?;
@@ -67,6 +67,7 @@ pub(super) fn decode_and_validate_profile<'reg>(
         #[cfg(feature = "allow_lenient_parsing")]
         strictness: Strictness::Strict,
         unrecognized,
+        state: Unverified,
     })
 }
 
@@ -216,18 +217,26 @@ fn check_sid_certificate_included(
     let asn1::SignerIdentifier::IssuerAndSerialNumber(sid) = &signer_info.sid else {
         return Ok(());
     };
-    let serial = encode(&sid.serial_number).map_err(|_| Invalid::InvalidEncoding)?;
     let mut included = false;
     for certificate in certificates {
-        let invalid = |_| Invalid::InvalidEncoding;
-        let issuer_matches = ct::ct_eq_bytes(&certificate.issuer_der().map_err(invalid)?, sid.issuer.as_bytes());
-        let serial_matches = ct::ct_eq_bytes(&certificate.serial_number_der().map_err(invalid)?, &serial);
-        included |= issuer_matches & serial_matches;
+        included |= has_issuer_and_serial_number(certificate, sid)?;
     }
     if !included {
         return Err(Invalid::SidCertificateNotIncluded.into());
     }
     Ok(())
+}
+
+/// Whether `certificate` is the one that `sid` names: its issuer DER and serial number are compared byte for byte.
+pub(super) fn has_issuer_and_serial_number(
+    certificate: &CryptoCertificate,
+    sid: &asn1::IssuerAndSerialNumber,
+) -> Result<bool, PkixAttestError> {
+    let invalid = |_| Invalid::InvalidEncoding;
+    let serial = encode(&sid.serial_number).map_err(|_| Invalid::InvalidEncoding)?;
+    let issuer_matches = ct::ct_eq_bytes(&certificate.issuer_der().map_err(invalid)?, sid.issuer.as_bytes());
+    let serial_matches = ct::ct_eq_bytes(&certificate.serial_number_der().map_err(invalid)?, &serial);
+    Ok(issuer_matches & serial_matches)
 }
 
 /// > "`signedAttrs` MUST be present, and MUST be as described in [Signed Attributes]." with "The
@@ -299,7 +308,7 @@ fn unrecognized_unsigned_attributes(signer_info: &asn1::SignerInfo) -> Vec<Unrec
 }
 
 /// The value of the one attribute of type `oid` in `attributes`.
-fn single_attribute<'a>(
+pub(super) fn single_attribute<'a>(
     attributes: &[&'a asn1::Attribute],
     oid: &ObjectIdentifier,
 ) -> Result<&'a rasn::prelude::Any, PkixAttestError> {

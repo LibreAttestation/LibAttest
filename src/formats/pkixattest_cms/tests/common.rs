@@ -1,6 +1,7 @@
 //! The fixtures (see `fixtures/README.md`), for the integration tests.
 
 use attest::crypto::x509::{parse_certificates, Certificate};
+use attest::crypto::PublicKey;
 use attest::{Signer, SigningAlg, SigningKey};
 
 pub fn certificate(pem: &str) -> Certificate {
@@ -13,6 +14,17 @@ pub fn pem_der(pem: &str) -> Vec<u8> {
 
 pub fn key(algorithm: SigningAlg, pem: &str) -> SigningKey {
     SigningKey::import(algorithm, &pem_der(pem)).unwrap()
+}
+
+/// A verification time (2036) within the validity of the fixture certificates.
+pub const TIME: u64 = 2_100_000_000;
+
+pub fn root_ca() -> Certificate {
+    certificate(include_str!("fixtures/root.crt"))
+}
+
+pub fn public_key(spki_der: &[u8]) -> PublicKey {
+    PublicKey::from_spki_der(spki_der).unwrap()
 }
 
 pub fn int_ca() -> Certificate {

@@ -194,9 +194,17 @@ attribute's `SET OF AttributeValue`. RFC 5652 sections 11.1 and 11.2 require a s
 `message-digest`; RFC 5035 doesn't say so for `signing-certificate-v2`, and forbids more than one instance of the
 attribute, which the draft makes a SHOULD.
 
-**LibAttest:** each of the three must have exactly one value (`InvalidEvidence` otherwise, `signing-certificate-v2`
-included, since a second value would be a second signer identity); a second `signing-certificate-v2` attribute is
-accepted, and each is decoded.
+**Mistake in the draft:** making "exactly one `signing-certificate-v2` attribute" a SHOULD permits what RFC 5035
+forbids. RFC 5035 section 3 (the new section 5.4.1 of RFC 2634): "A SignerInfo MUST NOT include multiple instances of
+the SigningCertificateV2 attribute." The same section also settles the number of values: "A SigningCertificateV2
+attribute MUST include only a single instance of AttributeValue."
+
+**Suggestion:** say that `signedAttrs` SHOULD contain a `signing-certificate-v2` attribute and MUST NOT contain more
+than one.
+
+**LibAttest:** each of the three must have exactly one value (`InvalidEvidence` otherwise). A second
+`signing-certificate-v2` attribute is to be rejected in every mode, following RFC 5035 (decided 2026-12-17; the code
+still accepts it).
 
 ## Editorial
 

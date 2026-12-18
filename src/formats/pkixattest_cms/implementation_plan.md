@@ -42,7 +42,7 @@ anything in the rest of the file that the phase made untrue.
 |---|---|---|
 | 0 Clone and scaffold | done | `b2b069b` |
 | 1 CMS ASN.1 model and profile validation | done | `8f85f54`, plus `b2c4783` (review questions as TODOs) and the review commits through `04e3673` |
-| 2 Generation (signing) | **next; not started** | |
+| 2 Generation (signing) | **next; partial, uncommitted** | |
 | 3 Verification | not started | |
 | 4 Countersignatures | not started | |
 | 5 Sample corpus | deferred (§5.2) | |
@@ -53,6 +53,9 @@ anything in the rest of the file that the phase made untrue.
 **The maintainer's code review of Phases 0 and 1 is complete** (2026-12-17). It produced decision 14, the lessons in
 §0.7, and the changes recorded in §0.4. Phase 2 is next, but don't start it until the maintainer says so. Re-read
 §0.7 first.
+
+**Partial Phase 2 work** is in the working tree (2026-12-17): a sub-agent was stopped partway. It doesn't compile and
+hasn't been reviewed. Resume from it, reviewing it against this plan, rather than starting over.
 
 **`pkixattest` is frozen** (§0.6): no remaining phase changes it.
 
@@ -66,20 +69,26 @@ support yet, and the format isn't in `SupportedFormat`, the sniffer, the `Verifi
 
 ### 0.1 Open review questions
 
-Questions 1 to 3 are each a `TODO: (review question N)` comment in the source, with the current behaviour and a suggestion;
-5 to 7 are in this plan only. The
+Questions 5 to 7 are in this plan only. The
 maintainer answers them during the review; don't settle them without an answer. When one is answered, change the code,
 remove the TODO, and update this plan and `draft-ambiguities.md`. List them with
 `grep -rn 'TODO: (review question' src`.
 
 | # | Question | Where | Settle before |
 |---|---|---|---|
-| 1 | Reject more than one `signing-certificate-v2` attribute? Accepted today. | `profile.rs`, `check_signed_attributes` | Phase 3 |
-| 2 | Where are SCv2 `policies` and `issuerSerial` reported? Nowhere today. | `asn1.rs`, `SigningCertificateV2` | Phase 3 |
-| 3 | Note that SCv2 is absent when ESS v1 is used instead? Only the v1 OID is reported today. | `profile.rs`, `is_recognized_signed_attribute` | Phase 3 |
 | 5 | How does the `Verifier` report CMS results without changing `pkixattest`? Its `VerificationReport` re-exports `pkixattest`'s `SignatureReport`, `SignatureStatus` and `UnrecognizedItem` (`verifier/attestation_results.rs`), and the CMS `UnrecognizedItem` has more variants. Suggestion: the report uses the CMS module's types, and the `pkix-attest` path in `verifier/` converts into them until `pkixattest` is deleted. | Phase 6.3 | Phase 6 |
 | 6 | How does the `Verifier` hand out verified claims? Today `Verifier::verify` returns `(bool, VerificationReport)` and no claims, so an application reads them from a separate decode of the same bytes: the risk decision 14 closes, one level up. Suggestion: for CMS Evidence, the `Verifier` returns the `PkixEvidence<'reg, Verified>` (for example in a `VerifiedAttestationData` enum), and the `pkix-attest` path stays as it is until `pkixattest` is deleted. | `verifier/mod.rs` | Phase 6 |
 | 7 | How is unverified Evidence displayed? `EvidenceFormat::to_json` and the CLI's display output render the claims of Evidence that may never have been verified, a way around decision 14. Suggestion: `to_json` puts the claims under a top-level `"verified": false` for `PkixEvidence<'reg, Unverified>`, and `"verified": true` with the report for `PkixEvidence<'reg, Verified>`. Alternative: the unverified JSON leaves the claims out. | `formats/mod.rs`, CLI `verify` | Phase 6 |
+
+**Answered 2026-12-17, not yet in the code** (their TODOs stay until it is):
+- **1:** reject a second `signing-certificate-v2` attribute in every mode, as `InvalidEvidence(SignedAttributeCount)`.
+  RFC 5035 section 3: "A SignerInfo MUST NOT include multiple instances of the SigningCertificateV2 attribute."
+- **2:** SCv2 `policies` and `issuerSerial` are reported in new structured fields of the CMS `VerificationReport`.
+  They are still not checked. They are raw DER on `SignatureReport`: `scv2_policies: Option<Vec<u8>>`, and
+  `scv2_issuer_serials: Vec<(usize, Vec<u8>)>`, each entry's index in SCv2's `certs` and its `issuerSerial`. No new
+  ASN.1 types.
+- **3:** no extra note when ESS v1 is used without v2: the unrecognized attribute's OID is enough. No behaviour
+  change; only the TODO is to be removed.
 
 ### 0.2 Working agreements
 
@@ -161,8 +170,8 @@ After Phase 1, during review:
   "Phase 2" comment in `errors.rs` about `Incomplete` and `Signer`. `asn1_tests.rs` hand-builds its input because there
   is no `sign()` yet; switch it to LibAttest's own signed output, as Phase 1.6 asks.
 - **Phase 3:** port the verification tests that still apply, including intermediates in path building. Remove the
-  `#[allow(dead_code)]`s marked "Phase 3" (`payload_der()`, the AK certificate check in `mod.rs`). Decide what SCv2 with
-  an empty `certs` means; the profile check accepts it. `PkixEvidence::from_der`'s doc says "The signature is not
+  `#[allow(dead_code)]`s marked "Phase 3" (`payload_der()`, the AK certificate check in `mod.rs`). SCv2 with an
+  empty `certs` stays accepted by the profile check and is `Malformed` at verification (Phase 3 step 3). `PkixEvidence::from_der`'s doc says "The signature is not
   verified": make it point at `PkixEvidence::verify` (as a doc link, once it exists). Move `elements()` to
   `impl PkixEvidence<'reg, Verified>` (decision 14).
 - **Phase 2 or 6, before the format is wired in:** for an unsigned payload, this module's
@@ -951,7 +960,9 @@ Summary; the detailed steps are in this file at `8f85f54`, and §0.4 records whe
    - Builds `content-type`, `message-digest` and `signing-certificate-v2`, and nothing else. In particular, never
      `signing-time` (or any other attribute). `ESSCertIDv2` uses the SHA-256 hash of the certificate DER, omits the
      default `hashAlgorithm`, and omits `issuerSerial`, which RFC 5035 makes optional and which would otherwise
-     need `GeneralNames` in the model (decision 3). `certHash` alone identifies the AK certificate. `policies` is
+     need `GeneralNames` in the model (decision 3). `certHash` alone identifies the AK certificate. It is omitted for
+     both `sid` forms (confirmed 2026-12-17), although RFC 5035 says it SHOULD be included and only allows omitting
+     it when `issuerAndSerialNumber` is in the `SignerInfo`. `policies` is
      omitted too.
    - `signed_attrs_tbs(&SignerInfo)` (crate-private) encodes the set for signing as a universal `SET OF` (`0x31`),
      not the `[0]` IMPLICIT form stored in the `SignerInfo` (RFC 5652 §5.4). It is the one place this is done:
@@ -986,16 +997,15 @@ Summary; the detailed steps are in this file at `8f85f54`, and §0.4 records whe
 
 ### Phase 3: Verification
 
-`PkixEvidence::verify(self, trust: &TrustedKeysAndCerts, resolver: Option<&KeyIdResolver>, ek_trust: Option<&EkTrust>, time: u64) -> Result<PkixEvidence<'reg, Verified>, VerificationFailed<'reg, S>>`,
+`PkixEvidence::verify(self, trust: &TrustedKeysAndCerts, resolver: Option<&KeyIdResolver>, time: u64) -> Result<PkixEvidence<'reg, Verified>, VerificationFailed<'reg, S>>`,
 in every state (decision 14). It consumes the Evidence: on success the claims are reachable through
 `PkixEvidence<'reg, Verified>`, and on failure `VerificationFailed` returns the Evidence, in the state it was in, and
 the report. The report is in both, and records `time`.
-`ek_trust` holds the EK keys, EK certificates and EK trust anchors for countersignatures (Phase 4). It is kept
-apart from the AK trust store so that trusting an Endorser never makes its key acceptable as an AK, and the reverse.
-`ek_trust: None` selects generic mode, in which countersignatures are ignored.
+Phase 4 adds an `ek_trust: Option<&EkTrust>` parameter before `time`, and the report's `countersignatures`; Phase 3
+has neither (decided 2026-12-17).
 `SignatureReport` / `SignatureStatus` are cloned, so the CLI output has the same shape.
 `VerificationReport` adds `strictness` (the mode the Evidence was decoded with) and `ignored: Vec<UnrecognizedItem>`,
-both `#[cfg(feature = "allow_lenient_parsing")]` (§3.4), and `countersignatures` (decision 10). The report holds one
+both `#[cfg(feature = "allow_lenient_parsing")]` (§3.4). The report holds one
 `SignatureReport`, since there is one `SignerInfo`.
 
 **`KeyIdResolver` (optional).** In `src/crypto/key_resolver.rs`, common to every format (moved there in Phase 0.1).
@@ -1044,6 +1054,10 @@ own commit.
 - Tests, in `src/crypto/tests/`: lookup by a derived SKID (method 1 and one RFC 7093 method), by an explicit mapping,
   and no match (`None`).
 
+**Pending signer.** `verify()` exists in every state, so it can be called on built Evidence whose external signature
+isn't attached yet. It returns `VerificationFailed`, and the report's status is a new `SignatureStatus::Pending`
+(decided 2026-12-17).
+
 For the `SignerInfo`:
 
 1. **Signed attributes:** re-check the counts. Then compare `digest(digestAlgorithm, eContent)` with
@@ -1067,11 +1081,13 @@ For the `SignerInfo`:
    - SKID matching no included certificate → the `KeyIdResolver`. If it returns `None`, or there is no resolver,
      see the `KeyIdResolver` notes above. If the returned key doesn't verify the signature, step 4 reports it.
 3. **SCv2, if present:** the first `ESSCertIDv2` hash must match the signer certificate (`ct_eq_bytes`), or
-   `Malformed`. When a
+   `Malformed`. An empty `certs` list is also `Malformed`, on a certified or uncertified signer: it decodes, and
+   fails verification (decided 2026-12-17). RFC 5035 section 3 sets no minimum size, but says "The first certificate
+   identified in the sequence of certificate identifiers MUST be the certificate used to verify the signature". When a
    SKID matched several included certificates, the one whose hash matches is the signer certificate; if none
    does, `Malformed`. An
-   `issuerSerial` or `policies` from another producer is reported, not checked (decision 3; where is review question
-   2, §0.1).
+   `issuerSerial` or `policies` from another producer is reported, not checked (decision 3), in the `SignatureReport` fields of
+   §0.1's answer 2.
    For a signer certified through the resolver, the hash is checked against the returned certificate. SCv2 on an
    uncertified signer is also `Malformed`.
 4. **Verify the signature** over the bytes `to_be_signed()` gives an external signer: the signer's
@@ -1090,8 +1106,8 @@ exactly one, which decoding already enforced (Phase 1.2).
 moving `elements()` to `PkixEvidence<'reg, Verified>`. Tests that read claims from decoded Evidence change to verify it first, with
 the fixture keys, or to read the claims from the builder. Add the `compile_fail` doctest (§6.1).
 
-Then wire `ParsedEvidence::PkixAttestCms` into `verifier/mod.rs`, through `Verifier::new` (Strict) and
-`Verifier::new_with` (§3.2).
+Phase 3 doesn't touch the `Verifier`: wiring CMS Evidence into it needs the Phase 6 format variants and review
+questions 5 and 6, so it is in Phase 6.3.
 
 **Tests:** the Phase 3 rows of §6.1. Port only the `pkixattest` verify tests whose code paths survive in the CMS
 verifier.
@@ -1101,6 +1117,9 @@ verifier.
 Terminology: an **EK** (Endorser Key) is the key of a countersigner, such as a third-party Endorser. EK keys and EK
 certificates are configured separately from AK keys and certificates, and the two never stand in for each other.
 
+0. **API:** `verify()` gains `ek_trust: Option<&EkTrust>`, before `time`. It holds the EK keys, EK certificates and
+   EK trust anchors, kept apart from the AK trust store so that trusting an Endorser never makes its key acceptable as
+   an AK, and the reverse. `None` selects generic mode. The report gains `countersignatures`.
 1. **Two verification modes, chosen by configuration:**
    - **Generic mode (the default).** Countersignatures are ignored, as the draft requires of Verifiers that don't
      implement them ("MUST ignore `unsignedAttrs`"). Each `countersignature` value is decoded, best effort, only so
@@ -1214,7 +1233,8 @@ Out of scope for this plan, see §5.2. The number is kept so that later phases k
      no known format is `None`). In `sign_verify_tests.rs`, gated on `allow_lenient_parsing`: signed CMS Evidence,
      as DER and as PEM, sniffs as the CMS signed variant. Don't test where an unsigned payload goes: that depends on
      `pkixattest`, and changes when it is deleted.
-3. **Verifier:** `VerificationReport` gains the unrecognized items from the format's report (§3.2). For countersignatures, add `add_ek_key`, `add_ek_certificates`,
+3. **Verifier:** wire `ParsedEvidence::PkixAttestCms` into `verifier/mod.rs`, through `Verifier::new` (Strict) and
+   `Verifier::new_with` (§3.2) (moved from Phase 3, 2026-12-17). `VerificationReport` gains the unrecognized items from the format's report (§3.2). For countersignatures, add `add_ek_key`, `add_ek_certificates`,
    and `add_ek_trust_anchors`, which build the
    `EkTrust` (Phase 4.3), alongside the
    existing AK methods. `set_key_id_resolver` (one setter, for every format) replaces the stock `PinnedKeyResolver` (Phase 3), which is otherwise
@@ -1408,7 +1428,7 @@ pub mod pkixattest_cms {
         pub fn signer_info(&self) -> Option<&SignerInfo>;                  // None while the signer is pending
         pub fn certificates(&self) -> &[Certificate];
         pub fn verify(self, trust: &TrustedKeysAndCerts<'_>, resolver: Option<&KeyIdResolver>,
-                      ek_trust: Option<&EkTrust<'_>>, time: u64)
+                      ek_trust: Option<&EkTrust<'_>>, time: u64)   // ek_trust: Phase 4
                       -> Result<PkixEvidence<'a, Verified>, VerificationFailed<'a, S>>;  // again with other trust
         // No claim accessors (decision 14).
     }
@@ -1486,7 +1506,8 @@ The error types decision 10 calls for.
   item as `Unrecognized`.
 - **Verification** uses the `SignatureStatus` cloned from `pkixattest` (`Ok`, `Malformed`, `InvalidSignature`,
   `Unsupported`, `SignerIdentityMismatch`, `ValidButUntrusted`; the CMS verifier never reports
-  `SignerIdentityMismatch`, which came with the clone and can go when `pkixattest` is deleted), with the detail in
+  `SignerIdentityMismatch`, which came with the clone and can go when `pkixattest` is deleted), plus `Pending` for
+  a signer whose signature isn't attached yet (Phase 3), with the detail in
   `status_msg`. `Unsupported` and `ValidButUntrusted` stay separate because the caller can
   act on them: accept a looser policy, or add trust. `InvalidSignature` stays separate from `Malformed` because a
   bad signature is a security event, not a producer bug.

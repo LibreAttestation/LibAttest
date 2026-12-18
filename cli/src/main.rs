@@ -2,6 +2,7 @@ use attest::formats;
 use clap::{Parser, Subcommand, ValueEnum};
 
 mod attest_cmd;
+mod countersign_cmd;
 mod create_ak_cmd;
 mod hsm_sim;
 mod verify_cmd;
@@ -46,6 +47,7 @@ enum AvailableSims {
 enum SupportedFormat {
     PlainJSON,
     PkixAttest,
+    PkixAttestCms,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -62,6 +64,7 @@ fn map_format(format: &Option<SupportedFormat>) -> Option<formats::SupportedForm
         None => None,
         Some(SupportedFormat::PlainJSON) => Some(formats::SupportedFormat::PlainJSON),
         Some(SupportedFormat::PkixAttest) => Some(formats::SupportedFormat::PkixAttest),
+        Some(SupportedFormat::PkixAttestCms) => Some(formats::SupportedFormat::PkixAttestCms),
     }
 }
 
@@ -107,7 +110,8 @@ enum Subcommands {
         /// and --cert-chain-file options that follow it, up to the next --signer. Every group needs
         /// --ak-key and one of --sig-alg or --ak-cert-file; groups get no default key or certificate. Do not mix grouped and
         /// ungrouped signer options. Without any --signer, a single signer is configured by the
-        /// ungrouped options.
+        /// ungrouped options. pkix-attest-cms Evidence has exactly one signer, so it takes at most one
+        /// --signer.
         signer: Vec<String>,
 
         #[arg(long)]
@@ -147,8 +151,8 @@ enum Subcommands {
         base64: bool,
 
         #[arg(short = 'p', long, conflicts_with_all = ["hex", "base64", "tbs_only"])]
-        /// Write the signed Evidence as PEM: one block labelled EVIDENCE. Only signed pkix-attest
-        /// Evidence has a PEM form, so this is an error with plain JSON.
+        /// Write the signed Evidence as PEM: one block labelled EVIDENCE. Only signed pkix-attest and
+        /// pkix-attest-cms Evidence has a PEM form, so this is an error with plain JSON.
         pem: bool,
 
         #[command(subcommand)]
@@ -170,7 +174,7 @@ enum Subcommands {
         /// Exits 0 only if verification passes.
         display: bool,
 
-        #[arg(long, conflicts_with_all = ["ak_key", "ak_cert", "ca_certs", "at_time"])]
+        #[arg(long, conflicts_with_all = ["ak_key", "ak_cert", "ca_certs", "at_time", "ek_key", "ek_cert", "ek_ca_certs"])]
         /// Print a JSON document with the format and the entire Evidence, without performing any
         /// verification. Works for any recognized format, including unsigned TbsEvidence.
         display_no_verify: bool,
@@ -182,9 +186,10 @@ enum Subcommands {
         /// otherwise it is raw DER. Whitespace in hex or Base64 input is ignored.
         in_file: Option<String>,
         
-        #[arg(long = "ak-key", value_name = "FILE", conflicts_with_all = ["ak_cert", "ca_certs"])]
+        #[arg(long = "ak-key", value_name = "FILE")]
         /// Bare AK public key (DER SubjectPublicKeyInfo or PEM "PUBLIC KEY"; not a certificate) that
         /// is trusted as given, without path validation. May be repeated. Where possible, `ak-cert` is preferred.
+        /// It can be combined with --ak-cert and --ca-certs only for pkix-attest-cms Evidence.
         ak_key: Vec<String>,
 
         #[arg(long = "ak-cert", value_name = "FILE")]
@@ -199,6 +204,22 @@ enum Subcommands {
         /// as a trust anchor for AK certificates from the Evidence or --ak-cert. May be repeated.
         ca_certs: Vec<String>,
 
+        #[arg(long = "ek-key", value_name = "FILE")]
+        /// Bare EK public key (DER SubjectPublicKeyInfo or PEM "PUBLIC KEY"; not a certificate) that is
+        /// trusted for countersignatures as given. May be repeated. pkix-attest-cms only. Like the other
+        /// --ek options, it makes `verify` check countersignatures; they never affect the exit code.
+        ek_key: Vec<String>,
+
+        #[arg(long = "ek-cert", value_name = "FILE")]
+        /// EK certificate(s) (DER, PEM, or a PEM bundle) for countersigners whose certificates are not in the
+        /// Evidence, and intermediates for them. This trusts none of them. May be repeated. pkix-attest-cms only.
+        ek_cert: Vec<String>,
+
+        #[arg(long = "ek-ca-certs", value_name = "FILE")]
+        /// Trust anchor(s) for EK certificates (DER, PEM, or a PEM bundle). They are never trust anchors for AK
+        /// certificates, nor --ca-certs for EK certificates. May be repeated. pkix-attest-cms only.
+        ek_ca_certs: Vec<String>,
+
         #[arg(long, value_name = "TIME", value_parser = verify_cmd::parse_verification_time)]
         /// Verification time (defaults to the current time). Accepts Unix seconds (1794651240),
         /// certificate time (20261114101400Z), RFC 3339 (2026-11-14T10:14:00Z or with an offset such
@@ -209,6 +230,58 @@ enum Subcommands {
         #[arg(short, long)]
         /// Write progress and diagnostics to stderr.
         verbose: bool,
+    },
+
+    /// Perform Endorser actions: add a countersignature, made with an Endorsement Key (EK), to signed
+    /// pkix-attest-cms Evidence, and write the result to stdout. Countersignatures already there are kept.
+    /// The input is decoded Strict. Nothing is verified: an Endorser that should only endorse valid Evidence
+    /// runs `verify` first.
+    #[command(group(clap::ArgGroup::new("ek_alg").args(["ek_cert_file", "sig_alg"]).required(true)))]
+    Countersign {
+        #[arg(short, long)]
+        /// Evidence file. Reads from stdin by default. The encoding is detected as for `verify`.
+        in_file: Option<String>,
+
+        #[arg(long, value_name = "FILE")]
+        /// The EK's unencrypted PKCS#8 DER private key. An ML-DSA key may also be provided as an exact
+        /// 32-byte seed.
+        ek_key: String,
+
+        #[arg(long, value_name = "FILE")]
+        /// The EK certificate (a single DER or PEM certificate), checked against the key. It determines the
+        /// signature algorithm and is included in the Evidence.
+        ek_cert_file: Option<String>,
+
+        #[arg(long)]
+        /// Signing profile of the EK, when there is no certificate.
+        sig_alg: Option<SigAlg>,
+
+        #[arg(long)]
+        /// Key ID of the EK as hexadecimal, used as the signer identifier. With --ek-cert-file it must be the
+        /// certificate's Subject Key Identifier. Without either option the ID is derived from the key.
+        key_id: Option<String>,
+
+        #[arg(long, value_name = "FILE", requires = "ek_cert_file")]
+        /// File of intermediate certificates for the EK certificate (DER, PEM, or a PEM bundle) to include in
+        /// the Evidence. May be repeated.
+        cert_chain_file: Vec<String>,
+
+        #[arg(long = "attr", value_name = "OID=HEX")]
+        /// An extra signed attribute of the countersignature: its dotted OID and one DER-encoded value in
+        /// hexadecimal. May be repeated, with a different OID each time.
+        attrs: Vec<String>,
+
+        #[arg(short = 'x', conflicts_with_all = ["base64", "pem"])]
+        /// Encode the output as lowercase hexadecimal. Without -x, -b or -p the output has the input's encoding.
+        hex: bool,
+
+        #[arg(short = 'b', conflicts_with_all = ["hex", "pem"])]
+        /// Encode the output as Base64.
+        base64: bool,
+
+        #[arg(short = 'p', long, conflicts_with_all = ["hex", "base64"])]
+        /// Write the Evidence as PEM: one block labelled EVIDENCE.
+        pem: bool,
     },
 }
 
@@ -245,6 +318,11 @@ enum AttestCommands {
         /// Select the PKIX attestation AK certificate profile (KU/EKU extensions). May be combined
         /// with future profile flags.
         pkix_attest: bool,
+
+        #[arg(short, long)]
+        /// Also select the AK certificate profile of this evidence format: pkix-attest (as --pkix-attest) or
+        /// pkix-attest-cms. plain-json requires no extensions. May be repeated.
+        format: Vec<SupportedFormat>,
 
         #[arg(long)]
         /// Replace existing output files.
@@ -299,6 +377,7 @@ fn main() {
                     create_test_ca,
                     ca_dn,
                     pkix_attest,
+                    format,
                     force,
                 }),
             ..
@@ -307,6 +386,7 @@ fn main() {
             if *pkix_attest {
                 profiles.push(formats::SupportedFormat::PkixAttest);
             }
+            profiles.extend(format.iter().filter_map(|format| map_format(&Some(format.clone()))));
             let opts = create_ak_cmd::CreateAkOptions {
                 alg: (*sig_alg).into(),
                 priv_key_file: priv_key_file.clone(),
@@ -364,6 +444,9 @@ fn main() {
             ak_cert,
             ca_certs,
             ak_key,
+            ek_key,
+            ek_cert,
+            ek_ca_certs,
             at_time,
             verbose,
             display,
@@ -384,12 +467,52 @@ fn main() {
                     ak_keys: ak_key,
                     ak_certs: ak_cert,
                     ca_certs,
+                    ek_keys: ek_key,
+                    ek_certs: ek_cert,
+                    ek_ca_certs,
                 },
                 *at_time,
                 *verbose,
             );
             if output_code != 0 {
                 std::process::exit(output_code);
+            }
+        }
+
+        Some(Subcommands::Countersign {
+            in_file,
+            ek_key,
+            ek_cert_file,
+            sig_alg,
+            key_id,
+            cert_chain_file,
+            attrs,
+            hex,
+            base64,
+            pem,
+        }) => {
+            let output_encoding = if *hex {
+                Some(OutputEncoding::Hex)
+            } else if *base64 {
+                Some(OutputEncoding::Base64)
+            } else if *pem {
+                Some(OutputEncoding::Pem)
+            } else {
+                None
+            };
+            let options = countersign_cmd::Options {
+                in_file: in_file.as_deref(),
+                ek_key,
+                ek_cert_file: ek_cert_file.as_deref(),
+                sig_alg: sig_alg.map(Into::into),
+                key_id: key_id.as_deref(),
+                chain_files: cert_chain_file,
+                attrs,
+                output_encoding,
+            };
+            if let Err(e) = countersign_cmd::run(&options) {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
             }
         }
 

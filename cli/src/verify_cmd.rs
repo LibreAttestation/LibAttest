@@ -6,15 +6,19 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use attest::codecs;
 use attest::crypto;
 use attest::formats::format_sniffer::decode_with_sniffer;
-use attest::formats::{decode_as_with, AttestationData, Strictness, SupportedFormat};
-use attest::verifier::{ResultEncoding, VerificationReport, Verifier};
+use attest::formats::{decode_as_with, AttestationData, FormatError, Strictness, SupportedFormat};
+use attest::formats::pkixattest_cms::{Attribute, CountersignatureReport, SignerIdentifier};
+use attest::verifier::{ResultEncoding, SignatureStatus, VerificationReport, VerifiedAttestationData, Verifier};
 
-
-/// Files that configure trust. `--ak-key` excludes the other two; clap enforces that.
+/// Files that configure trust. AK and EK trust are separate. For pkix-attest Evidence, `ak_keys` excludes
+/// `ak_certs` and `ca_certs`, and there are no EK files.
 pub(super) struct TrustedKeyFiles<'a> {
     pub ak_keys: &'a [String],
     pub ak_certs: &'a [String],
     pub ca_certs: &'a [String],
+    pub ek_keys: &'a [String],
+    pub ek_certs: &'a [String],
+    pub ek_ca_certs: &'a [String],
 }
 
 /// What `verify` does with the Evidence.
@@ -53,16 +57,7 @@ fn run_inner(
     verification_time: Option<u64>,
     verbose: bool,
 ) -> Result<i32, String> {
-    let input = match input_file {
-        Some(path) => fs::read(path).map_err(|error| format!("cannot read Evidence file {path}: {error}"))?,
-        None => {
-            let mut input = Vec::new();
-            io::stdin()
-                .read_to_end(&mut input)
-                .map_err(|error| format!("cannot read Evidence from stdin: {error}"))?;
-            input
-        }
-    };
+    let input = read_input(input_file)?;
     let (input, input_encoding) = sniff_encoding_and_decode(input)?;
     if verbose {
         eprintln!("Input encoding detected as {input_encoding:?}");
@@ -78,19 +73,44 @@ fn run_inner(
     if verbose {
         eprintln!("Format: {}", data.format_metadata().name);
     }
+    let is_cms = matches!(data, AttestationData::PkixEvidenceCms(_) | AttestationData::SignedPkixEvidenceCms(_));
     if mode == Mode::DisplayNoVerify {
-        println!("{}", display_json(&data, None)?);
+        // The unsigned CMS payload has no marker of its own; signed CMS Evidence says `"verified": false` itself.
+        let marker = matches!(data, AttestationData::PkixEvidenceCms(_)).then_some(false);
+        if is_cms {
+            eprintln!("Warning: NOT VERIFIED. Do not rely on anything shown here.");
+        }
+        println!("{}", display_json(&data, None, None, marker)?);
         return Ok(0);
     }
-    // Only signed PkixAttest Evidence has signatures to verify.
-    if !matches!(data, AttestationData::SignedPkixEvidence(_)) {
-        let what = match data {
-            AttestationData::PkixEvidence(_) => "unsigned PkixAttest TbsEvidence".to_string(),
-            _ => format!("{} data", data.format_metadata().name),
-        };
-        return Err(format!("{what} cannot be verified; use --display-no-verify to display it"));
+    // Only signed PKIX Evidence has signatures to verify.
+    let format = match data {
+        AttestationData::SignedPkixEvidence(_) => SupportedFormat::PkixAttest,
+        AttestationData::SignedPkixEvidenceCms(_) => SupportedFormat::PkixAttestCms,
+        _ => {
+            let what = match data {
+                AttestationData::PkixEvidence(_) => "unsigned PkixAttest TbsEvidence".to_string(),
+                AttestationData::PkixEvidenceCms(_) => "unsigned PkixAttestCms PkixEvidence".to_string(),
+                _ => format!("{} data", data.format_metadata().name),
+            };
+            return Err(format!("{what} cannot be verified; use --display-no-verify to display it"));
+        }
+    };
+    if !is_cms {
+        if !trust_files.ak_keys.is_empty() && !(trust_files.ak_certs.is_empty() && trust_files.ca_certs.is_empty()) {
+            return Err("--ak-key cannot be used with --ak-cert or --ca-certs for pkix-attest Evidence".into());
+        }
+        if !(trust_files.ek_keys.is_empty() && trust_files.ek_certs.is_empty() && trust_files.ek_ca_certs.is_empty()) {
+            return Err("--ek-key, --ek-cert and --ek-ca-certs apply only to pkix-attest-cms Evidence".into());
+        }
     }
-    let mut verifier = Verifier::new_with(input, Some(SupportedFormat::PkixAttest), Strictness::Lenient).map_err(|error| error.to_string())?;
+    if let AttestationData::SignedPkixEvidenceCms(evidence) = &data {
+        if let (true, Some(signer_info)) = (verbose, evidence.signer_info()) {
+            eprintln!("Signer: {}", describe_sid(&signer_info.sid));
+        }
+    }
+    let mut verifier =
+        Verifier::new_with(input, Some(format), Strictness::Lenient).map_err(|error| error.to_string())?;
 
     // Read bare ak key files
     for path in trust_files.ak_keys {
@@ -107,6 +127,15 @@ fn run_inner(
     let ca_certs = read_certificates(trust_files.ca_certs, "CA certificates")?;
     let ca_count = ca_certs.len();
     verifier.add_trust_anchors(ca_certs);
+    // EK trust, for countersignatures
+    for path in trust_files.ek_keys {
+        let key = fs::read(path).map_err(|error| format!("cannot read EK public key {path}: {error}"))?;
+        verifier
+            .add_ek_key(key)
+            .map_err(|error| format!("--ek-key {path}: {error}"))?;
+    }
+    verifier.add_ek_certificates(read_certificates(trust_files.ek_certs, "EK certificates")?);
+    verifier.add_ek_trust_anchors(read_certificates(trust_files.ek_ca_certs, "EK CA certificates")?);
 
     // Parse the verification at time
     if let Some(time) = verification_time {
@@ -114,16 +143,21 @@ fn run_inner(
     }
     if verbose {
         eprintln!(
-            "Parsed PkixAttest Evidence; loaded  {ak_cert_count} AK \
+            "Parsed {} Evidence; loaded  {ak_cert_count} AK \
              certificates, and {ca_count} CA certificates",
+            data.format_metadata().name,
         );
     }
 
-    let (passed, report) = verifier.verify();
+    let (report, verified) = verifier.verify_with_data();
+    let passed = report.success;
     // The Evidence was decoded Lenient, so say what it contained that this tool does not recognize. The same
     // items are in the JSON report, under "ignored".
     for item in &report.ignored {
         eprintln!("Warning: ignored unrecognized {item}");
+    }
+    for (index, countersignature) in report.countersignatures.iter().enumerate() {
+        print_countersignature(index + 1, countersignature);
     }
     if verbose {
         eprintln!(
@@ -132,7 +166,12 @@ fn run_inner(
         );
     }
     if mode == Mode::Display {
-        println!("{}", display_json(&data, Some(&report))?);
+        // Verified Evidence says so itself; take it from the Verifier, which checked it.
+        let verified_json = match verified {
+            Some(VerifiedAttestationData::PkixEvidenceCms(evidence)) => Some(evidence.to_json()),
+            _ => None,
+        };
+        println!("{}", display_json(&data, verified_json, Some(&report), None)?);
         return Ok(if passed { 0 } else { 1 });
     }
     let output = report
@@ -148,19 +187,89 @@ fn run_inner(
     Ok(if passed { 0 } else { 1 })
 }
 
+/// The whole of the Evidence file, or of stdin.
+pub(super) fn read_input(input_file: Option<&str>) -> Result<Vec<u8>, String> {
+    match input_file {
+        Some(path) => fs::read(path).map_err(|error| format!("cannot read Evidence file {path}: {error}")),
+        None => {
+            let mut input = Vec::new();
+            io::stdin()
+                .read_to_end(&mut input)
+                .map_err(|error| format!("cannot read Evidence from stdin: {error}"))?;
+            Ok(input)
+        }
+    }
+}
+
+fn describe_sid(sid: &SignerIdentifier) -> String {
+    match sid {
+        SignerIdentifier::SubjectKeyIdentifier(key_id) => {
+            format!("subjectKeyIdentifier {}", codecs::hex::encode(key_id))
+        }
+        SignerIdentifier::IssuerAndSerialNumber(sid) => {
+            format!("issuerAndSerialNumber, serial number {}", sid.serial_number)
+        }
+    }
+}
+
+/// Writes one countersignature to stderr. Unless its status is `ok`, everything in it is unverified input, which
+/// anyone may have added to the Evidence.
+fn print_countersignature(number: usize, report: &CountersignatureReport) {
+    // Text from the Evidence must not control the terminal.
+    let printable = |text: &str| text.chars().map(|c| if c.is_control() { '?' } else { c }).collect::<String>();
+    let status = match report.status {
+        None => "not verified (no EK trust given)".to_string(),
+        Some(status) => serde_json::to_value(status)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("{status:?}")),
+    };
+    let message = report.status_msg.as_deref().map(|message| format!(": {}", printable(message))).unwrap_or_default();
+    eprintln!("Countersignature {number}: {status}{message}");
+    let verified = matches!(report.status, Some(SignatureStatus::Ok));
+    let mark = if verified { "" } else { " (unverified)" };
+    if let Some(identity) = &report.ek_identity {
+        eprintln!("  EK{mark}: {}", printable(identity));
+    }
+    for attribute in &report.attrs {
+        eprintln!("  signed attribute{mark} {}", describe_attribute(attribute));
+    }
+    for attribute in &report.unsigned_attrs {
+        eprintln!("  unsigned attribute (unverified) {}", describe_attribute(attribute));
+    }
+}
+
+/// The OID, and the DER of each value in hexadecimal.
+fn describe_attribute(attribute: &Attribute) -> String {
+    let values: Vec<String> =
+        attribute.attr_values.to_vec().into_iter().map(|value| codecs::hex::encode(value.as_bytes())).collect();
+    format!("{}: {}", attribute.attr_type, values.join(", "))
+}
+
 /// Pretty JSON of `{"format": ..., "evidence": ..., "verification": ...}`; the last is present only
-/// when a report is given.
-fn display_json(data: &AttestationData<'static>, report: Option<&VerificationReport>) -> Result<String, String> {
+/// when a report is given. `evidence` replaces the rendering of `data` if given, and `verified`, if given, is added
+/// to the document.
+fn display_json(
+    data: &AttestationData<'static>,
+    evidence: Option<Result<String, FormatError>>,
+    report: Option<&VerificationReport>,
+    verified: Option<bool>,
+) -> Result<String, String> {
     let mut document = serde_json::Map::new();
     document.insert(
         "format".into(),
         serde_json::from_str(&data.format_metadata().to_json()).map_err(|e| e.to_string())?,
     );
-    let evidence = data.to_json().map_err(|e| format!("cannot render the Evidence as JSON: {e}"))?;
+    let evidence = evidence
+        .unwrap_or_else(|| data.to_json())
+        .map_err(|e| format!("cannot render the Evidence as JSON: {e}"))?;
     document.insert(
         "evidence".into(),
         serde_json::from_str(&evidence).map_err(|e| e.to_string())?,
     );
+    if let Some(verified) = verified {
+        document.insert("verified".into(), verified.into());
+    }
     if let Some(report) = report {
         document.insert(
             "verification".into(),
@@ -247,7 +356,7 @@ fn parse_certificate_time(value: &str) -> Option<NaiveDateTime> {
 /// How `verify`'s input was transported. Only reported with `--verbose`: `verify`'s output is a report, whatever the
 /// input's encoding. PEM is not among them: it is raw input, which the library's decoders unwrap themselves.
 #[derive(Debug)]
-enum InputEncoding {
+pub(super) enum InputEncoding {
     /// As given: DER, PEM, or a format's own text, such as JSON.
     Raw,
     Hex,
@@ -259,7 +368,7 @@ enum InputEncoding {
 /// * base64
 /// * else the input is returned as given (raw), for the library to decode. This includes PEM: with its whitespace
 ///   removed it has `-` characters, which are neither hex nor Base64.
-fn sniff_encoding_and_decode(input: Vec<u8>) -> Result<(Vec<u8>, InputEncoding), String> {
+pub(super) fn sniff_encoding_and_decode(input: Vec<u8>) -> Result<(Vec<u8>, InputEncoding), String> {
     // The caller-side normalisation that `codecs` leaves to its callers: pasted hex or Base64 may be wrapped.
     let text: String = match String::from_utf8(input.iter().copied().filter(|byte| !byte.is_ascii_whitespace()).collect()) {
         Ok(text) => text,

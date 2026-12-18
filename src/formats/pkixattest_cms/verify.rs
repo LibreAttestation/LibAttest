@@ -258,14 +258,8 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
 
         let outcome = signing_certificate_v2(signer_info).and_then(|signing_certificate| {
             if let Some(signing_certificate) = &signing_certificate {
-                report.scv2_policies =
-                    signing_certificate.policies.as_ref().map(|policies| policies.as_bytes().to_vec());
-                report.scv2_issuer_serials = signing_certificate
-                    .certs
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, id)| Some((index, id.issuer_serial.as_ref()?.as_bytes().to_vec())))
-                    .collect();
+                report.scv2_policies = scv2_policies(signing_certificate);
+                report.scv2_issuer_serials = scv2_issuer_serials(signing_certificate);
             }
             self.check_signer(signer_info, signing_certificate.as_ref(), trust, resolver, time)
         });
@@ -556,6 +550,21 @@ pub(super) fn signing_certificate_v2(signer_info: &asn1::SignerInfo) -> Result<O
     decode_der_exact::<asn1::SigningCertificateV2>(value.as_bytes())
         .map(Some)
         .map_err(|_| Outcome::malformed("The signing-certificate-v2 attribute cannot be decoded"))
+}
+
+/// The DER of `SigningCertificateV2.policies`, for a report.
+pub(super) fn scv2_policies(signing_certificate: &asn1::SigningCertificateV2) -> Option<Vec<u8>> {
+    signing_certificate.policies.as_ref().map(|policies| policies.as_bytes().to_vec())
+}
+
+/// The DER of each `ESSCertIDv2.issuerSerial`, with the index of its entry, for a report.
+pub(super) fn scv2_issuer_serials(signing_certificate: &asn1::SigningCertificateV2) -> Vec<(usize, Vec<u8>)> {
+    signing_certificate
+        .certs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, id)| Some((index, id.issuer_serial.as_ref()?.as_bytes().to_vec())))
+        .collect()
 }
 
 /// The one of `certificates` that the first `ESSCertIDv2` identifies. RFC 5035 section 3: "The first certificate

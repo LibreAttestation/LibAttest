@@ -85,6 +85,9 @@ pub fn create_ak(opts: &CreateAkOptions) -> Result<(), String> {
         extensions.add(&match format {
             SupportedFormat::PlainJSON => PlainJsonBlob::x509_ak_extensions(),
             SupportedFormat::PkixAttest => PkixEvidenceBuilder::x509_ak_extensions(),
+            SupportedFormat::PkixAttestCms => {
+                attest::formats::pkixattest_cms::PkixEvidenceBuilder::x509_ak_extensions()
+            }
         });
     }
 

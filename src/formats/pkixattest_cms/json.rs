@@ -28,7 +28,8 @@ use serde_json::Value;
 use super::asn1::{self, ReportedClaim};
 use super::known_claims::KnownClaimTypes;
 use super::known_elements::KnownElementTypes;
-use super::pkix_evidence::{ClaimValueType, PkixEvidenceBuilder};
+use super::pkix_evidence::{ClaimValueType, PkixEvidence, PkixEvidenceBuilder};
+use super::{oids, profile, PkixAttestError, VerificationReport, VerificationState};
 use crate::codecs::base64;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Utf8String};
 use crate::formats::{ClaimValue, FormatError};
@@ -185,49 +186,181 @@ fn decode_claim<T: rasn::Decode>(der: &[u8]) -> Result<T, String> {
     }
 }
 
+/// What rendering does with an element or claim that the registries don't know.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unknown {
+    /// It is an error: the structured form that [`parse_structured`] accepts names everything.
+    Reject,
+    /// It is shown under its dotted OID, always in an array, since nothing says whether it may repeat. A claim's
+    /// value is the base64 of its DER. For displaying signed Evidence, which may hold such items.
+    ShowByOid,
+}
+
 /// Renders elements in the structured form accepted by [`parse_structured`], as a JSON value.
 ///
 /// Elements whose type allows duplicates (e.g. `key`) become arrays; the others become objects.
-/// Elements or claims unknown to the registries are an error, since the structured form is strict
-/// and names everything. Claim values of type Bytes and SubjectPublicKeyInfo are base64.
+/// Claim values of type Bytes and SubjectPublicKeyInfo are base64.
 pub(crate) fn render_structured<'e>(
     elements: impl Iterator<Item = (&'e ObjectIdentifier, &'e [ReportedClaim])>,
     element_types: &KnownElementTypes,
     claim_types: &KnownClaimTypes,
+    unknown: Unknown,
 ) -> Result<Value, FormatError> {
     let mut root = serde_json::Map::new();
     for (oid, claims) in elements {
-        let element_config = element_types
-            .get_by_oid(oid)
-            .ok_or_else(|| FormatError::InvalidEncoding(format!("element type {oid} is not in the registry")))?;
+        let element_config = element_types.get_by_oid(oid);
+        if element_config.is_none() && unknown == Unknown::Reject {
+            return Err(FormatError::InvalidEncoding(format!("element type {oid} is not in the registry")));
+        }
+        let element_name = element_config.as_ref().map_or_else(|| oid.to_string(), |config| config.name.clone());
         let mut object = serde_json::Map::new();
         for claim in claims {
-            let config = claim_types.get_by_oid(&claim.claim_type).ok_or_else(|| {
-                FormatError::InvalidEncoding(format!("claim type {} is not in the registry", claim.claim_type))
-            })?;
+            let Some(config) = claim_types.get_by_oid(&claim.claim_type) else {
+                if unknown == Unknown::Reject {
+                    return Err(FormatError::InvalidEncoding(format!(
+                        "claim type {} is not in the registry",
+                        claim.claim_type
+                    )));
+                }
+                push(&mut object, claim.claim_type.to_string(), Value::String(base64::encode(claim.value.as_bytes())));
+                continue;
+            };
             let value = claim_json_value(&config.valuetype, &claim.value)
                 .map_err(|error| FormatError::InvalidEncoding(format!("claim \"{}\": {error}", config.name)))?;
             if object.insert(config.name.clone(), value).is_some() {
                 return Err(FormatError::InvalidEncoding(format!(
                     "claim \"{}\" appears more than once in element \"{}\"",
-                    config.name, element_config.name
+                    config.name, element_name
                 )));
             }
         }
         let object = Value::Object(object);
-        if element_config.duplicates_allowed {
-            match root.entry(element_config.name.clone()).or_insert_with(|| Value::Array(Vec::new())) {
-                Value::Array(items) => items.push(object),
-                _ => unreachable!("elements that allow duplicates are only ever stored as arrays"),
-            }
-        } else if root.insert(element_config.name.clone(), object).is_some() {
-            return Err(FormatError::InvalidEncoding(format!(
-                "element \"{}\" appears more than once",
-                element_config.name
-            )));
+        if element_config.as_ref().is_none_or(|config| config.duplicates_allowed) {
+            push(&mut root, element_name, object);
+        } else if root.insert(element_name.clone(), object).is_some() {
+            return Err(FormatError::InvalidEncoding(format!("element \"{element_name}\" appears more than once")));
         }
     }
     Ok(Value::Object(root))
+}
+
+/// Appends `value` to the array at `name`.
+fn push(object: &mut serde_json::Map<String, Value>, name: String, value: Value) {
+    match object.entry(name).or_insert_with(|| Value::Array(Vec::new())) {
+        Value::Array(items) => items.push(value),
+        _ => unreachable!("what may repeat is only ever stored as an array"),
+    }
+}
+
+/// The JSON form of signed Evidence, in either state:
+///
+/// ```json
+/// {
+///   "verified": false,
+///   "PkixEvidence": { … },
+///   "signerInfo": { "sid", "digestAlgorithm", "signatureAlgorithm", "signedAttrs", "unsignedAttrs",
+///                   "countersignatures" },
+///   "certificates": [ … ],
+///   "ignored": [ … ]
+/// }
+/// ```
+///
+/// With a `report`, which only verified Evidence has, `verified` is `true` and the report is under `"report"`.
+/// Fails while the signer is pending.
+pub(super) fn render_signed<S: VerificationState>(
+    evidence: &PkixEvidence<'_, S>,
+    report: Option<&VerificationReport>,
+) -> Result<String, FormatError> {
+    let Some(signer_info) = evidence.signer_info() else {
+        return Err(PkixAttestError::Incomplete(
+            "The signer is still waiting for its signature; see add_external_signature.".to_string(),
+        )
+        .into());
+    };
+    let payload = render_structured(
+        evidence.payload.reported_elements.iter().map(|e| (&e.element_type, e.claims.as_slice())),
+        evidence.known_element_types(),
+        evidence.known_claim_types(),
+        Unknown::ShowByOid,
+    )?;
+
+    let mut root = serde_json::Map::new();
+    root.insert("verified".into(), Value::Bool(report.is_some()));
+    if let Some(report) = report {
+        root.insert("report".into(), serialized(report)?);
+    }
+    root.insert("PkixEvidence".into(), payload);
+
+    let mut signer = render_signer_info(signer_info)?;
+    // Countersignatures are shown decoded, apart from the other unsigned attributes.
+    let mut countersignatures = Vec::new();
+    let mut unsigned = Vec::new();
+    for attribute in signer_info.unsigned_attrs.iter().flat_map(|attributes| attributes.to_vec()) {
+        if attribute.attr_type != *oids::ID_COUNTERSIGNATURE {
+            unsigned.push(render_attribute(attribute));
+            continue;
+        }
+        for value in attribute.attr_values.to_vec() {
+            countersignatures.push(match profile::decode_canonical::<asn1::SignerInfo>(value.as_bytes()) {
+                Ok(countersignature) => Value::Object(render_signer_info(&countersignature)?),
+                Err(_) => serde_json::json!({ "der": base64::encode(value.as_bytes()) }),
+            });
+        }
+    }
+    signer.insert("unsignedAttrs".into(), Value::Array(unsigned));
+    signer.insert("countersignatures".into(), Value::Array(countersignatures));
+    root.insert("signerInfo".into(), Value::Object(signer));
+
+    let certificates =
+        evidence.certificates().iter().map(|certificate| Value::String(base64::encode(certificate.der()))).collect();
+    root.insert("certificates".into(), Value::Array(certificates));
+    root.insert("ignored".into(), serialized(&evidence.unrecognized)?);
+    to_json_string(&Value::Object(root))
+}
+
+fn serialized(value: &impl serde::Serialize) -> Result<Value, FormatError> {
+    serde_json::to_value(value).map_err(|error| FormatError::InvalidEncoding(error.to_string()))
+}
+
+/// The members that a `SignerInfo` and a countersignature's `SignerInfo` share.
+fn render_signer_info(signer_info: &asn1::SignerInfo) -> Result<serde_json::Map<String, Value>, FormatError> {
+    let sid = match &signer_info.sid {
+        asn1::SignerIdentifier::SubjectKeyIdentifier(key_id) => {
+            serde_json::json!({ "subjectKeyIdentifier": base64::encode(key_id) })
+        }
+        asn1::SignerIdentifier::IssuerAndSerialNumber(sid) => serde_json::json!({
+            "issuerAndSerialNumber": {
+                "issuer": base64::encode(sid.issuer.as_bytes()),
+                "serialNumber": sid.serial_number.to_string(),
+            }
+        }),
+    };
+    let mut algorithm = serde_json::Map::new();
+    algorithm.insert("algorithm".into(), Value::String(signer_info.signature_algorithm.algorithm.to_string()));
+    if let Some(parameters) = &signer_info.signature_algorithm.parameters {
+        algorithm.insert("parameters".into(), Value::String(base64::encode(parameters.as_bytes())));
+    }
+    let attributes = |set: &Option<rasn::prelude::SetOf<asn1::Attribute>>| {
+        Value::Array(set.iter().flat_map(|attributes| attributes.to_vec()).map(render_attribute).collect())
+    };
+
+    let mut object = serde_json::Map::new();
+    object.insert("sid".into(), sid);
+    object.insert(
+        "digestAlgorithm".into(),
+        Value::String(signer_info.digest_algorithm.algorithm.to_string()),
+    );
+    object.insert("signatureAlgorithm".into(), Value::Object(algorithm));
+    object.insert("signedAttrs".into(), attributes(&signer_info.signed_attrs));
+    object.insert("unsignedAttrs".into(), attributes(&signer_info.unsigned_attrs));
+    Ok(object)
+}
+
+/// `{"oid": "…", "values": ["<base64 of the DER>"]}`.
+fn render_attribute(attribute: &asn1::Attribute) -> Value {
+    let values: Vec<String> =
+        attribute.attr_values.to_vec().into_iter().map(|value| base64::encode(value.as_bytes())).collect();
+    serde_json::json!({ "oid": attribute.attr_type.to_string(), "values": values })
 }
 
 /// Serializes a JSON value to a string.

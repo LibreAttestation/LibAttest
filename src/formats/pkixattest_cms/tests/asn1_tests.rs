@@ -147,7 +147,7 @@ fn in_profile_evidence_reports_nothing_in_any_mode() {
     }
 }
 
-/// Through `EvidenceFormat`, signed Evidence is DER or PEM in, DER out; it has no JSON form yet; and a PEM block must
+/// Through `EvidenceFormat`, signed Evidence is DER or PEM in, DER out; its JSON form says that it is unverified; and a PEM block must
 /// be labelled `EVIDENCE` and hold signed Evidence (a bare payload is not a CMS `ContentInfo`).
 #[test]
 fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
@@ -161,7 +161,8 @@ fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
     assert_eq!(PkixEvidence::format_metadata().pem_label, Some(crate::formats::EVIDENCE_PEM_LABEL));
 
     assert!(matches!(PkixEvidence::from_json(JSON), Err(FormatError::InvalidEncoding(_))));
-    assert!(matches!(evidence.to_json(), Err(FormatError::InvalidEncoding(_))));
+    let json: serde_json::Value = serde_json::from_str(&evidence.to_json().unwrap()).unwrap();
+    assert_eq!(json["verified"], false);
 
     let relabelled = pem.replace("EVIDENCE", "CERTIFICATE");
     assert!(matches!(PkixEvidence::decode(relabelled.as_bytes()), Err(FormatError::InvalidEncoding(_))));

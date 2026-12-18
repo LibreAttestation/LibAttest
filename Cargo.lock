@@ -70,8 +70,19 @@ dependencies = [
  "bouncycastle-rng",
  "chrono",
  "clap",
+ "cms",
+ "der",
  "libattest",
+ "p256",
+ "p384",
+ "p521",
+ "rasn",
+ "rsa",
  "serde_json",
+ "sha2",
+ "signature",
+ "spki",
+ "x509-cert",
 ]
 
 [[package]]

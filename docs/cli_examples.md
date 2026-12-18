@@ -150,3 +150,85 @@ attesttool verify --display-no-verify -i keys.der   # "key_purpose": ["sign"], [
 
 An unknown name is an error rather than being guessed at, and PKCS#11 attribute names such as
 `CKA_SIGN` are not accepted.
+
+## PKIX Evidence in a CMS envelope
+
+`--format pkix-attest-cms` is the draft's CMS form: a CMS `SignedData` with exactly one signature by an Attestation
+Key (AK), which Endorsers may countersign with an Endorsement Key (EK). Create a test CA and AK certificate, sign,
+and verify:
+
+```bash
+attesttool attest create-ak --create-test-ca --format pkix-attest-cms --force
+attesttool attest --sim hsm-sim --format pkix-attest-cms --cert-chain-file ca.crt > evidence.der
+attesttool verify --ca-certs ca.crt -i evidence.der                                  # exit 0, format sniffed
+attesttool verify --format pkix-attest-cms --ca-certs ca.crt -i evidence.der -v      # -v shows the signer's ID
+```
+
+`-p` writes PEM, which `verify` accepts as is:
+
+```bash
+attesttool attest --format pkix-attest-cms -p --cert-chain-file ca.crt \
+  --in-file cli/sample_claims/pkixattest/single_key_attestation.json \
+  | attesttool verify --ca-certs ca.crt
+```
+
+`--tbs-only` writes the unsigned `PkixEvidence` payload. Name the format when displaying it, since the payload alone
+may look the same as that of `pkix-attest`:
+
+```bash
+attesttool attest --sim hsm-sim --format pkix-attest-cms --tbs-only > payload.der
+attesttool verify --display-no-verify --format pkix-attest-cms -i payload.der
+```
+
+`--display-no-verify` shows claims that **have not been verified**: it warns on stderr, and the document says
+`"verified": false`. `--display` verifies, and shows the Evidence as verified only if it passes:
+
+```bash
+attesttool verify --display-no-verify -i evidence.der          # "evidence": { "verified": false, ... }
+attesttool verify --display --ca-certs ca.crt -i evidence.der  # "evidence": { "verified": true, ... }
+```
+
+### A signer without a certificate
+
+Without a certificate the signer is named by a key ID derived from its key, and `--ak-key` pins the public key. A
+`--key-id` of your own choosing cannot be matched with `--ak-key`.
+
+```bash
+# The AK's public key, taken from its certificate; any DER or PEM "PUBLIC KEY" will do.
+openssl x509 -inform DER -in ak.crt -pubkey -noout > ak.pub.pem
+attesttool attest --sim hsm-sim --format pkix-attest-cms --ak-key ak.priv --sig-alg mldsa44 > bare.der
+attesttool verify --ak-key ak.pub.pem -i bare.der
+```
+
+With CMS Evidence, `--ak-key`, `--ak-cert` and `--ca-certs` may be combined, so one set of options serves certified and
+uncertified signers.
+
+### Countersignatures
+
+An Endorser countersigns with its EK. Here the Endorser has a test CA of its own:
+
+```bash
+mkdir -p ek && (cd ek && attesttool attest create-ak --create-test-ca --pkix-attest --sig-alg p256 --ak-dn "CN=Endorser" --force)
+
+# Verify first, then endorse: `countersign` itself verifies nothing.
+attesttool verify --ca-certs ca.crt -i evidence.der > /dev/null \
+  && attesttool countersign -i evidence.der --ek-key ek/ak.priv --ek-cert-file ek/ak.crt \
+       --cert-chain-file ek/ca.crt --attr 1.3.6.1.4.1.32473.1=0c026869 > endorsed.der
+```
+
+`--attr OID=HEX` adds a signed attribute, here the UTF8String "hi" under a documentation OID. Run `countersign` once
+for each Endorser. The output has the input's encoding, unless `-x`, `-b` or `-p` is given.
+
+```bash
+# A second Endorser, with a bare key, adds its countersignature; the output is PEM.
+mkdir -p ek2 && (cd ek2 && attesttool attest create-ak --create-test-ca --pkix-attest --sig-alg p256 --force)
+attesttool countersign -i endorsed.der --ek-key ek2/ak.priv --sig-alg p256 -p > endorsed-twice.pem
+openssl x509 -inform DER -in ek2/ak.crt -pubkey -noout > ek2.pub.pem
+
+# EK trust: --ek-ca-certs (trust anchors), --ek-key (pinned keys), --ek-cert (certificates not in the Evidence).
+attesttool verify --ca-certs ca.crt --ek-ca-certs ek/ca.crt --ek-key ek2.pub.pem -i endorsed-twice.pem
+```
+
+Each countersignature's status, EK identity and attributes are written to stderr, and the report has them under
+`countersignatures`. **They never change the exit code**: which countersignatures to require is your policy, to apply
+to the report. Without any `--ek` option they are listed as not verified, and what they say is not to be believed.

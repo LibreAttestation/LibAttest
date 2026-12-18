@@ -219,3 +219,14 @@ fn pkix_attester_maps_the_iat_alias_to_the_transaction_timestamp() {
                 .any(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP)
     }));
 }
+
+#[test]
+fn unsigned_cms_output_is_the_cms_payload() {
+    let mut attester = Attester::new();
+    attester.no_auto_timestamp();
+    attester.add_claim(string_claim("vendor", ClaimValue::String("Example".into())));
+    let der = attester.encode_unsigned(&SupportedFormat::PkixAttestCms).unwrap();
+    use crate::formats::EvidenceFormat;
+    let builder = crate::formats::pkixattest_cms::PkixEvidenceBuilder::decode(&der).unwrap();
+    assert_eq!(builder.elements().len(), 1);
+}

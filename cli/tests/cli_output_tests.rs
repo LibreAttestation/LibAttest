@@ -4,6 +4,11 @@ use bouncycastle_pqc::mldsa::{MLDSA44, MLDSA44_SK_LEN, MLDSATrait};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
+/// Checks of CMS output by the `cms` crate, shared with the library's tests.
+#[path = "../../src/codecs/cms/checks.rs"]
+#[allow(dead_code)] // Not every expectation it offers is used here.
+mod cms_checks;
+
 fn run_pkix(args: &[&str]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_attesttool"))
         .args(args)
@@ -625,6 +630,189 @@ fn api_encoded_tbs_evidence_round_trips_through_the_cli() {
     let cli_tbs = tool_with_stdin(&dir, &["attest", "--format", "pkix-attest", "--tbs-only"], INPUT.as_bytes());
     assert!(cli_tbs.status.success(), "{}", String::from_utf8_lossy(&cli_tbs.stderr));
     assert_eq!(cli_tbs.stdout, tbs_der);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A claims file with a fixed timestamp, so that `attest` adds none and the payload is deterministic.
+const CMS_CLAIMS: &str = r#"{
+    "platform": { "swname": "cli cms test" },
+    "transaction": { "timestamp": 1763726400 }
+}"#;
+
+fn succeed(output: Output) -> Output {
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    output
+}
+
+fn certificate_spki(path: &std::path::Path) -> Vec<u8> {
+    attest::crypto::x509::Certificate::from_der(&std::fs::read(path).unwrap())
+        .unwrap()
+        .subject_public_key_info_der()
+        .unwrap()
+}
+
+#[test]
+fn cms_attest_and_verify_round_trip() {
+    let dir = temp_dir("cms_round_trip");
+    succeed(tool(
+        &dir,
+        &["attest", "create-ak", "--create-test-ca", "--format", "pkix-attest-cms", "--sig-alg", "p256"],
+    ));
+    std::fs::write(dir.join("claims.json"), CMS_CLAIMS).unwrap();
+    let attest = |extra: &[&str]| {
+        let mut args = vec!["attest", "--format", "pkix-attest-cms", "--in-file", "claims.json"];
+        args.extend_from_slice(extra);
+        succeed(tool(&dir, &args)).stdout
+    };
+
+    // CLI output, read by the independent `cms` crate. `--tbs-only` gives the payload that gets signed.
+    let der = attest(&[]);
+    cms_checks::assert_parses_as_cms(
+        &der,
+        &cms_checks::ExpectedShape {
+            sid: cms_checks::ExpectedSid::IssuerAndSerialNumber(std::fs::read(dir.join("ak.crt")).unwrap()),
+            payload_der: attest(&["--tbs-only"]),
+            ak_spki_der: certificate_spki(&dir.join("ak.crt")),
+        },
+    );
+
+    // PEM, verified with the format sniffed and given.
+    let pem = attest(&["-p"]);
+    assert!(pem.starts_with(b"-----BEGIN EVIDENCE-----\n"));
+    for format in [&[][..], &["--format", "pkix-attest-cms"]] {
+        let mut args = vec!["verify", "--ca-certs", "ca.crt"];
+        args.extend_from_slice(format);
+        let report = json(&succeed(tool_with_stdin(&dir, &args, &pem)));
+        assert_eq!(report["signatures"][0]["status"], "ok");
+    }
+
+    // Displayed claims say whether they were verified.
+    let shown = json(&succeed(tool_with_stdin(&dir, &["verify", "--display", "--ca-certs", "ca.crt"], &der)));
+    assert_eq!(shown["format"]["name"], "PkixAttestCms");
+    assert_eq!(shown["evidence"]["verified"], true);
+    let untrusted = tool_with_stdin(&dir, &["verify", "--display"], &der);
+    assert_eq!(untrusted.status.code(), Some(1));
+    assert_eq!(json(&untrusted)["evidence"]["verified"], false);
+    let unverified = succeed(tool_with_stdin(&dir, &["verify", "--display-no-verify"], &der));
+    assert_eq!(json(&unverified)["evidence"]["verified"], false);
+    assert!(String::from_utf8_lossy(&unverified.stderr).contains("NOT VERIFIED"));
+    let payload = attest(&["--tbs-only"]);
+    let args = ["verify", "--display-no-verify", "--format", "pkix-attest-cms"];
+    assert_eq!(json(&succeed(tool_with_stdin(&dir, &args, &payload)))["verified"], false);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn cms_countersign_and_verify() {
+    let dir = temp_dir("cms_countersign");
+    succeed(tool(&dir, &["attest", "create-ak", "--create-test-ca", "--format", "pkix-attest-cms"]));
+    // Two Endorsers' keys and certificates; only the first one countersigns.
+    for ek in ["ek", "other"] {
+        std::fs::create_dir(dir.join(ek)).unwrap();
+        succeed(tool(&dir.join(ek), &["attest", "create-ak", "--create-test-ca", "--pkix-attest", "--sig-alg", "p256"]));
+        std::fs::write(dir.join(format!("{ek}.spki")), certificate_spki(&dir.join(ek).join("ak.crt"))).unwrap();
+    }
+    std::fs::write(dir.join("ak.spki"), certificate_spki(&dir.join("ak.crt"))).unwrap();
+
+    // An uncertified signer, identified by a key ID derived from its key.
+    let signed = succeed(tool(
+        &dir,
+        &["attest", "--sim", "hsm-sim", "--format", "pkix-attest-cms", "--sig-alg", "mldsa44", "--ak-key", "ak.priv"],
+    ))
+    .stdout;
+    let countersign = |input: &[u8], extra: &[&str]| {
+        let mut args = vec!["countersign", "--ek-key", "ek/ak.priv"];
+        args.extend_from_slice(extra);
+        succeed(tool_with_stdin(&dir, &args, input)).stdout
+    };
+    let once = countersign(&signed, &["--sig-alg", "p256", "--attr", "1.3.6.1.4.1.32473.1=0c026869"]);
+    assert_eq!(cms_checks::assert_countersignatures_parse_as_cms(&once, &std::fs::read(dir.join("ek.spki")).unwrap()), 1);
+
+    // The output keeps the input's encoding, and a second run appends.
+    let pem = countersign(&signed, &["--sig-alg", "p256", "-p"]);
+    let twice = countersign(&pem, &["--ek-cert-file", "ek/ak.crt"]);
+    assert!(twice.starts_with(b"-----BEGIN EVIDENCE-----\n"));
+
+    let verify = |input: &[u8], extra: &[&str]| {
+        let mut args = vec!["verify", "--ak-key", "ak.spki", "--ca-certs", "ca.crt"];
+        args.extend_from_slice(extra);
+        succeed(tool_with_stdin(&dir, &args, input))
+    };
+    let output = verify(&once, &["--ek-key", "ek.spki"]);
+    let report = json(&output);
+    assert_eq!(report["signatures"][0]["status"], "ok");
+    assert_eq!(report["countersignatures"][0]["status"], "ok");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Countersignature 1: ok"), "{stderr}");
+    assert!(stderr.contains("signed attribute 1.3.6.1.4.1.32473.1: 0c026869"), "{stderr}");
+
+    // The status is reported, and never changes the exit code.
+    let report = json(&verify(&once, &["--ek-key", "other.spki"]));
+    assert_eq!(report["countersignatures"][0]["status"], "valid_but_untrusted");
+    let report = json(&verify(&once, &[]));
+    assert!(report["countersignatures"][0]["status"].is_null());
+
+    // EK trust anchors, apart from the AK's.
+    let report = json(&verify(&twice, &["--ek-ca-certs", "ek/ca.crt"]));
+    assert_eq!(report["countersignatures"].as_array().unwrap().len(), 2);
+    let certified = report["countersignatures"].as_array().unwrap();
+    assert!(certified.iter().any(|countersignature| countersignature["status"] == "ok"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn cms_usage_errors() {
+    let dir = temp_dir("cms_usage");
+    succeed(tool(&dir, &["attest", "create-ak", "--create-test-ca", "--format", "pkix-attest-cms"]));
+    let cms = ["attest", "--sim", "hsm-sim", "--format", "pkix-attest-cms"];
+    let with = |extra: &[&str]| {
+        let mut args = cms.to_vec();
+        args.extend_from_slice(extra);
+        tool(&dir, &args)
+    };
+    assert_eq!(with(&["-p", "-x"]).status.code(), Some(2));
+    let signer = ["--signer", "--ak-key", "ak.priv", "--sig-alg", "mldsa44"];
+    let two = with(&[signer, signer].concat());
+    assert_eq!(two.status.code(), Some(1));
+    assert!(two.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&two.stderr).contains("exactly one signer"));
+    // EK options are for countersignatures, which pkix-attest Evidence doesn't have.
+    let pkix = succeed(sim_sign(&dir, &[])).stdout;
+    let output = tool_with_stdin(&dir, &["verify", "--ek-ca-certs", "ca.crt"], &pkix);
+    assert_eq!(output.status.code(), Some(2));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn cms_verify_prints_unrecognized_items() {
+    use attest::crypto::ak::AkSigner;
+    use attest::formats::pkixattest_cms::known_claims::ClaimConfig;
+    use attest::formats::pkixattest_cms::{oids, ClaimValueType, PkixEvidenceBuilder};
+    use attest::{Signer, SigningAlg, SigningKey};
+
+    // The CLI cannot produce a claim that its registries don't know, so the library does.
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    let mut builder = PkixEvidenceBuilder::from_json_with_types(CMS_CLAIMS, None, None).unwrap();
+    let custom = ClaimConfig {
+        oid: rasn::prelude::ObjectIdentifier::new(vec![1, 3, 6, 1, 4, 1, 32473, 1]).unwrap(),
+        name: "custom".into(),
+        alt_names: Vec::new(),
+        element_type: oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
+        allow_duplicates: false,
+        valuetype: ClaimValueType::Bool,
+    };
+    builder.add_claim_by_config(&custom, Some(attest::attester::ClaimValue::Bool(true)), false).unwrap();
+    builder
+        .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key))
+        .unwrap();
+    let der = builder.sign().unwrap().to_der().unwrap();
+
+    let dir = temp_dir("cms_unrecognized");
+    std::fs::write(dir.join("ak.spki"), key.subject_public_key_info_der().unwrap()).unwrap();
+    let output = succeed(tool_with_stdin(&dir, &["verify", "--ak-key", "ak.spki"], &der));
+    assert_eq!(json(&output)["ignored"][0]["claim_type"], "1.3.6.1.4.1.32473.1");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("ignored unrecognized claim 1.3.6.1.4.1.32473.1"), "{stderr}");
     std::fs::remove_dir_all(&dir).ok();
 }
 

@@ -14,12 +14,17 @@ SHA-256, `rsa3072` SHA-384, `rsa4096` SHA-512); ECDSA profiles use the
 curve-specific SHA-2 digest.
 
 Signed Evidence is checked before it is written: `attest` decodes its own output with the library's Strict
-`SignedPkixEvidence::from_der` and fails, writing nothing, if that is rejected.
+`SignedPkixEvidence::from_der` (for pkix-attest-cms, `PkixEvidence::from_der`) and fails, writing nothing, if that is
+rejected.
+
+`--format` is `plain-json` (the default), `pkix-attest`, or `pkix-attest-cms`, the draft's CMS envelope. CMS Evidence
+has exactly one signer, so `pkix-attest-cms` takes at most one `--signer`. `attest create-ak --format FORMAT` selects
+the AK certificate profile of a format, as `--pkix-attest` does for pkix-attest.
 
 The output is raw DER by default. `-x` writes it as lowercase hex, `-b` as Base64, and
 `-p` / `--pem` as PEM: one block labelled `EVIDENCE` (RFC 7468: 64-column lines, LF
 line endings, a final newline). These three options exclude each other. Only signed
-pkix-attest Evidence has a PEM form, so `--pem` is an error with `--tbs-only` or with
+pkix-attest and pkix-attest-cms Evidence has a PEM form, so `--pem` is an error with `--tbs-only` or with
 plain JSON.
 
 Private-key files are unencrypted PKCS#8 DER. ML-DSA imports also accept an
@@ -31,9 +36,10 @@ key files must be converted to RFC 9881 PKCS#8 or replaced.
 ## Verifier
 
 ```text
-attesttool verify [-f pkix-attest] [-i FILE]
-  [[--ca-certs FILE]... [--ak-cert FILE]... | [--ak-key FILE]...]
-  [--at-time TIME] [-v]
+attesttool verify [-f pkix-attest|pkix-attest-cms] [-i FILE]
+  [--ca-certs FILE]... [--ak-cert FILE]... [--ak-key FILE]...
+  [--ek-ca-certs FILE]... [--ek-cert FILE]... [--ek-key FILE]...
+  [--at-time TIME] [--display | --display-no-verify] [-v]
 ```
 
 - Input is read from stdin unless `-i FILE` is supplied. Its encoding is
@@ -55,8 +61,15 @@ attesttool verify [-f pkix-attest] [-i FILE]
   `--ca-certs`.
 - `--ak-key` pins a bare public key (DER `SubjectPublicKeyInfo` or PEM
   `PUBLIC KEY`; exactly one per file, certificates are rejected) that is
-  trusted as given. It may be repeated, and cannot be combined with `--ak-cert`
-  or `--ca-certs` (exit 2).
+  trusted as given. It may be repeated. For pkix-attest Evidence it cannot be
+  combined with `--ak-cert` or `--ca-certs` (exit 2).
+- `--ek-ca-certs` (trust anchors), `--ek-cert` (certificates not in the Evidence,
+  and intermediates) and `--ek-key` (pinned EK public keys) are the trust for
+  countersignatures, apart from the AK's. They apply to pkix-attest-cms only
+  (exit 2 otherwise), and may be repeated. Countersignatures never affect the exit
+  code: each one's status, EK identity and attributes are written to stderr, and
+  the JSON report has them under `countersignatures`. Without any `--ek` option
+  they are listed as not verified.
 - `--at-time` sets the path-validation time (default: now). Accepted forms,
   tried in this order:
 
@@ -72,12 +85,16 @@ attesttool verify [-f pkix-attest] [-i FILE]
   Ambiguous forms such as `11/14/2026`, and times before 1970, are rejected
   with exit code 2.
 - Evidence is decoded Lenient (there is no strictness option). Elements and claims that this tool does not
-  recognize are accepted, and reported twice: as `Warning: ignored unrecognized ...` lines on stderr, and in the
-  JSON report under `ignored`, with dotted OIDs. The report's `strictness` says how the Evidence was decoded.
+  recognize (and in CMS Evidence, attributes) are accepted, and reported twice: as `Warning: ignored unrecognized ...`
+  lines on stderr, and in the JSON report under `ignored`, with dotted OIDs. The report's `strictness` says how the Evidence was decoded.
 - The JSON report always goes to stdout; diagnostics and optional progress go
   to stderr.
 - Exit code `0` means verified, `1` means verification failed, and `2` means
   usage or input error.
+- What `--display-no-verify` shows has not been verified, and must not be relied
+  on. For pkix-attest-cms it says so: a warning on stderr, and `"verified": false`
+  in the document. `--display` shows `"verified": true` under `evidence` only for
+  CMS Evidence that passed.
 
 ### Example
 
@@ -91,6 +108,18 @@ attesttool verify --ca-certs ca.crt -i evidence.der
 
 Config file.
 One of the missing features is that we can produce a pkixattest with only an embedded key_id but no spki / cert, but we can't verify one because we don't have a mechanism to lookup a key by key_id (the API exposes a callback handler, but it's not wired through the CLI). A config file is the right place for that.
+
+## Endorser
+
+```text
+attesttool countersign --ek-key FILE (--ek-cert-file FILE | --sig-alg ALG) [-i FILE]
+  [--key-id HEX] [--cert-chain-file FILE]... [--attr OID=HEX]... [-x | -b | -p]
+```
+
+Adds a countersignature, made with an Endorsement Key, to signed pkix-attest-cms Evidence; countersignatures already
+there are kept. The input's encoding is detected as for `verify`, and the output has the same encoding unless `-x`,
+`-b` or `-p` is given. The input is decoded Strict. Nothing is verified. `--cert-chain-file` needs `--ek-cert-file`.
+Errors exit with `1` (`2` for command-line usage errors). See [docs/cli_examples.md](../docs/cli_examples.md).
 
 ## Shell tests
 

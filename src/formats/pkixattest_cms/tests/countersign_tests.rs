@@ -382,3 +382,20 @@ fn a_nested_countersignature_is_not_processed() {
     assert_eq!(found[0].unsigned_attrs, vec![expected]);
     assert!(found[0].attrs.is_empty());
 }
+
+/// `policies` and `issuerSerial` are reported, as for the AK, and not checked.
+#[test]
+fn signing_certificate_v2_policies_and_issuer_serial_are_reported() {
+    let raw = Any::new(vec![0x30, 0x00]);
+    let evidence = edited(false, &[ek_certificate()], |info| {
+        let mut id = cert_id(&ek_certificate());
+        id.issuer_serial = Some(raw.clone());
+        let value = asn1::SigningCertificateV2 { certs: vec![id], policies: Some(raw.clone()) };
+        let oid = &*oids::ID_AA_SIGNING_CERTIFICATE_V2;
+        replace_attribute(info, oid, vec![attribute(oid, vec![encode_any(&value).unwrap()])]);
+    });
+    let found = reports(evidence, &[], &[]);
+    assert_report(&found[0], SignatureStatus::Ok, "");
+    assert_eq!(found[0].scv2_policies, Some(vec![0x30, 0x00]));
+    assert_eq!(found[0].scv2_issuer_serials, vec![(0, vec![0x30, 0x00])]);
+}

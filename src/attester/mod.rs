@@ -251,8 +251,8 @@ impl Attester {
         self.build_pkix_cms()
     }
 
-    /// Encodes to the requested format without signing: PKIX yields unsigned `TbsEvidence` DER,
-    /// plain JSON yields JSON.
+    /// Encodes to the requested format without signing: PKIX yields the DER of the unsigned payload
+    /// (`TbsEvidence`, or for CMS `PkixEvidence`), plain JSON yields JSON.
     pub fn encode_unsigned(&mut self, format: &formats::SupportedFormat) -> Result<Vec<u8>, formats::FormatError> {
         // Add a timestamp if there isn't already one.
         if self.add_timestamp
@@ -311,6 +311,9 @@ impl Attester {
             formats::SupportedFormat::PkixAttest => {
                 EvidenceFormat::encode(&self.build_pkix()?)
             } // pkixattest
+            formats::SupportedFormat::PkixAttestCms => {
+                EvidenceFormat::encode(&self.build_pkix_cms()?)
+            }
         }; // match format
     } // fn encode()
 } // impl Attester

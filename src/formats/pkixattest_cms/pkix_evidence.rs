@@ -491,6 +491,7 @@ impl<'reg, 'ak> formats::EvidenceFormat for PkixEvidenceBuilder<'reg, 'ak> {
             self.elements.iter().map(|e| (&e.oid, e.claims.as_slice())),
             self.known_element_types,
             self.known_claim_types,
+            super::json::Unknown::Reject,
         )?;
         super::json::to_json_string(&elements)
     }
@@ -809,6 +810,14 @@ impl<'reg> PkixEvidence<'reg, Verified> {
             })
             .collect()
     }
+
+    /// For display: the form that
+    /// [`EvidenceFormat::to_json`](formats::EvidenceFormat::to_json) gives for unverified Evidence, with
+    /// `"verified": true` and the [`VerificationReport`](super::VerificationReport) of the verification under
+    /// `"report"`. "Verified" holds for the trust and time that the report records.
+    pub fn to_json(&self) -> Result<String, FormatError> {
+        super::json::render_signed(self, Some(self.report()))
+    }
 }
 
 impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
@@ -820,10 +829,29 @@ impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
         ))
     }
 
-    /// Always an error for now: the JSON form of signed CMS Evidence comes with the format's integration.
-    // TODO: Phase 5 of the implementation plan gives signed CMS Evidence a JSON form.
+    /// For display:
+    ///
+    /// ```json
+    /// {
+    ///   "verified": false,
+    ///   "PkixEvidence": { "platform": { … }, "key": [ … ] },
+    ///   "signerInfo": { "sid": { … }, "digestAlgorithm": "…", "signatureAlgorithm": { … },
+    ///                   "signedAttrs": [ … ], "unsignedAttrs": [ … ], "countersignatures": [ … ] },
+    ///   "certificates": [ "…" ],
+    ///   "ignored": [ … ]
+    /// }
+    /// ```
+    ///
+    /// **`"verified": false` means that nothing here is to be believed**: the signature has not been checked, and
+    /// anyone could have made this Evidence. Use [`PkixEvidence::verify`] to get claims to act on; verified Evidence
+    /// has its own [`to_json`](PkixEvidence::to_json).
+    ///
+    /// `PkixEvidence` has the builder's structured form, except that an element or claim that the registries don't
+    /// know is shown under its dotted OID, in an array, with the base64 of a claim value's DER. Binary values are
+    /// base64. `unsignedAttrs` holds those other than countersignatures. Fails with
+    /// [`PkixAttestError::Incomplete`] while the signer is pending.
     fn to_json(&self) -> Result<String, FormatError> {
-        Err(FormatError::InvalidEncoding("signed PkixAttestCms Evidence has no JSON form yet".to_string()))
+        super::json::render_signed(self, None)
     }
 
     /// The DER of the complete Evidence; see [`PkixEvidence::to_der`]. For PEM, see [`PkixEvidence::to_pem`].

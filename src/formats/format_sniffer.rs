@@ -7,11 +7,19 @@
 use crate::formats::{AttestationData, EvidenceFormat, Strictness};
 use crate::formats::pkixattest::{PkixEvidenceBuilder, SignedPkixEvidence};
 use crate::formats::plainjson::PlainJsonBlob;
+use crate::formats::pkixattest_cms::PkixEvidence as PkixCmsEvidence;
 
 /// Tries every supported format in [`AttestationData`], returning the first one that decodes successfully,
 /// or None if none do.
 ///
-///
+/// Signed PKIX Evidence is tried as CMS Evidence
+/// ([`SignedPkixEvidenceCms`](AttestationData::SignedPkixEvidenceCms)) first, and then in the earlier envelope.
+/// Either may be DER or PEM; each decoder unwraps its own PEM. An unsigned payload can be byte for byte the same in
+/// both, so the sniffer returns the earlier envelope's builder
+/// ([`PkixEvidence`](AttestationData::PkixEvidence)) for it, and never
+/// [`PkixEvidenceCms`](AttestationData::PkixEvidenceCms): ask
+/// [`decode_as`](crate::formats::decode_as) for [`SupportedFormat::PkixAttestCms`](crate::formats::SupportedFormat)
+/// to get that one. Sniffing does not verify anything.
 ///
 /// Decodes with [`Strictness::Lenient`], so unrecognized elements and claims are accepted. To check strictness
 /// after sniffing, decode again with [`decode_as`](crate::formats::decode_as) or
@@ -25,6 +33,9 @@ use crate::formats::plainjson::PlainJsonBlob;
 ///
 /// Only available with the `allow_lenient_parsing` feature.
 pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<AttestationData<'static>> {
+    if let Ok(evidence) = PkixCmsEvidence::decode_with(&bytes, Strictness::Lenient) {
+        return Some(AttestationData::SignedPkixEvidenceCms(evidence));
+    }
     if let Ok(evidence) = SignedPkixEvidence::decode_with(&bytes, Strictness::Lenient) {
         return Some(AttestationData::SignedPkixEvidence(evidence));
     }

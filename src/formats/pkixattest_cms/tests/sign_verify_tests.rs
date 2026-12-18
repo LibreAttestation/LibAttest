@@ -501,7 +501,10 @@ fn a_pinned_ek_key_verifies_a_countersigner_without_a_certificate() {
 fn a_pinned_ek_certificate_needs_no_path_but_needs_digital_signature() {
     let report = countersignature_of(countersigned(), &[countersigner_spki()], &[], &[]);
     assert_countersignature(&report, SignatureStatus::Ok, "explicitly-trusted EK");
-    assert_eq!((report.ek_certificate, report.trust_anchor), (None, None));
+    // The certificate is returned for the caller's policy, but nothing of it is vouched for.
+    assert_eq!(report.ek_certificate.as_deref(), Some(common::countersigner().1.der()));
+    assert_eq!(report.ek_identity.as_deref(), Some("explicitly-trusted EK key"));
+    assert_eq!(report.trust_anchor, None);
 
     let (ek, _) = common::countersigner();
     let no_digital_signature = common::certificate(include_str!("fixtures/countersigner-no-ds.crt"));
@@ -678,4 +681,126 @@ fn ml_dsa_and_rsa_ek_keys_countersign() {
     let reports = &verified.report().countersignatures;
     assert_eq!(reports.len(), 2);
     assert!(reports.iter().all(|report| report.status == Some(SignatureStatus::Ok)), "{reports:?}");
+}
+
+#[test]
+fn a_bad_countersignature_whose_sid_names_a_pinned_ek_is_an_invalid_signature() {
+    // Without a certificate, the key ID alone says whose signature it claims to be: here, one derived from the key.
+    let bad = |key_id: &[u8]| {
+        let mut evidence = certified_evidence(vec![common::int_ca()]);
+        evidence.countersign(&BadSigner(common::countersigner().0), None, Some(key_id), None, &[]).unwrap();
+        countersignature_of(evidence, &[countersigner_spki()], &[], &[])
+    };
+    assert_countersignature(&bad(&COUNTERSIGNER_KEY_ID), SignatureStatus::InvalidSignature, "failed to validate");
+    // A key ID that says nothing about the key.
+    assert_countersignature(&bad(b"kid"), SignatureStatus::ValidButUntrusted, "no pinned EK key");
+}
+
+// ---- formats integration --------------------------------------------------------------------
+
+#[cfg(feature = "allow_lenient_parsing")]
+#[test]
+fn the_sniffer_recognizes_signed_cms_evidence_as_der_and_pem() {
+    use attest::formats::format_sniffer::decode_with_sniffer;
+    use attest::formats::AttestationData;
+
+    let evidence = certified_evidence(Vec::new());
+    for input in [evidence.to_der().unwrap(), evidence.to_pem().unwrap().into_bytes()] {
+        assert!(matches!(decode_with_sniffer(input), Some(AttestationData::SignedPkixEvidenceCms(_))));
+    }
+}
+
+#[test]
+fn decode_as_covers_signed_cms_evidence_and_its_payload() {
+    use attest::formats::{decode_as, AttestationData, SupportedFormat};
+
+    let signed = certified_evidence(Vec::new()).to_pem().unwrap();
+    let data = decode_as(signed.as_bytes(), SupportedFormat::PkixAttestCms).unwrap();
+    assert!(matches!(data, AttestationData::SignedPkixEvidenceCms(_)));
+    assert_eq!(data.format_metadata().name, "PkixAttestCms");
+
+    let payload = EvidenceFormat::encode(&builder()).unwrap();
+    let data = decode_as(&payload, SupportedFormat::PkixAttestCms).unwrap();
+    assert!(matches!(data, AttestationData::PkixEvidenceCms(_)));
+
+    assert!(decode_as(signed.as_bytes(), SupportedFormat::PkixAttest).is_err());
+}
+
+fn json(text: String) -> serde_json::Value {
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn the_json_form_says_whether_the_evidence_was_verified() {
+    let evidence = countersigned();
+    let ak_certificate = base64(common::ecdsa_ak().1.der());
+
+    let unverified = json(EvidenceFormat::to_json(&evidence).unwrap());
+    assert_eq!(unverified["verified"], false);
+    assert!(unverified.get("report").is_none());
+    assert_eq!(unverified["PkixEvidence"]["platform"]["vendor"], "Acme");
+    assert_eq!(unverified["PkixEvidence"]["key"][0]["key_identifier"], "k1");
+    assert_eq!(unverified["ignored"], serde_json::json!([]));
+    assert!(unverified["certificates"].as_array().unwrap().contains(&ak_certificate.into()));
+    let signer_info = &unverified["signerInfo"];
+    assert!(signer_info["sid"]["issuerAndSerialNumber"]["serialNumber"].is_string());
+    assert_eq!(signer_info["digestAlgorithm"], "2.16.840.1.101.3.4.2.1");
+    assert_eq!(signer_info["signatureAlgorithm"]["algorithm"], "1.2.840.10045.4.3.2");
+    // content-type, message-digest and signing-certificate-v2.
+    assert_eq!(signer_info["signedAttrs"].as_array().unwrap().len(), 3);
+    assert_eq!(signer_info["unsignedAttrs"], serde_json::json!([]));
+    let countersignature = &signer_info["countersignatures"][0];
+    assert_eq!(countersignature["signatureAlgorithm"]["algorithm"], "1.2.840.10045.4.3.2");
+    // The vendor attribute's OCTET STRING, as base64 of its DER.
+    let vendor = serde_json::json!({ "oid": "1.3.6.1.4.1.32473.7", "values": ["BATerb7v"] });
+    assert!(countersignature["signedAttrs"].as_array().unwrap().contains(&vendor));
+
+    // Evidence whose verification failed is as unverified as before.
+    let no_trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &[] };
+    let failed = evidence.verify(&no_trust, None, None, common::TIME).unwrap_err();
+    assert_eq!(json(EvidenceFormat::to_json(&failed.evidence).unwrap())["verified"], false);
+}
+
+#[test]
+fn verified_evidence_has_its_report_in_its_json_form() {
+    let trust_anchors = [common::root_ca()];
+    let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &trust_anchors };
+    let evidence = certified_evidence(vec![common::int_ca()]);
+    let verified = evidence.verify(&trust, None, None, common::TIME).unwrap();
+
+    let value = json(verified.to_json().unwrap());
+    assert_eq!(value["verified"], true);
+    assert_eq!(value["report"]["signature"]["status"], "ok");
+    assert_eq!(value["report"]["time"], common::TIME);
+    assert_eq!(value["PkixEvidence"]["platform"]["vendor"], "Acme");
+}
+
+/// Signed Evidence may hold what the registries don't know, which the structured form can't name.
+#[test]
+fn the_json_form_shows_an_unregistered_claim_by_its_oid() {
+    use attest::formats::pkixattest_cms::known_claims::ClaimConfig;
+    use attest::formats::pkixattest_cms::ClaimValueType;
+
+    let claim = ClaimConfig {
+        oid: rasn::prelude::Oid::new(&[1, 3, 6, 1, 4, 1, 32473, 1]).unwrap().to_owned(),
+        name: "custom".into(),
+        alt_names: Vec::new(),
+        element_type: oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
+        allow_duplicates: false,
+        valuetype: ClaimValueType::Bool,
+    };
+    let (key, spki) = common::uncertified_ak();
+    let mut builder = builder();
+    builder.add_claim_by_config(&claim, Some(attest::attester::ClaimValue::Bool(true)), false).unwrap();
+    builder.add_signer(AkSigner::from_spki(spki).with_key(&key)).unwrap();
+    let value = json(EvidenceFormat::to_json(&builder.sign().unwrap()).unwrap());
+
+    // BOOLEAN TRUE is 01 01 FF.
+    assert_eq!(value["PkixEvidence"]["platform"]["1.3.6.1.4.1.32473.1"], serde_json::json!(["AQH/"]));
+    assert_eq!(value["PkixEvidence"]["platform"]["vendor"], "Acme");
+    assert!(value["signerInfo"]["sid"]["subjectKeyIdentifier"].is_string());
+}
+
+fn base64(bytes: &[u8]) -> String {
+    attest::codecs::base64::encode(bytes)
 }

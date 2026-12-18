@@ -74,6 +74,41 @@
 //! `Strictness`. `StrictIgnoreUnrecognized` accepts unrecognized elements and claims, and `Lenient` also accepts
 //! unrecognized attributes. `PkixEvidence::unrecognized` lists what was accepted. See `draft-ambiguities.md` for the places where the draft's prose is unclear.
 //!
+#![cfg_attr(feature = "allow_lenient_parsing", doc = r##"
+```
+use attest::formats::pkixattest_cms::{PkixEvidence, UnrecognizedItem};
+use attest::formats::Strictness;
+# use attest::crypto::ak::AkSigner;
+# use attest::formats::pkixattest_cms::known_claims::ClaimConfig;
+# use attest::formats::pkixattest_cms::{oids, ClaimValueType, PkixAttestError, PkixEvidenceBuilder};
+# use attest::{Signer, SigningAlg, SigningKey};
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
+# let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None)?;
+# let custom = ClaimConfig {
+#     oid: rasn::prelude::Oid::new(&[1, 3, 6, 1, 4, 1, 32473, 1]).unwrap().to_owned(),
+#     name: "custom".into(),
+#     alt_names: Vec::new(),
+#     element_type: oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
+#     allow_duplicates: false,
+#     valuetype: ClaimValueType::Bool,
+# };
+# builder.add_claim_by_config(&custom, Some(attest::attester::ClaimValue::Bool(true)), false)?;
+# builder.add_signer(AkSigner::from_spki(ak.subject_public_key_info_der()?).with_key(&ak))?;
+# let received = builder.sign()?.to_der()?;
+
+// This Evidence has a claim that the built-in registries don't know, so Strict decoding rejects it.
+let rejected = PkixEvidence::from_der(&received, None, None);
+assert!(matches!(rejected, Err(PkixAttestError::Unrecognized(_))));
+
+// Accepting such claims is the caller's choice, and what was accepted is listed.
+let evidence = PkixEvidence::from_der_with(&received, Strictness::StrictIgnoreUnrecognized, None, None)?;
+assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
+# Ok(())
+# }
+```
+"##)]
+//!
 //! ## Verifying
 //!
 //! Decoded Evidence has no claim accessors. [`PkixEvidence::verify`] consumes it and returns a
@@ -156,6 +191,13 @@
 //!
 //! ## Security Considerations
 //!
+//! - **Decoding does not verify.** Anyone can make Evidence that decodes, with any claims. So decoded Evidence has
+//!   no claim accessors: claims come only from the `PkixEvidence<'reg, Verified>` that [`PkixEvidence::verify`]
+//!   returns (the [`Verifier`](crate::verifier::Verifier) hands out the same). "Verified" means that the AK was
+//!   trusted by the trust inputs given, at the time given; it says nothing about nonces or claim values.
+//! - **JSON and encodings show unverified claims.** `to_json` of unverified Evidence includes the claims, under
+//!   `"verified": false`, for display, and the DER holds them in the clear. An application that acts on claims must
+//!   not take them from either.
 //! - **A countersignature never affects the verification result.** LibAttest checks it cryptographically and
 //!   reports it. Which countersignatures are required, which Endorsers are acceptable and what an Endorsement's
 //!   attributes mean is the caller's policy, to be applied to [`VerificationReport`]. Removing a countersignature

@@ -17,9 +17,8 @@ tests are the record of what was built.
 
 Last updated 2026-12-18. Update this section at the end of every phase, along with anything the phase made untrue.
 
-**Start here:** read all of §0, then §7 Phases 5 to 7. The maintainer wants Phases 5, 6 and 7 implemented next, and will
-then do a full manual code review. **Put review questions 5, 6 and 7 (§0.1) to the maintainer before writing the code
-they govern.**
+**Start here:** read all of §0, then §7 Phases 6 and 7. The maintainer wants those implemented next, and will then do a
+full manual code review.
 
 | Phase | State | Commit on `cms` |
 |---|---|---|
@@ -28,36 +27,27 @@ they govern.**
 | 2 Generation (signing) | done, awaiting review | `1bcb599` |
 | 3 Verification | done, awaiting review | `9e6e8e0`, then `47555a1`, `7838b6c`, `efa1153`, `8dea2f6` |
 | 4 Countersignatures | done, awaiting review | `fb3ac11` |
-| 5 Format, CLI and JSON integration | **next** | |
-| 6 Delete `pkixattest` and rename | **next, after 5** | |
+| 5 Format, CLI and JSON integration | done, awaiting review | "Phase 5: Format, CLI and JSON integration" |
+| 6 Delete `pkixattest` and rename | **next** | |
 | 7 Sample corpus | **next, after 6** | |
 | 8 to 11 | not started | |
 
-**What works today.** `pkixattest_cms` builds, signs (locally or with an external signature), encodes, decodes in all
-three strictness modes, verifies, countersigns and verifies countersignatures. The format is not yet in
-`SupportedFormat`, the sniffer, the `Verifier` or the CLI, and signed CMS Evidence has no JSON form.
+**What works today.** `pkixattest_cms` is `SupportedFormat::PkixAttestCms`: it is sniffed, built, signed, decoded,
+verified and countersigned through the library, the `Verifier` and the CLI (`--format pkix-attest-cms`, `countersign`),
+and signed Evidence has a JSON form.
 
 ### 0.1 Questions and decisions
 
-**Open, for Phase 5.** When one is answered, change the code, remove its TODO if it has one, and update this plan and
-`draft-ambiguities.md`. Don't settle them without an answer.
+No question is open. Questions 5 to 7 and four on Phase 4 were answered on 2026-12-18, each as suggested:
 
-| # | Question | Where | Settle before |
-|---|---|---|---|
-| 5 | How does the `Verifier` report CMS results without changing `pkixattest`? Its `VerificationReport` re-exports `pkixattest`'s `SignatureReport`, `SignatureStatus` and `UnrecognizedItem` (`verifier/attestation_results.rs`), and the CMS `UnrecognizedItem` has more variants. Suggestion: the report uses the CMS module's types, and the `pkix-attest` path in `verifier/` converts into them until `pkixattest` is deleted. | Phase 5.3 | Phase 5 |
-| 6 | How does the `Verifier` hand out verified claims? Today `Verifier::verify` returns `(bool, VerificationReport)` and no claims, so an application reads them from a separate decode of the same bytes: the risk decision 14 closes, one level up. Suggestion: for CMS Evidence, the `Verifier` returns the `PkixEvidence<'reg, Verified>` (for example in a `VerifiedAttestationData` enum), and the `pkix-attest` path stays as it is until `pkixattest` is deleted. | `verifier/mod.rs` | Phase 5 |
-| 7 | How is unverified Evidence displayed? `EvidenceFormat::to_json` and the CLI's display output render the claims of Evidence that may never have been verified, a way around decision 14. Suggestion: `to_json` puts the claims under a top-level `"verified": false` for `PkixEvidence<'reg, Unverified>`, and `"verified": true` with the report for `PkixEvidence<'reg, Verified>`. Alternative: the unverified JSON leaves the claims out. | `formats/mod.rs`, CLI `verify` | Phase 5 |
-
-**Open, on Phase 4** (asked 2026-12-18, not yet answered; the code does what is described). The JSON and CLI output of
-Phase 5 show these report fields, so ask early.
-
-- **A countersigner certificate for a pinned EK key** gives `ek_certificate: None` and the label "explicitly-trusted EK
-  key". Should the certificate be returned, so that the caller's policy can inspect it? Suggested: yes.
-- **A tampered countersignature with only pinned EK keys** is `ValidButUntrusted`, since nothing says which key signed.
-  Should a `sid` derived from a pinned key make it `InvalidSignature`? Suggested: yes.
-- **SCv2 `policies` and `issuerSerial` on a countersignature** are neither checked nor reported; the AK's are reported.
-  Add them? Suggested: yes.
-- **`CountersignatureReport` has `sid`, `digest_algorithm` and `unsigned_attrs`** beyond the first design. Keep?
+- **5:** `VerificationReport` uses this module's report types; the `pkix-attest` path converts into them
+  (`verifier/pkixattest_conversion.rs`, which goes in Phase 6).
+- **6:** `Verifier::verify_with_data` hands out `PkixEvidence<Verified>`, and nothing for Evidence that fails.
+- **7:** unverified Evidence shows its claims, marked `"verified": false`.
+- A countersigner certificate for a pinned EK key is returned in the report.
+- A bad countersignature whose `sid` is derived from a pinned EK key is `InvalidSignature`.
+- SCv2 `policies` and `issuerSerial` of a countersignature are reported.
+- `CountersignatureReport` keeps `sid`, `digest_algorithm` and `unsigned_attrs`.
 
 **For the maintainer's code review** (current behaviour, none blocking):
 
@@ -72,6 +62,11 @@ Phase 5 show these report fields, so ask early.
 - `VerificationFailed` does not implement `std::error::Error`, and Clippy's `result_large_err` applies to it.
 - The re-export of `asn1` types in `mod.rs`, and `payload_der`, have TODOs.
 - The draft gaps in `draft-ambiguities.md` have not been sent to the draft's authors.
+- JSON reports write byte fields (certificates, keys, attribute values) as arrays of integers, while the Evidence's own
+  JSON form uses base64.
+- `--ak-key` combines with `--ak-cert` / `--ca-certs` only for CMS Evidence; `pkix-attest` still refuses it.
+- An unsigned CMS payload read without `--format` is sniffed as `pkix-attest`, so it isn't marked unverified
+  (ends with Phase 6).
 
 **Decided** (all in the code):
 
@@ -120,8 +115,8 @@ whole build, so the Strict-only run must not include it.
 - `PkixEvidence<'reg, S>` is `Unverified` or `Verified`. Claims are reachable only through
   `verify(self, trust, resolver, ek_trust, time)`, which returns `VerificationFailed { evidence, report }` on failure.
   `countersign()` and the external-signing calls exist only on `Unverified` (decision 14).
-- `impl EvidenceFormat for PkixEvidence<'_, Unverified>` exists: `encode` is `to_der`, `decode` / `decode_with` read PEM
-  or DER (a bare payload in PEM is rejected), `from_json` is an error, and `to_json` is an error until Phase 5.
+- `impl EvidenceFormat for PkixEvidence<'_, Unverified>`: `encode` is `to_der`, `decode` / `decode_with` read PEM
+  or DER (a bare payload in PEM is rejected), `from_json` is an error. `Verified` Evidence has its own `to_json`.
 - `Attester::pkix_cms_builder()` adds the automatic timestamp. The builder takes exactly one `AkSigner` (`crypto::ak`).
 - `VerificationReport` and `CountersignatureReport` are `Serialize`; `asn1::Attribute` serializes as `{oid, values}`.
 - The feature-gated parts are the inline `lenient` module of `pkix_evidence.rs`, and the report's `strictness` and
@@ -131,9 +126,7 @@ whole build, so the Strict-only run must not include it.
 
 ### 0.5 Leftovers for later phases
 
-- **Phase 5:** add a CLI test that `verify` prints the unrecognized items.
-- **Phase 5:** the sniffer test for CMS goes in this module's integration tests. Each format tests its own sniffing;
-  `format_sniffer.rs` keeps only `sniffer_rejects_unrecognized_data`.
+- Each format tests its own sniffing; `format_sniffer.rs` keeps only `sniffer_rejects_unrecognized_data`.
 - **Phase 8:** `cargo-fuzz` isn't installed on the development machine, so the fuzz target is conditional on it.
   Countersignatures have not been checked against OpenSSL.
 
@@ -529,7 +522,7 @@ Each phase ends with the checks of §0.3 and is a separate commit, its message n
 - **4, countersignatures:** `countersign()`, `EkTrust` and the countersignature report. EK trust is separate from AK
   trust. A countersignature never affects the verification result.
 
-### Phase 5: Format, CLI and JSON integration
+### Phase 5: Format, CLI and JSON integration (done)
 
 1. **`formats/mod.rs`:**
    - add `SupportedFormat::PkixAttestCms`;

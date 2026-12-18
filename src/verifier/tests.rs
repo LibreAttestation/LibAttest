@@ -302,3 +302,118 @@ fn the_report_says_how_the_evidence_was_decoded_and_what_was_ignored() {
         ])
     );
 }
+
+// ---- CMS Evidence ---------------------------------------------------------------------------
+
+/// Within the validity of the fixture certificates of `pkixattest_cms` (2036).
+const CMS_TIME: u64 = 2_100_000_000;
+
+macro_rules! fixture {
+    ($name:literal) => {
+        include_str!(concat!("../formats/pkixattest_cms/tests/fixtures/", $name))
+    };
+}
+
+fn fixture_certificate(pem: &str) -> Certificate {
+    crate::crypto::x509::parse_certificates(pem.as_bytes()).unwrap().remove(0)
+}
+
+fn fixture_key(pem: &str) -> SigningKey {
+    let der = crate::codecs::pem::decode(pem.as_bytes()).unwrap().1;
+    SigningKey::import(SigningAlg::Ecdsa(256), &der).unwrap()
+}
+
+/// CMS Evidence of the fixture ECDSA AK, countersigned by the fixture EK, which is named by its Subject Key
+/// Identifier and whose certificate is not included.
+fn countersigned_cms_evidence() -> Vec<u8> {
+    let ak = fixture_key(fixture!("ak-ecdsa.key"));
+    let mut builder = crate::formats::pkixattest_cms::PkixEvidenceBuilder::new();
+    builder.add_claim_by_name("vendor".into(), Some(ClaimValue::String("Example".into()))).unwrap();
+    let signer = crate::crypto::ak::AkSigner::from_certificate(
+        fixture_certificate(fixture!("ak-ecdsa.crt")),
+        vec![fixture_certificate(fixture!("int.crt"))],
+    );
+    builder.add_signer(signer.with_key(&ak)).unwrap();
+    let mut evidence = builder.sign().unwrap();
+    evidence.countersign(&fixture_key(fixture!("countersigner.key")), None, None, None, &[]).unwrap();
+    evidence.to_der().unwrap()
+}
+
+fn cms_verifier() -> Verifier {
+    let mut verifier =
+        Verifier::new(countersigned_cms_evidence(), Some(SupportedFormat::PkixAttestCms)).unwrap();
+    verifier.set_verification_time(CMS_TIME);
+    verifier
+}
+
+#[test]
+fn cms_claims_are_handed_out_only_for_evidence_that_passes() {
+    let (report, data) = cms_verifier().verify_with_data();
+    assert!(!report.passed());
+    assert_eq!(report.signatures[0].status, SignatureStatus::ValidButUntrusted);
+    assert!(data.is_none());
+
+    let mut verifier = cms_verifier();
+    verifier.add_trust_anchors(vec![fixture_certificate(fixture!("root.crt"))]);
+    let (report, data) = verifier.verify_with_data();
+    assert!(report.passed(), "{report:?}");
+    assert_eq!(report.signatures.len(), 1);
+    // Without EK trust, the countersignature is only listed.
+    assert_eq!(report.countersignatures[0].status, None);
+    let Some(VerifiedAttestationData::PkixEvidenceCms(evidence)) = data else { panic!("no verified Evidence") };
+    assert_eq!(evidence.elements().len(), 1);
+    assert_eq!(evidence.report().time, CMS_TIME);
+}
+
+#[test]
+fn ek_trust_is_passed_on_to_countersignature_verification() {
+    let countersignature = |configure: &dyn Fn(&mut Verifier)| {
+        let mut verifier = cms_verifier();
+        verifier.add_trust_anchors(vec![fixture_certificate(fixture!("root.crt"))]);
+        configure(&mut verifier);
+        let (passed, report) = verifier.verify();
+        assert!(passed, "{report:?}");
+        report.countersignatures[0].clone()
+    };
+
+    let pinned = countersignature(&|verifier| {
+        let key = fixture_key(fixture!("countersigner.key"));
+        verifier.add_ek_key(key.subject_public_key_info_der().unwrap()).unwrap();
+    });
+    assert_eq!(pinned.status, Some(SignatureStatus::Ok), "{pinned:?}");
+
+    let certified = countersignature(&|verifier| {
+        verifier.add_ek_certificates(vec![fixture_certificate(fixture!("countersigner.crt"))]);
+        verifier.add_ek_trust_anchors(vec![fixture_certificate(fixture!("root.crt"))]);
+    });
+    assert_eq!(certified.status, Some(SignatureStatus::Ok), "{certified:?}");
+    assert_eq!(certified.ek_identity.as_deref(), Some("CN=Test Endorser"));
+
+    assert!(matches!(cms_verifier().add_ek_key(b"not a key".to_vec()), Err(VerifierError::InvalidEkKey(_))));
+}
+
+#[cfg(feature = "allow_lenient_parsing")]
+#[test]
+fn cms_evidence_is_sniffed_and_its_ignored_items_reported() {
+    let claim = crate::formats::pkixattest_cms::known_claims::ClaimConfig {
+        oid: crate::formats::pkixattest_cms::oids::parse_oid("1.3.6.1.4.1.32473.1").unwrap(),
+        name: "custom".into(),
+        alt_names: Vec::new(),
+        element_type: crate::formats::pkixattest_cms::oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
+        allow_duplicates: false,
+        valuetype: crate::formats::pkixattest_cms::ClaimValueType::Bool,
+    };
+    let ak = fixture_key(fixture!("ak-ecdsa.key"));
+    let mut builder = crate::formats::pkixattest_cms::PkixEvidenceBuilder::new();
+    builder.add_claim_by_config(&claim, Some(ClaimValue::Bool(true)), false).unwrap();
+    let signer = crate::crypto::ak::AkSigner::from_spki(ak.subject_public_key_info_der().unwrap());
+    builder.add_signer(signer.with_key(&ak)).unwrap();
+    let der = builder.sign().unwrap().to_der().unwrap();
+
+    assert!(Verifier::new(der.clone(), None).is_err());
+    let verifier = Verifier::new_with(der, None, Strictness::Lenient).unwrap();
+    assert_eq!(verifier.strictness(), Strictness::Lenient);
+    let (_, report) = verifier.verify();
+    assert_eq!(report.strictness, Strictness::Lenient);
+    assert!(matches!(&report.ignored[..], [UnrecognizedItem::Claim { .. }]), "{:?}", report.ignored);
+}

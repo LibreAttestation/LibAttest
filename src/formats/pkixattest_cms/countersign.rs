@@ -16,15 +16,16 @@ use serde::Serialize;
 use crate::codecs;
 use crate::codecs::der::{check_tlv, decode_der_exact};
 use crate::crypto::ak::Ak;
+use crate::crypto::key_resolver::PinnedKeyResolver;
 use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate as CryptoCertificate, SubjectPublicKey};
-use crate::crypto::{digest, Signer};
+use crate::crypto::{digest, PublicKey, Signer};
 use crate::formats::pkixattest_cms::pkix_evidence::{
     check_certificate_key_id, signature_algorithm, signer_identifier,
 };
 use crate::formats::pkixattest_cms::verify::{
     algorithm_name, certificate_key, check_signature_over, identified_certificate, matching_certificates,
-    signing_certificate_v2, supported_digest, Outcome, MAX_SKID_CANDIDATES,
+    scv2_issuer_serials, scv2_policies, signing_certificate_v2, supported_digest, Outcome, MAX_SKID_CANDIDATES,
 };
 use crate::formats::pkixattest_cms::{
     asn1, oids, profile, signed_attrs, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence,
@@ -43,7 +44,8 @@ const PINNED_EK: &str = "explicitly-trusted EK key";
 #[derive(Clone, Copy)]
 pub struct EkTrust<'ek> {
     /// Pinned raw EK public keys, trusted as given. A countersigner certificate for one of them needs no path, but
-    /// must still have the `digitalSignature` key usage.
+    /// must still have the `digitalSignature` key usage. The report returns it as
+    /// [`CountersignatureReport::ek_certificate`].
     pub ek_keys: &'ek [SubjectPublicKey],
     /// EK certificates not carried in the Evidence, and intermediates for path building.
     pub ek_certificates: &'ek [CryptoCertificate],
@@ -70,15 +72,24 @@ pub struct CountersignatureReport {
     /// The countersignature's signature algorithm, for display.
     pub algorithm: Option<String>,
     /// The EK's identity for display and for the caller's policy: the EK certificate's subject DN, or a
-    /// label for a pinned key. `None` if the EK wasn't resolved.
+    /// label for a pinned key, whether or not there is a certificate for it. `None` if the EK wasn't resolved.
     pub ek_identity: Option<String>,
-    /// The EK certificate the countersignature was verified with, as DER. `None` for a pinned key or an
-    /// unresolved EK. The caller applies any further certificate policy to it.
+    /// The EK certificate the countersignature was checked with, as DER. `None` if the EK wasn't resolved, or is a
+    /// pinned key with no certificate at hand. The caller applies any further certificate policy to it.
+    ///
+    /// For a pinned key no path is checked, only that the certificate is for that key and asserts
+    /// `digitalSignature`: nobody has vouched for its names, validity period or extensions.
     pub ek_certificate: Option<Vec<u8>>,
     /// The EK's SubjectPublicKeyInfo, as DER, when the EK was resolved.
     pub ek_spki: Option<Vec<u8>>,
     /// The trust anchor the EK certificate validated to, for display. `None` for a pinned key.
     pub trust_anchor: Option<String>,
+    /// The DER of `SigningCertificateV2.policies`, if the countersignature has it. It is reported, not checked, and
+    /// authenticated only when `status` is `Some(Ok)`.
+    pub scv2_policies: Option<Vec<u8>>,
+    /// The DER of each `ESSCertIDv2.issuerSerial`, with the index of its entry in SCv2's `certs`. Reported, not
+    /// checked, and authenticated only when `status` is `Some(Ok)`.
+    pub scv2_issuer_serials: Vec<(usize, Vec<u8>)>,
     /// The signed attributes LibAttest doesn't process itself: everything except `message-digest` and
     /// `signing-certificate-v2`. Authenticated by the EK only when `status` is `Some(Ok)`; otherwise listed for
     /// information.
@@ -321,6 +332,8 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             ek_certificate: None,
             ek_spki: None,
             trust_anchor: None,
+            scv2_policies: None,
+            scv2_issuer_serials: Vec::new(),
             attrs: Vec::new(),
             unsigned_attrs: Vec::new(),
         };
@@ -344,6 +357,11 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             .collect();
         report.unsigned_attrs =
             countersignature.unsigned_attrs.iter().flat_map(|attributes| attributes.to_vec()).cloned().collect();
+        // An attribute that can't be read is left out here; verification says what is wrong with it.
+        if let Ok(Some(signing_certificate)) = signing_certificate_v2(&countersignature) {
+            report.scv2_policies = scv2_policies(&signing_certificate);
+            report.scv2_issuer_serials = scv2_issuer_serials(&signing_certificate);
+        }
 
         if let Some(ek_trust) = ek_trust {
             let endorsement = self
@@ -450,13 +468,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             .and_then(|()| check_ek_key_usage(certificate));
         let outcome = match checked {
             Err(outcome) => Outcome { signer: identity, ..outcome },
-            Ok(()) if is_pinned => {
-                return Endorsement {
-                    outcome: pinned_ek_outcome(countersignature),
-                    certificate: None,
-                    spki_der: Some(key.spki_der().to_vec()),
-                };
-            }
+            Ok(()) if is_pinned => pinned_ek_outcome(countersignature),
             Ok(()) => {
                 // Unlike for an AK, no extended key usage is required.
                 let path_options = PathValidationOptions {
@@ -544,7 +556,8 @@ fn check_ek_key_usage(certificate: &CryptoCertificate) -> Result<(), Outcome> {
 }
 
 /// A countersigner with no certificate at hand: it may be any of the pinned EK keys, since a countersignature
-/// carries no key of its own.
+/// carries no key of its own. If none verifies, but the `sid` is a key ID derived from one of them (by the methods of
+/// [`PinnedKeyResolver`]), that key is the signer's and the signature is bad.
 fn check_pinned_ek(
     countersignature: &asn1::SignerInfo,
     message: &[u8],
@@ -552,6 +565,8 @@ fn check_pinned_ek(
     ek_trust: &EkTrust<'_>,
 ) -> Result<Endorsement, Outcome> {
     let mut unsupported = None;
+    // What checking with the key that the `sid` names found.
+    let mut named_failure = None;
     for pinned in ek_trust.ek_keys {
         match check_signature_over(countersignature, &pinned.public_key, message) {
             Ok(()) if signing_certificate.is_some() => {
@@ -566,16 +581,30 @@ fn check_pinned_ek(
                     spki_der: Some(pinned.public_key.spki_der().to_vec()),
                 });
             }
-            Err(outcome) if outcome.status == SignatureStatus::Unsupported => unsupported = Some(outcome),
-            Err(_) => {}
+            Err(outcome) => {
+                if is_derived_key_id(&countersignature.sid, &pinned.public_key) {
+                    named_failure = Some(outcome);
+                } else if outcome.status == SignatureStatus::Unsupported {
+                    unsupported = Some(outcome);
+                }
+            }
         }
     }
-    Err(unsupported.unwrap_or_else(|| {
+    Err(named_failure.or(unsupported).unwrap_or_else(|| {
         Outcome::failed(
             SignatureStatus::ValidButUntrusted,
             "No EK certificate matches the sid, and no pinned EK key verifies the signature",
         )
     }))
+}
+
+fn is_derived_key_id(sid: &asn1::SignerIdentifier, key: &PublicKey) -> bool {
+    match sid {
+        asn1::SignerIdentifier::SubjectKeyIdentifier(key_id) => {
+            PinnedKeyResolver::new(std::slice::from_ref(key)).resolve(key_id).is_some()
+        }
+        asn1::SignerIdentifier::IssuerAndSerialNumber(_) => false,
+    }
 }
 
 fn pinned_ek_outcome(countersignature: &asn1::SignerInfo) -> Outcome {

@@ -12,8 +12,8 @@ use crate::codecs::der::{decode_der_exact, encode, encode_any};
 use crate::crypto::ak::AkSigner;
 use crate::crypto::x509::parse_certificates;
 use crate::crypto::{SigningAlg, SigningKey};
-use crate::formats::pkixattest_cms::asn1::{Attribute, ContentInfo, SignedData, SigningCertificateV2};
-use crate::formats::pkixattest_cms::{oids, PkixEvidence, PkixEvidenceBuilder};
+use crate::formats::pkixattest::asn1::{Attribute, ContentInfo, SignedData, SigningCertificateV2};
+use crate::formats::pkixattest::{oids, PkixEvidence, PkixEvidenceBuilder};
 use crate::formats::EvidenceFormat;
 
 const JSON: &str = r#"{
@@ -103,7 +103,7 @@ fn in_profile_evidence_needs_no_opaque_slot_and_re_encodes_exactly() {
 
 #[test]
 fn trailing_data_and_non_canonical_lengths_are_rejected_in_every_mode() {
-    use crate::formats::pkixattest_cms::{EvidenceValidationError, PkixAttestError};
+    use crate::formats::pkixattest::{EvidenceValidationError, PkixAttestError};
     let der = signed_evidence(false);
     let mut trailing = der.clone();
     trailing.push(0);
@@ -123,7 +123,7 @@ fn trailing_data_and_non_canonical_lengths_are_rejected_in_every_mode() {
 
 #[test]
 fn unrecognized_items_are_shown_with_dotted_oids() {
-    use crate::formats::pkixattest_cms::{PkixAttestError, UnrecognizedItem};
+    use crate::formats::pkixattest::{PkixAttestError, UnrecognizedItem};
     let oid = |arcs: &[u32]| Oid::new(arcs).unwrap().to_owned();
     for (item, text, json) in [
         (
@@ -154,19 +154,19 @@ fn unrecognized_items_are_shown_with_dotted_oids() {
 }
 
 /// In-profile Evidence with one extra unsigned attribute, of a type nobody knows; and that attribute, as reported.
-fn evidence_with_unknown_unsigned_attribute() -> (Vec<u8>, crate::formats::pkixattest_cms::UnrecognizedItem) {
+fn evidence_with_unknown_unsigned_attribute() -> (Vec<u8>, crate::formats::pkixattest::UnrecognizedItem) {
     let unknown = Oid::new(&[1u32, 2, 3, 4]).unwrap().to_owned();
     let mut signed_data = signed_data(false);
     let mut signer_info = signed_data.signer_infos.to_vec()[0].clone();
     signer_info.unsigned_attrs = Some(SetOf::from_vec(vec![attribute(&unknown, Any::new(vec![0x05, 0x00]))]));
     signed_data.signer_infos = SetOf::from_vec(vec![signer_info]);
-    (wrap(&signed_data), crate::formats::pkixattest_cms::UnrecognizedItem::UnsignedAttribute(unknown))
+    (wrap(&signed_data), crate::formats::pkixattest::UnrecognizedItem::UnsignedAttribute(unknown))
 }
 
 /// A Strict decoder rejects what it does not recognize with the same item that a lenient decode reports.
 #[test]
 fn strict_decoding_rejects_an_unrecognized_item_with_the_item() {
-    use crate::formats::pkixattest_cms::PkixAttestError;
+    use crate::formats::pkixattest::PkixAttestError;
     let (der, item) = evidence_with_unknown_unsigned_attribute();
     assert_eq!(PkixEvidence::from_der(&der, None, None).unwrap_err(), PkixAttestError::Unrecognized(item));
 }
@@ -175,7 +175,7 @@ fn strict_decoding_rejects_an_unrecognized_item_with_the_item() {
 #[cfg(feature = "allow_lenient_parsing")]
 #[test]
 fn lenient_decoding_reports_the_item_that_strict_decoding_rejects() {
-    use crate::formats::pkixattest_cms::PkixAttestError;
+    use crate::formats::pkixattest::PkixAttestError;
     use crate::formats::Strictness;
     let (der, item) = evidence_with_unknown_unsigned_attribute();
     assert_eq!(

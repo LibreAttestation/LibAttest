@@ -1,4 +1,4 @@
-use crate::formats::pkixattest_cms::{oids, PkixAttestError};
+use crate::formats::pkixattest::{oids, PkixAttestError};
 use rasn::prelude::ObjectIdentifier;
 use std::string::ToString;
 use std::sync::LazyLock;

@@ -142,17 +142,6 @@ impl Certificate {
         }
     }
 
-    /// Compare the subject names of two certificates using the RFC 5280 §7.1 matching rules:
-    /// attribute types are compared by OID, string values with case folding and whitespace
-    /// normalization regardless of their string type, and multi-valued RDNs as sets. Returns an
-    /// error, not `false`, when a name cannot be compared safely.
-    pub fn subject_matches(&self, other: &Certificate) -> Result<bool, CryptoError> {
-        names_match(
-            &self.inner.tbs_certificate.subject,
-            &other.inner.tbs_certificate.subject,
-        )
-    }
-
     pub(crate) fn subject_name(&self) -> &Name {
         &self.inner.tbs_certificate.subject
     }
@@ -233,6 +222,10 @@ impl Certificate {
         self.extension("2.5.29.54")
     }
 
+    /// Whether this certificate's issuer name is `issuer`'s subject name, using the RFC 5280 §7.1 matching
+    /// rules: attribute types are compared by OID, string values with case folding and whitespace
+    /// normalization regardless of their string type, and multi-valued RDNs as sets. Returns an error, not
+    /// `false`, when a name cannot be compared safely.
     pub(crate) fn issuer_matches(&self, issuer: &Certificate) -> Result<bool, CryptoError> {
         names_match(
             &self.inner.tbs_certificate.issuer,

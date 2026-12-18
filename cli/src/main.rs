@@ -46,7 +46,7 @@ enum AvailableSims {
 #[derive(ValueEnum, Clone, Debug)]
 enum SupportedFormat {
     PlainJSON,
-    PkixAttestCms,
+    PkixAttest,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -62,7 +62,7 @@ fn map_format(format: &Option<SupportedFormat>) -> Option<formats::SupportedForm
     match format {
         None => None,
         Some(SupportedFormat::PlainJSON) => Some(formats::SupportedFormat::PlainJSON),
-        Some(SupportedFormat::PkixAttestCms) => Some(formats::SupportedFormat::PkixAttestCms),
+        Some(SupportedFormat::PkixAttest) => Some(formats::SupportedFormat::PkixAttest),
     }
 }
 
@@ -125,8 +125,7 @@ enum Subcommands {
         #[arg(long)]
         /// The signer's AK certificate (a single DER or PEM certificate), checked against the key. For
         /// the ungrouped signer, ./ak.crt is used when present and neither this nor --sig-alg is given. A
-        /// certificate that conflicts with the key (or, with several signers, with the other signers'
-        /// subjects) is an error.
+        /// certificate that conflicts with the key is an error.
         ak_cert_file: Vec<String>,
 
         #[arg(long)]
@@ -149,7 +148,7 @@ enum Subcommands {
         base64: bool,
 
         #[arg(short = 'p', long, conflicts_with_all = ["hex", "base64", "tbs_only"])]
-        /// Write the signed Evidence as PEM: one block labelled EVIDENCE. Only signed pkix-attest-cms
+        /// Write the signed Evidence as PEM: one block labelled EVIDENCE. Only signed pkix-attest
         /// Evidence has a PEM form, so this is an error with plain JSON.
         pem: bool,
 
@@ -230,7 +229,7 @@ enum Subcommands {
     },
 
     /// Perform Endorser actions: add a countersignature, made with an Endorsement Key (EK), to signed
-    /// pkix-attest-cms Evidence, and write the result to stdout. Countersignatures already there are kept.
+    /// pkix-attest Evidence, and write the result to stdout. Countersignatures already there are kept.
     /// The input is decoded Strict. Nothing is verified: an Endorser that should only endorse valid Evidence
     /// runs `verify` first.
     #[command(group(clap::ArgGroup::new("ek_alg").args(["ek_cert_file", "sig_alg"]).required(true)))]
@@ -317,7 +316,7 @@ enum AttestCommands {
         pkix_attest: bool,
 
         #[arg(short, long)]
-        /// Also select the AK certificate profile of this evidence format: pkix-attest-cms (as --pkix-attest).
+        /// Also select the AK certificate profile of this evidence format: pkix-attest (as --pkix-attest).
         /// plain-json requires no extensions. May be repeated.
         format: Vec<SupportedFormat>,
 
@@ -381,7 +380,7 @@ fn main() {
         }) => {
             let mut profiles = Vec::new();
             if *pkix_attest {
-                profiles.push(formats::SupportedFormat::PkixAttestCms);
+                profiles.push(formats::SupportedFormat::PkixAttest);
             }
             profiles.extend(format.iter().filter_map(|format| map_format(&Some(format.clone()))));
             let opts = create_ak_cmd::CreateAkOptions {

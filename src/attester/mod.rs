@@ -50,9 +50,9 @@
 //! a [`ClaimType`] (the name of the claim) and a [`ClaimValue`] (a string, bytes, boolean, integer,
 //! time, array or null). They are defined in [`crate::formats`] and re-exported here.
 //!
-//! The Attester doesn't sign. For PKIX Evidence, [`Attester::pkix_cms_builder`] returns a builder holding
+//! The Attester doesn't sign. For PKIX Evidence, [`Attester::pkix_builder`] returns a builder holding
 //! the Attester's claims, on which the caller registers its signer and signs: see
-//! [`crate::formats::pkixattest_cms`].
+//! [`crate::formats::pkixattest`].
 
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::formats;
@@ -68,7 +68,7 @@ const IAT_CLAIM_NAME: &str = "iat";
 pub struct Attester {
     /// Explicit elements and claims that came from structured PkixAttest JSON. Claims added with
     /// [`Attester::add_claim`] are layered on top of this when the evidence is built.
-    pkix_base: Option<formats::pkixattest_cms::PkixEvidenceBuilder<'static, 'static>>,
+    pkix_base: Option<formats::pkixattest::PkixEvidenceBuilder<'static, 'static>>,
     claims: Vec<Claim>,
     add_timestamp: bool, // signing key
 }
@@ -96,9 +96,9 @@ impl Attester {
         let serdejson = match formats::plainjson::PlainJsonBlob::from_json(&json) {
             Ok(blob) => blob,
             Err(flat_error) => {
-                return match formats::pkixattest_cms::PkixEvidenceBuilder::from_json(&json) {
+                return match formats::pkixattest::PkixEvidenceBuilder::from_json(&json) {
                     Ok(evidence) => {
-                        if evidence.has_claim(&formats::pkixattest_cms::oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP) {
+                        if evidence.has_claim(&formats::pkixattest::oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP) {
                             attester.no_auto_timestamp();
                         }
                         attester.pkix_base = Some(evidence);
@@ -171,10 +171,10 @@ impl Attester {
         }
     }
 
-    fn build_pkix_cms<'k>(
+    fn build_pkix<'k>(
         &self,
-    ) -> Result<formats::pkixattest_cms::PkixEvidenceBuilder<'static, 'k>, formats::FormatError> {
-        use formats::pkixattest_cms::{oids, PkixAttestError, PkixEvidenceBuilder};
+    ) -> Result<formats::pkixattest::PkixEvidenceBuilder<'static, 'k>, formats::FormatError> {
+        use formats::pkixattest::{oids, PkixAttestError, PkixEvidenceBuilder};
 
         // TODO: if there was a config file provided, then feed it in first.
         let mut evidence = self.pkix_base.clone().unwrap_or_else(PkixEvidenceBuilder::new);
@@ -196,13 +196,13 @@ impl Attester {
     // TODO: why is this pub? The whole point of Attester is to abstract away the underlying format.
     /// Adds the automatic timestamp (if enabled) and returns the PKIX Evidence builder holding every claim.
     /// Nothing is frozen yet. The caller registers its signer with
-    /// [`formats::pkixattest_cms::PkixEvidenceBuilder::add_signer`] and then calls
-    /// [`formats::pkixattest_cms::PkixEvidenceBuilder::sign`].
-    pub fn pkix_cms_builder<'k>(
+    /// [`formats::pkixattest::PkixEvidenceBuilder::add_signer`] and then calls
+    /// [`formats::pkixattest::PkixEvidenceBuilder::sign`].
+    pub fn pkix_builder<'k>(
         &mut self,
-    ) -> Result<formats::pkixattest_cms::PkixEvidenceBuilder<'static, 'k>, formats::FormatError> {
+    ) -> Result<formats::pkixattest::PkixEvidenceBuilder<'static, 'k>, formats::FormatError> {
         self.add_auto_timestamp();
-        self.build_pkix_cms()
+        self.build_pkix()
     }
 
     /// Encodes to the requested format without signing: PKIX yields the DER of the unsigned payload
@@ -262,8 +262,8 @@ impl Attester {
                 }
                 EvidenceFormat::encode(&json)
             }
-            formats::SupportedFormat::PkixAttestCms => {
-                EvidenceFormat::encode(&self.build_pkix_cms()?)
+            formats::SupportedFormat::PkixAttest => {
+                EvidenceFormat::encode(&self.build_pkix()?)
             }
         }; // match format
     } // fn encode()

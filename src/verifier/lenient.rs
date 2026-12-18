@@ -3,7 +3,7 @@
 
 use crate::formats::format_sniffer::decode_with_sniffer;
 use crate::formats::{AttestationData, EvidenceFormat, FormatError, Strictness, SupportedFormat};
-use crate::formats::pkixattest_cms::PkixEvidence;
+use crate::formats::pkixattest::PkixEvidence;
 use super::attestation_results::{CountersignatureReport, SignatureReport, UnrecognizedItem};
 use super::{VerificationReport, Verifier, VerifierError};
 
@@ -21,7 +21,7 @@ impl Verifier {
     ) -> Result<Self, VerifierError> {
         let evidence = match resolve_format(&bytes, format)? {
             SupportedFormat::PlainJSON => return Err(VerifierError::UnsupportedFormat),
-            SupportedFormat::PkixAttestCms => {
+            SupportedFormat::PkixAttest => {
                 PkixEvidence::decode_with(&bytes, strictness).map_err(VerifierError::Decode)?
             }
         };
@@ -55,8 +55,8 @@ pub(super) fn resolve_format(bytes: &[u8], format: Option<SupportedFormat>) -> R
     }
     match decode_with_sniffer(bytes.to_vec()) {
         Some(AttestationData::PlainJSON(_)) => Ok(SupportedFormat::PlainJSON),
-        Some(AttestationData::PkixEvidenceCms(_) | AttestationData::SignedPkixEvidenceCms(_)) => {
-            Ok(SupportedFormat::PkixAttestCms)
+        Some(AttestationData::PkixEvidence(_) | AttestationData::SignedPkixEvidence(_)) => {
+            Ok(SupportedFormat::PkixAttest)
         }
         None => Err(VerifierError::Decode(FormatError::InvalidEncoding(
             "the input is not in any recognized evidence format".to_string(),

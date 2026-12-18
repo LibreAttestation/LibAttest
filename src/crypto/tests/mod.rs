@@ -225,13 +225,13 @@ fn rsa_pss_hash_follows_the_modulus_size() {
     }
     check::<sha2::Sha384>(
         3072,
-        include_str!("../../formats/pkixattest_cms/tests/fixtures/ak-rsa3072.key"),
+        include_str!("../../formats/pkixattest/tests/fixtures/ak-rsa3072.key"),
         "304106092a864886f70d01010a3034a00f300d06096086480165030402020500a11c301a06092a864886f70d010108300d0609\
          6086480165030402020500a203020130",
     );
     check::<sha2::Sha512>(
         4096,
-        include_str!("../../formats/pkixattest_cms/tests/fixtures/ak-rsa4096.key"),
+        include_str!("../../formats/pkixattest/tests/fixtures/ak-rsa4096.key"),
         "304106092a864886f70d01010a3034a00f300d06096086480165030402030500a11c301a06092a864886f70d010108300d0609\
          6086480165030402030500a203020140",
     );
@@ -418,27 +418,25 @@ fn serials_are_random_and_positive() {
 }
 
 #[test]
-fn subject_matching_uses_rfc5280_rules() {
+fn name_matching_uses_rfc5280_rules() {
     let key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
     let a = create_test_ca_certificate(&key, "CN=My  Device", CERT_LIFETIME).unwrap();
     let b = create_test_ca_certificate(&key, "cn=my device", CERT_LIFETIME).unwrap();
     let c = create_test_ca_certificate(&key, "CN=Other", CERT_LIFETIME).unwrap();
-    assert!(a.subject_matches(&b).unwrap());
-    assert!(!a.subject_matches(&c).unwrap());
+    // `a` is self-signed, so its issuer name is its own, "CN=My  Device".
+    assert!(a.issuer_matches(&b).unwrap());
+    assert!(!a.issuer_matches(&c).unwrap());
 }
 
 #[test]
-fn ak_certificates_match_their_signer_and_subject() {
+fn ak_certificates_match_their_signer() {
     let ca_key = SigningKey::generate(SigningAlg::MlDsa65).unwrap();
     let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
     let (k1, c1) = ak(&ca, &ca_key, "CN=AK");
     let (_k2, c2) = ak(&ca, &ca_key, "CN=AK");
-    let (_k3, c3) = ak(&ca, &ca_key, "CN=Different");
 
     c1.check_matches_signer(&k1).unwrap();
     assert_eq!(c2.check_matches_signer(&k1), Err(CryptoError::CertificateKeyMismatch));
-    assert!(c1.subject_matches(&c2).unwrap());
-    assert!(!c1.subject_matches(&c3).unwrap());
 }
 
 #[test]
@@ -509,11 +507,11 @@ fn pinned_key_resolver_finds_a_key_by_derived_or_mapped_key_id() {
         let spki = der::pem::decode_vec(pem.as_bytes()).unwrap().1;
         PublicKey::from_spki_der(&spki).unwrap()
     };
-    let key = pinned(include_str!("../../formats/pkixattest_cms/tests/fixtures/uncertified-ak.spki"));
+    let key = pinned(include_str!("../../formats/pkixattest/tests/fixtures/uncertified-ak.spki"));
     let other = PublicKey::from_spki_der(&rsa_2048_key().subject_public_key_info_der().unwrap()).unwrap();
     let expected = Some(ResolvedKey::Uncertified(key.spki_der().to_vec()));
     let resolver = PinnedKeyResolver::new(&[other, pinned(include_str!(
-        "../../formats/pkixattest_cms/tests/fixtures/uncertified-ak.spki"
+        "../../formats/pkixattest/tests/fixtures/uncertified-ak.spki"
     ))])
     .with_mapping(b"serial 1", &key);
 

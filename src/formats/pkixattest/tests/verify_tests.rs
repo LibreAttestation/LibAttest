@@ -8,7 +8,7 @@ use crate::crypto::ak::AkSigner;
 use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
 use crate::crypto::x509::{parse_certificates, Certificate, TrustedKeysAndCerts};
 use crate::crypto::{digest, DigestAlgorithm, Signer, SigningAlg, SigningKey};
-use crate::formats::pkixattest_cms::{
+use crate::formats::pkixattest::{
     asn1, oids, PkixEvidence, PkixEvidenceBuilder, SignatureReport, SignatureStatus, Unverified,
 };
 

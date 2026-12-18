@@ -95,7 +95,7 @@ make_test_ca() {
 attest_sample() {
     local dir=$1 claims=$2
     shift 2
-    "$ATTESTTOOL" attest --format pkix-attest-cms --in-file "$claims" \
+    "$ATTESTTOOL" attest --format pkix-attest --in-file "$claims" \
         --ak-key "$dir/ak.priv" --ak-cert-file "$dir/ak.crt" --cert-chain-file "$dir/ca.crt" "$@"
 }
 

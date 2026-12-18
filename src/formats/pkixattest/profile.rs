@@ -22,10 +22,10 @@ use rasn::prelude::{Integer, ObjectIdentifier, OctetString};
 
 use crate::codecs::der::{check_tlv, decode_der_exact, encode};
 use crate::crypto::x509::Certificate as CryptoCertificate;
-use crate::formats::pkixattest_cms::known_claims::KnownClaimTypes;
-use crate::formats::pkixattest_cms::known_elements::KnownElementTypes;
-use crate::formats::pkixattest_cms::parser::UnrecognizedItem;
-use crate::formats::pkixattest_cms::{asn1, oids, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence, Unverified};
+use crate::formats::pkixattest::known_claims::KnownClaimTypes;
+use crate::formats::pkixattest::known_elements::KnownElementTypes;
+use crate::formats::pkixattest::parser::UnrecognizedItem;
+use crate::formats::pkixattest::{asn1, oids, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence, Unverified};
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::Strictness;
 

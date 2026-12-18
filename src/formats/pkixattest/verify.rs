@@ -2,8 +2,6 @@
 //!
 //! Claims of received Evidence are reachable only through verification: they are accessors of
 //! `PkixEvidence<'reg, Verified>`, which only [`PkixEvidence::verify`] returns.
-//!
-//! Cloned and adapted from the verifier of `pkixattest`.
 
 use bouncycastle_utils::ct;
 use rasn::prelude::OctetString;
@@ -15,11 +13,11 @@ use crate::crypto::key_resolver::{KeyIdResolver, PinnedKeyResolver, ResolvedKey}
 use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate as CryptoCertificate, TrustedKeysAndCerts};
 use crate::crypto::{digest, signature_algorithm_name, CryptoError, DigestAlgorithm, PublicKey};
-use crate::formats::pkixattest_cms::{
+use crate::formats::pkixattest::{
     asn1, oids, profile, signed_attrs, validate_ak_certificate, CountersignatureReport, EkTrust, PkixEvidence,
 };
 #[cfg(feature = "allow_lenient_parsing")]
-use crate::formats::pkixattest_cms::UnrecognizedItem;
+use crate::formats::pkixattest::UnrecognizedItem;
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::Strictness;
 
@@ -65,8 +63,6 @@ pub enum SignatureStatus {
     /// The signature could not be checked because this library does not support its algorithm, its digest
     /// algorithm, or the algorithm of the AK's key. This says nothing about whether the signature is good.
     Unsupported,
-    /// Never reported for CMS Evidence, which has one signer.
-    SignerIdentityMismatch,
     /// No trusted key is known for the signer, or its certificate does not chain to a provided trust anchor. The
     /// remedy is to add trust.
     ValidButUntrusted,

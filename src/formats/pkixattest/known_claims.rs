@@ -1,5 +1,5 @@
-use crate::formats::pkixattest_cms::oids;
-use crate::formats::pkixattest_cms::pkix_evidence::ClaimValueType;
+use crate::formats::pkixattest::oids;
+use crate::formats::pkixattest::pkix_evidence::ClaimValueType;
 use rasn::prelude::ObjectIdentifier;
 use std::sync::LazyLock;
 
@@ -137,7 +137,7 @@ define_claim_name_metadata! {
     CLAIM_PLATFORM_SWNAME => CLAIM_PLATFORM_SWNAME_NAMES { "swname", [] },
     CLAIM_PLATFORM_SWVERSION => CLAIM_PLATFORM_SWVERSION_NAMES { "swversion", [] },
     CLAIM_PLATFORM_UPTIME => CLAIM_PLATFORM_UPTIME_NAMES { "uptime", [] },
-    // `{ id-evidence-claim-transaction 2 }` (the `ak-spki` claim of earlier drafts and of `pkixattest`) is
+    // `{ id-evidence-claim-transaction 2 }` (the `ak-spki` claim of earlier drafts) is
     // reserved and must not be reassigned, so no claim is defined for it here.
     CLAIM_TRANSACTION_NONCE => CLAIM_TRANSACTION_NONCE_NAMES { "nonce", [] },
     CLAIM_TRANSACTION_TIMESTAMP => CLAIM_TRANSACTION_TIMESTAMP_NAMES {

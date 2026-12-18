@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-pub use crate::formats::pkixattest_cms::{CountersignatureReport, SignatureReport, SignatureStatus, UnrecognizedItem};
+pub use crate::formats::pkixattest::{CountersignatureReport, SignatureReport, SignatureStatus, UnrecognizedItem};
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::Strictness;
 

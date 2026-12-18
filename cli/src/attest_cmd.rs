@@ -3,7 +3,7 @@ use attest::attester::Attester;
 use attest::formats;
 use attest::crypto::ak;
 use attest::crypto::x509::Certificate;
-use attest::formats::pkixattest_cms::PkixEvidence;
+use attest::formats::pkixattest::PkixEvidence;
 use attest::codecs;
 use std::{
     fs,
@@ -34,7 +34,7 @@ pub fn perform_sim(
 fn debug_perform_sim() {
     perform_sim(
         &AvailableSims::HsmSim,
-        Some(formats::SupportedFormat::PkixAttestCms),
+        Some(formats::SupportedFormat::PkixAttest),
         false,
         OutputEncoding::Base64,
         SigningOptions {
@@ -222,9 +222,9 @@ fn spki_of(key: &attest::SigningKey) -> Result<Vec<u8>, String> {
 fn sign_pkix(attester: &mut Attester, opts: &SigningOptions, pem: bool) -> Result<Vec<u8>, String> {
     let specs = build_signers(&opts.opts)?;
     let [spec] = specs.as_slice() else {
-        return Err("pkix-attest-cms Evidence has exactly one signer: give --signer at most once".into());
+        return Err("pkix-attest Evidence has exactly one signer: give --signer at most once".into());
     };
-    let mut builder = attester.pkix_cms_builder().map_err(|e| e.to_string())?;
+    let mut builder = attester.pkix_builder().map_err(|e| e.to_string())?;
     let LoadedSigner { key, cert, chain, key_id } = load_signer(spec)?;
     let mut ak_signer = match cert {
         Some(cert) => ak::AkSigner::from_certificate(cert, chain),
@@ -289,14 +289,14 @@ pub fn parse_input(
 /// Encodes the attester's claims in `fmt`. PKIX output is signed unless `--tbs-only` was
 /// given; signing options are ignored for plain JSON.
 fn emit(attester: &mut Attester, fmt: formats::SupportedFormat, output_encoding: OutputEncoding, signing: SigningOptions) {
-    let is_pkix = matches!(fmt, formats::SupportedFormat::PkixAttestCms);
+    let is_pkix = matches!(fmt, formats::SupportedFormat::PkixAttest);
     let pem = matches!(output_encoding, OutputEncoding::Pem);
     if pem && (!is_pkix || signing.tbs_only) {
-        eprintln!("Error: --pem is only supported for signed Evidence: use --format pkix-attest-cms, without --tbs-only.");
+        eprintln!("Error: --pem is only supported for signed Evidence: use --format pkix-attest, without --tbs-only.");
         std::process::exit(1);
     }
     if !is_pkix && signing.tbs_only {
-        eprintln!("Error: --tbs-only is only supported with --format pkix-attest-cms.");
+        eprintln!("Error: --tbs-only is only supported with --format pkix-attest.");
         std::process::exit(1);
     }
     if is_pkix && !signing.tbs_only {

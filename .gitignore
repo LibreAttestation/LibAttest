@@ -28,4 +28,4 @@ target
 *.csr
 
 # The checked-in test PKI (see the README.md there)
-!src/formats/pkixattest_cms/tests/fixtures/*.crt
+!src/formats/pkixattest/tests/fixtures/*.crt

@@ -1,7 +1,7 @@
 use crate::crypto::x509::{Certificate, create_test_ca_certificate, issue_certificate};
 use crate::crypto::ak::AkSigner;
 use crate::crypto::{Signer, SigningAlg, SigningKey};
-use crate::formats::pkixattest_cms::{oids, PkixAttestError, PkixEvidenceBuilder};
+use crate::formats::pkixattest::{oids, PkixAttestError, PkixEvidenceBuilder};
 use crate::formats::{ClaimValue, SupportedFormat};
 
 use crate::formats::FormatError;
@@ -49,7 +49,7 @@ fn make_evidence(signer: &dyn Signer, certificate: Option<&Certificate>, key_id:
 }
 
 fn make_verifier(evidence: &[u8]) -> Verifier {
-    Verifier::new(evidence.to_vec(), Some(SupportedFormat::PkixAttestCms)).unwrap()
+    Verifier::new(evidence.to_vec(), Some(SupportedFormat::PkixAttest)).unwrap()
 }
 
 #[test]
@@ -189,8 +189,8 @@ fn encodes_json_results_and_rejects_other_formats() {
 
 /// Signed Evidence with a platform claim of an unknown type and an element of an unknown type, and the AK's SPKI.
 fn unrecognized_evidence() -> (Vec<u8>, Vec<u8>) {
-    use crate::formats::pkixattest_cms::known_claims::ClaimConfig;
-    use crate::formats::pkixattest_cms::{ClaimValueType, ElementConfig, KnownElementTypes};
+    use crate::formats::pkixattest::known_claims::ClaimConfig;
+    use crate::formats::pkixattest::{ClaimValueType, ElementConfig, KnownElementTypes};
 
     let element_type = oids::parse_oid("1.3.6.1.4.1.32473.1").unwrap();
     let claim = |name: &str, element_type| {
@@ -212,10 +212,10 @@ fn unrecognized_evidence() -> (Vec<u8>, Vec<u8>) {
 
 #[test]
 fn new_is_strict_and_rejects_unrecognized_items() {
-    let result = Verifier::new(unrecognized_evidence().0, Some(SupportedFormat::PkixAttestCms));
+    let result = Verifier::new(unrecognized_evidence().0, Some(SupportedFormat::PkixAttest));
     // The first unrecognized item in document order is the error.
     assert!(
-        matches!(&result, Err(VerifierError::Decode(FormatError::PkixAttestCmsError(
+        matches!(&result, Err(VerifierError::Decode(FormatError::PkixAttestError(
             PkixAttestError::Unrecognized(UnrecognizedItem::Claim { .. })
         )))),
         "{:?}",
@@ -278,14 +278,14 @@ fn the_report_says_how_the_evidence_was_decoded_and_what_was_ignored() {
     );
 }
 
-// ---- CMS Evidence ---------------------------------------------------------------------------
+// ---- Countersigned Evidence ---------------------------------------------------------------------------
 
-/// Within the validity of the fixture certificates of `pkixattest_cms` (2036).
-const CMS_TIME: u64 = 2_100_000_000;
+/// Within the validity of the fixture certificates of `pkixattest` (2036).
+const TEST_TIME: u64 = 2_100_000_000;
 
 macro_rules! fixture {
     ($name:literal) => {
-        include_str!(concat!("../formats/pkixattest_cms/tests/fixtures/", $name))
+        include_str!(concat!("../formats/pkixattest/tests/fixtures/", $name))
     };
 }
 
@@ -298,11 +298,11 @@ fn fixture_key(pem: &str) -> SigningKey {
     SigningKey::import(SigningAlg::Ecdsa(256), &der).unwrap()
 }
 
-/// CMS Evidence of the fixture ECDSA AK, countersigned by the fixture EK, which is named by its Subject Key
+/// Evidence of the fixture ECDSA AK, countersigned by the fixture EK, which is named by its Subject Key
 /// Identifier and whose certificate is not included.
-fn countersigned_cms_evidence() -> Vec<u8> {
+fn countersigned_evidence() -> Vec<u8> {
     let ak = fixture_key(fixture!("ak-ecdsa.key"));
-    let mut builder = crate::formats::pkixattest_cms::PkixEvidenceBuilder::new();
+    let mut builder = crate::formats::pkixattest::PkixEvidenceBuilder::new();
     builder.add_claim_by_name("vendor".into(), Some(ClaimValue::String("Example".into()))).unwrap();
     let signer = crate::crypto::ak::AkSigner::from_certificate(
         fixture_certificate(fixture!("ak-ecdsa.crt")),
@@ -314,36 +314,36 @@ fn countersigned_cms_evidence() -> Vec<u8> {
     evidence.to_der().unwrap()
 }
 
-fn cms_verifier() -> Verifier {
+fn countersigned_verifier() -> Verifier {
     let mut verifier =
-        Verifier::new(countersigned_cms_evidence(), Some(SupportedFormat::PkixAttestCms)).unwrap();
-    verifier.set_verification_time(CMS_TIME);
+        Verifier::new(countersigned_evidence(), Some(SupportedFormat::PkixAttest)).unwrap();
+    verifier.set_verification_time(TEST_TIME);
     verifier
 }
 
 #[test]
-fn cms_claims_are_handed_out_only_for_evidence_that_passes() {
-    let (report, data) = cms_verifier().verify_with_data();
+fn claims_are_handed_out_only_for_evidence_that_passes() {
+    let (report, data) = countersigned_verifier().verify_with_data();
     assert!(!report.passed());
     assert_eq!(report.signatures[0].status, SignatureStatus::ValidButUntrusted);
     assert!(data.is_none());
 
-    let mut verifier = cms_verifier();
+    let mut verifier = countersigned_verifier();
     verifier.add_trust_anchors(vec![fixture_certificate(fixture!("root.crt"))]);
     let (report, data) = verifier.verify_with_data();
     assert!(report.passed(), "{report:?}");
     assert_eq!(report.signatures.len(), 1);
     // Without EK trust, the countersignature is only listed.
     assert_eq!(report.countersignatures[0].status, None);
-    let Some(VerifiedAttestationData::PkixEvidenceCms(evidence)) = data else { panic!("no verified Evidence") };
+    let Some(VerifiedAttestationData::PkixEvidence(evidence)) = data else { panic!("no verified Evidence") };
     assert_eq!(evidence.elements().len(), 1);
-    assert_eq!(evidence.report().time, CMS_TIME);
+    assert_eq!(evidence.report().time, TEST_TIME);
 }
 
 #[test]
 fn ek_trust_is_passed_on_to_countersignature_verification() {
     let countersignature = |configure: &dyn Fn(&mut Verifier)| {
-        let mut verifier = cms_verifier();
+        let mut verifier = countersigned_verifier();
         verifier.add_trust_anchors(vec![fixture_certificate(fixture!("root.crt"))]);
         configure(&mut verifier);
         let (passed, report) = verifier.verify();
@@ -364,5 +364,5 @@ fn ek_trust_is_passed_on_to_countersignature_verification() {
     assert_eq!(certified.status, Some(SignatureStatus::Ok), "{certified:?}");
     assert_eq!(certified.ek_identity.as_deref(), Some("CN=Test Endorser"));
 
-    assert!(matches!(cms_verifier().add_ek_key(b"not a key".to_vec()), Err(VerifierError::InvalidEkKey(_))));
+    assert!(matches!(countersigned_verifier().add_ek_key(b"not a key".to_vec()), Err(VerifierError::InvalidEkKey(_))));
 }

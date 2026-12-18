@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::fmt;
 use std::fmt::{Display, Formatter};
-use crate::formats::pkixattest_cms::PkixAttestError as PkixAttestCmsError;
+use crate::formats::pkixattest::PkixAttestError;
 
 #[non_exhaustive]
 #[derive(Debug, Eq, PartialEq)]
@@ -10,13 +10,13 @@ pub enum FormatError {
     /// as an unsigned payload in a PEM block. Also the failure to produce output, such as asking for the PEM form
     /// of data that has none.
     InvalidEncoding(String),
-    /// An error of the `pkixattest_cms` module.
-    PkixAttestCmsError(PkixAttestCmsError),
+    /// An error of the `pkixattest` module.
+    PkixAttestError(PkixAttestError),
 }
 
-impl From<PkixAttestCmsError> for FormatError {
-    fn from(error: PkixAttestCmsError) -> Self {
-        Self::PkixAttestCmsError(error)
+impl From<PkixAttestError> for FormatError {
+    fn from(error: PkixAttestError) -> Self {
+        Self::PkixAttestError(error)
     }
 }
 
@@ -24,7 +24,7 @@ impl Display for FormatError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidEncoding(msg) => write!(f, "invalid encoding: {msg}"),
-            Self::PkixAttestCmsError(e) => write!(f, "{e}"),
+            Self::PkixAttestError(e) => write!(f, "{e}"),
         }
     }
 }

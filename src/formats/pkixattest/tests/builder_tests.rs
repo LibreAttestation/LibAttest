@@ -1,13 +1,12 @@
-//! Building the CMS Evidence payload and registering its signer, through the public API only.
+//! Building the Evidence payload and registering its signer, through the public API only.
 //!
-//! Cloned and adapted from `pkixattest`'s `test_pkix_evidence.rs`: an integration test, so that it
-//! shows an outside caller (such as an HSM integration) needs no crate-private access. Signing is tested
-//! in `sign_verify_tests.rs`.
+//! This is an integration test, so that it shows an outside caller (such as an HSM integration) needs no
+//! crate-private access. Signing is tested in `sign_verify_tests.rs`.
 
 use attest::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate};
 use attest::crypto::ak::AkSigner;
-use attest::formats::pkixattest_cms::{EvidenceValidationError as Invalid, PkixAttestError, PkixEvidenceBuilder};
-use attest::formats::pkixattest_cms::oids;
+use attest::formats::pkixattest::{EvidenceValidationError as Invalid, PkixAttestError, PkixEvidenceBuilder};
+use attest::formats::pkixattest::oids;
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::{Signer, SigningAlg, SigningKey};
 use rasn::prelude::{ObjectIdentifier, Oid};
@@ -273,8 +272,7 @@ fn test_a_second_signer_is_rejected() {
     }
 }
 
-/// Unlike in `pkixattest`, registering a signer does not put the AK's SPKI into the payload, and the
-/// `ak-spki` claim does not exist.
+/// Registering a signer does not put the AK's SPKI, or anything else, into the payload.
 #[test]
 fn test_add_signer_does_not_change_the_payload() {
     let (key, cert) = signing_fixtures("CN=AK");
@@ -285,9 +283,9 @@ fn test_add_signer_does_not_change_the_payload() {
     assert_eq!(builder.elements().len(), 1);
 
     // A builder with no transaction element in its registry can still take a signer.
-    let mut elements = attest::formats::pkixattest_cms::KnownElementTypes::new();
+    let mut elements = attest::formats::pkixattest::KnownElementTypes::new();
     elements
-        .add(attest::formats::pkixattest_cms::ElementConfig::new("device", oid(&[1, 3, 6, 1, 4, 1, 99999, 1]), false))
+        .add(attest::formats::pkixattest::ElementConfig::new("device", oid(&[1, 3, 6, 1, 4, 1, 99999, 1]), false))
         .unwrap();
     let mut custom = PkixEvidenceBuilder::new_with_types(Some(&elements), None);
     custom.add_signer(AkSigner::from_spki(spki_of(&key)).with_key(&key)).unwrap();

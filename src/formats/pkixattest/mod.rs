@@ -8,7 +8,7 @@
 //! PKIX Attestation.
 //!
 //! ```
-//! use attest::formats::pkixattest_cms::PkixEvidenceBuilder;
+//! use attest::formats::pkixattest::PkixEvidenceBuilder;
 //! use attest::formats::EvidenceFormat;
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let json = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"k1"}]}"#;
@@ -27,7 +27,7 @@
 //!
 //! ```
 //! use attest::crypto::ak::AkSigner;
-//! use attest::formats::pkixattest_cms::{PkixEvidence, PkixEvidenceBuilder};
+//! use attest::formats::pkixattest::{PkixEvidence, PkixEvidenceBuilder};
 //! use attest::{Signer, SigningAlg, SigningKey};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
@@ -76,11 +76,11 @@
 //!
 #![cfg_attr(feature = "allow_lenient_parsing", doc = r##"
 ```
-use attest::formats::pkixattest_cms::{PkixEvidence, UnrecognizedItem};
+use attest::formats::pkixattest::{PkixEvidence, UnrecognizedItem};
 use attest::formats::Strictness;
 # use attest::crypto::ak::AkSigner;
-# use attest::formats::pkixattest_cms::known_claims::ClaimConfig;
-# use attest::formats::pkixattest_cms::{oids, ClaimValueType, PkixAttestError, PkixEvidenceBuilder};
+# use attest::formats::pkixattest::known_claims::ClaimConfig;
+# use attest::formats::pkixattest::{oids, ClaimValueType, PkixAttestError, PkixEvidenceBuilder};
 # use attest::{Signer, SigningAlg, SigningKey};
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
@@ -123,7 +123,7 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //! use attest::crypto::key_resolver::PinnedKeyResolver;
 //! use attest::crypto::x509::TrustedKeysAndCerts;
 //! use attest::crypto::PublicKey;
-//! use attest::formats::pkixattest_cms::{PkixEvidence, PkixEvidenceBuilder};
+//! use attest::formats::pkixattest::{PkixEvidence, PkixEvidenceBuilder};
 //! use attest::{Signer, SigningAlg, SigningKey};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
@@ -159,7 +159,7 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //! use attest::crypto::ak::AkSigner;
 //! use attest::crypto::x509::{SubjectPublicKey, TrustedKeysAndCerts};
 //! use attest::crypto::PublicKey;
-//! use attest::formats::pkixattest_cms::{EkTrust, PkixEvidence, PkixEvidenceBuilder, SignatureStatus};
+//! use attest::formats::pkixattest::{EkTrust, PkixEvidence, PkixEvidenceBuilder, SignatureStatus};
 //! use attest::{Signer, SigningAlg, SigningKey};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
@@ -214,8 +214,8 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //! [`PkixEvidenceBuilder::add_signer`] registers it, as an [`AkSigner`](crate::crypto::ak::AkSigner) that names the AK by its
 //! certificate or by its SPKI and may hold its private key. A second call fails with
 //! [`EvidenceValidationError::SignerInfoCount`]. Registering a signer checks its inputs but does not change the
-//! payload: unlike in `pkixattest`, the AK is not named in a claim (the draft's `ak-spki` claim
-//! is gone, and its OID, `{ id-evidence-claim-transaction 2 }`, is reserved).
+//! payload: the AK is not named in a claim (`{ id-evidence-claim-transaction 2 }`, which earlier
+//! drafts used for that, is reserved).
 //!
 //! ## Placeholder OIDs
 //!

@@ -2,14 +2,13 @@
 
 Points in draft-ietf-rats-pkix-key-attestation (the CMS profile on the `cms` branch of
 `ietf-rats-wg/key-attestation`, commit `b80ef90`) that are ambiguous, contradictory, or hard to implement as written.
-They came up while planning `pkixattest_cms`. Each entry says what LibAttest does until the draft answers.
+They came up while planning `pkixattest`. Each entry says what LibAttest does until the draft answers.
 
 Section names refer to the draft. "Lenient" and "Strict" are LibAttest's two parsing modes; see
 `implementation_plan.md` §3.
 
 Question numbers are stable, because the plan refers to them. Questions 15 to 17 were added in Phase 1 (the model and
-profile checks). Questions 18 and 19 were added in Phase 4 (countersignatures), and question 20 was carried over from
-the list for LibAttest's earlier envelope when that was removed. Questions 5, 7 and 8 are withdrawn: they concerned
+profile checks). Questions 18 and 19 were added in Phase 4 (countersignatures), and question 20 in Phase 6. Questions 5, 7 and 8 are withdrawn: they concerned
 multiple `SignerInfo`s and the `ak-spki` claim, which the draft dropped in `35c8941` (2026-12-10).
 
 ## Conformance and the profile

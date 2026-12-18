@@ -44,13 +44,13 @@
 //!                                           Result
 //! ~~~
 //!
-//! [`Verifier`] currently supports PKIX Evidence only ([`SupportedFormat::PkixAttestCms`], see
-//! [`crate::formats::pkixattest_cms`]). It checks canonical DER structure, signatures, signer identity, AK certificate
+//! [`Verifier`] currently supports PKIX Evidence only ([`SupportedFormat::PkixAttest`], see
+//! [`crate::formats::pkixattest`]). It checks canonical DER structure, signatures, signer identity, AK certificate
 //! key usage and EKU, and certification paths. It does not evaluate nonces or appraise claims, and does not check
 //! revocation (CRL or OCSP).
 //!
 //! The `id-kp-attestationKey` EKU is still a placeholder OID (see
-//! [`crate::formats::pkixattest_cms`]), which limits interoperability until the draft assigns it.
+//! [`crate::formats::pkixattest`]), which limits interoperability until the draft assigns it.
 //!
 //! ## Decoding
 //!
@@ -80,7 +80,7 @@ use std::fmt;
 
 use crate::crypto::{CryptoError, PublicKey};
 use crate::formats::{EvidenceFormat, FormatError, SupportedFormat};
-use crate::formats::pkixattest_cms::{EkTrust, PkixEvidence, Unverified, Verified};
+use crate::formats::pkixattest::{EkTrust, PkixEvidence, Unverified, Verified};
 pub use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
 use bouncycastle_utils::ct;
 
@@ -129,7 +129,7 @@ impl std::error::Error for VerifierError {}
 pub enum VerifiedAttestationData {
     /// The claims are its [`elements`](PkixEvidence::elements), and its
     /// [`report`](PkixEvidence::report) is the format's own report of the verification.
-    PkixEvidenceCms(PkixEvidence<'static, Verified>),
+    PkixEvidence(PkixEvidence<'static, Verified>),
 }
 
 pub struct Verifier {
@@ -157,7 +157,7 @@ impl Verifier {
         let format = resolve_format(&bytes, format)?;
         let evidence = match format {
             SupportedFormat::PlainJSON => return Err(VerifierError::UnsupportedFormat),
-            SupportedFormat::PkixAttestCms => PkixEvidence::decode(&bytes).map_err(VerifierError::Decode)?,
+            SupportedFormat::PkixAttest => PkixEvidence::decode(&bytes).map_err(VerifierError::Decode)?,
         };
         Ok(Self::from_evidence(evidence))
     }
@@ -270,7 +270,7 @@ impl Verifier {
         let (success, report, data) = match result {
             Ok(verified) => {
                 let report = verified.report().clone();
-                (true, report, Some(VerifiedAttestationData::PkixEvidenceCms(verified)))
+                (true, report, Some(VerifiedAttestationData::PkixEvidence(verified)))
             }
             Err(failed) => (false, failed.report, None),
         };

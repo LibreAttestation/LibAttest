@@ -1,4 +1,4 @@
-//! Tests of the data model of the CMS-based draft-ietf-rats-pkix-key-attestation: how claim values are
+//! Tests of the data model of draft-ietf-rats-pkix-key-attestation: how claim values are
 //! encoded, what the builder accepts and rejects, the OIDs and claim catalog, and the payload's ASN.1
 //! structure (known-answer DER and structural validation).
 //!
@@ -240,9 +240,9 @@ fn repeated_key_identifiers_are_allowed() {
     assert!(builder.to_payload_evidence().is_ok());
 }
 
-/// The CMS draft removed the `ak-spki` claim and reserved its OID, `{ id-evidence-claim-transaction 2 }`.
+/// The draft removed the `ak-spki` claim and reserved its OID, `{ id-evidence-claim-transaction 2 }`.
 /// Nothing here knows it any more: the builder rejects it by name and by OID, and a payload that
-/// carries it (from a producer of the pre-CMS format) has an ordinary unrecognized claim, with no
+/// carries it (from a producer following an earlier draft) has an ordinary unrecognized claim, with no
 /// uniqueness rule of its own.
 #[test]
 fn the_reserved_ak_spki_oid_is_an_ordinary_unrecognized_claim() {

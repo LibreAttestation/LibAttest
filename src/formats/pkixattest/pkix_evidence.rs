@@ -7,10 +7,10 @@ use crate::formats::{FormatError, FormatMetadata};
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::Strictness;
 use crate::formats;
-use crate::formats::pkixattest_cms::known_claims::{ClaimConfig, KnownClaimTypes, BUILTIN_CLAIM_TYPES};
-use crate::formats::pkixattest_cms::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
-use crate::formats::pkixattest_cms::{PkixAttestError, asn1, validate_claim_der, oids};
-use crate::formats::pkixattest_cms::EvidenceValidationError as Invalid;
+use crate::formats::pkixattest::known_claims::{ClaimConfig, KnownClaimTypes, BUILTIN_CLAIM_TYPES};
+use crate::formats::pkixattest::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
+use crate::formats::pkixattest::{PkixAttestError, asn1, validate_claim_der, oids};
+use crate::formats::pkixattest::EvidenceValidationError as Invalid;
 
 use oids::{parse_oid, valid_oid_arcs};
 use bouncycastle_utils::ct;
@@ -18,20 +18,20 @@ use crate::crypto::{ExtensionRequests, KeyUsageBit};
 use crate::codecs::der::{check_tlv, decode_der_exact, encode_any, is_canonical_der};
 use crate::crypto::ak::{Ak, AkSigner};
 use crate::crypto::x509::{rfc5280_key_identifier, Certificate as CryptoCertificate};
-use crate::formats::pkixattest_cms::asn1::ReportedClaim;
-use crate::formats::pkixattest_cms::parser::UnrecognizedItem;
-use crate::formats::pkixattest_cms::{profile, signed_attrs, Unverified, VerificationState, Verified};
+use crate::formats::pkixattest::asn1::ReportedClaim;
+use crate::formats::pkixattest::parser::UnrecognizedItem;
+use crate::formats::pkixattest::{profile, signed_attrs, Unverified, VerificationState, Verified};
 
-const PKIX_ATTEST_CMS_METADATA: FormatMetadata = FormatMetadata {
-    name: "PkixAttestCms",
+const PKIX_ATTEST_METADATA: FormatMetadata = FormatMetadata {
+    name: "PkixAttest",
     description: "A key attestation evidence format being standardized by the IETF in draft-ietf-rats-pkix-key-attestation, in which the claims are the content of a CMS SignedData with one SignerInfo, for an HSM to describe keys it holds as well as the platform environment.",
     pem_label: None,
 };
 
 /// The signed Evidence's metadata: the same format, with a PEM form.
-const PKIX_ATTEST_CMS_SIGNED_METADATA: FormatMetadata = FormatMetadata {
+const PKIX_ATTEST_SIGNED_METADATA: FormatMetadata = FormatMetadata {
     pem_label: Some(formats::EVIDENCE_PEM_LABEL),
-    ..PKIX_ATTEST_CMS_METADATA
+    ..PKIX_ATTEST_METADATA
 };
 
 /// The extensions that the draft requires of the AK certificate; see the builder's
@@ -538,7 +538,7 @@ impl<'reg, 'ak> formats::EvidenceFormat for PkixEvidenceBuilder<'reg, 'ak> {
     }
 
     fn format_metadata() -> FormatMetadata<'static> {
-        PKIX_ATTEST_CMS_METADATA
+        PKIX_ATTEST_METADATA
     }
 }
 
@@ -792,7 +792,7 @@ impl<'reg> PkixEvidence<'reg, Verified> {
     /// Only verified Evidence has claims. Decoding alone does not give them:
     ///
     /// ```compile_fail,E0599
-    /// use attest::formats::pkixattest_cms::PkixEvidence;
+    /// use attest::formats::pkixattest::PkixEvidence;
     /// let evidence = PkixEvidence::from_der(&[], None, None).unwrap();
     /// evidence.elements();
     /// ```
@@ -892,7 +892,7 @@ impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
     }
 
     fn format_metadata() -> FormatMetadata<'static> {
-        PKIX_ATTEST_CMS_SIGNED_METADATA
+        PKIX_ATTEST_SIGNED_METADATA
     }
 }
 
@@ -1121,7 +1121,7 @@ pub enum ClaimValueType {
 
 #[cfg(feature = "allow_lenient_parsing")]
 mod lenient {
-    //! The choice-of-[`Strictness`] decoders of `pkixattest_cms`. This whole module exists only with the
+    //! The choice-of-[`Strictness`] decoders of `pkixattest`. This whole module exists only with the
     //! `allow_lenient_parsing` feature; the Strict decoders it parallels are in `pkix_evidence.rs`.
     //!
     //! What each mode does with what the draft lets a receiver skip:
@@ -1138,10 +1138,10 @@ mod lenient {
 
     use crate::formats;
     use crate::formats::EvidenceFormat;
-    use crate::formats::pkixattest_cms::known_claims::{KnownClaimTypes, BUILTIN_CLAIM_TYPES};
-    use crate::formats::pkixattest_cms::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
-    use crate::formats::pkixattest_cms::parser::UnrecognizedItem;
-    use crate::formats::pkixattest_cms::PkixAttestError;
+    use crate::formats::pkixattest::known_claims::{KnownClaimTypes, BUILTIN_CLAIM_TYPES};
+    use crate::formats::pkixattest::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
+    use crate::formats::pkixattest::parser::UnrecognizedItem;
+    use crate::formats::pkixattest::PkixAttestError;
     use crate::formats::Strictness;
 
     use super::{profile, PkixEvidence, PkixEvidenceBuilder, Unverified, VerificationState};
@@ -1207,7 +1207,7 @@ mod lenient {
             known_claim_types: Option<&'reg KnownClaimTypes>,
         ) -> Result<Self, PkixAttestError> {
             let der = formats::unwrap_evidence_pem(pem.as_bytes())
-                    .map_err(|_| formats::pkixattest_cms::errors::EvidenceValidationError::InvalidEncoding)?;
+                    .map_err(|_| formats::pkixattest::errors::EvidenceValidationError::InvalidEncoding)?;
             Self::from_der_with(&der, strictness, known_element_types, known_claim_types)
         }
     }

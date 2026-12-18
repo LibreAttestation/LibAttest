@@ -1,4 +1,4 @@
-//! Parser for the PkixAttestCms-specific structured JSON form, in which elements are explicit:
+//! Parser for the PkixAttest-specific structured JSON form, in which elements are explicit:
 //!
 //! ```json
 //! {

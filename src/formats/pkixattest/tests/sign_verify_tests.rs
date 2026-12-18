@@ -2,8 +2,6 @@
 //! PEM form, and what verification accepts and rejects. The round trips per algorithm, checked with an independent
 //! CMS implementation, are in `cms_crate_tests.rs`. Tests that need to edit signed attributes or certificates are
 //! unit tests, in `verify_tests.rs`.
-//!
-//! Cloned and adapted from the signing tests of `pkixattest`'s `test_pkix_evidence.rs` and its `test_verify.rs`.
 
 // The fixtures module is shared with `cms_crate_tests.rs`, which uses all of it.
 #[allow(dead_code)]
@@ -12,7 +10,7 @@ mod common;
 use attest::crypto::ak::{Ak, AkSigner};
 use attest::crypto::key_resolver::{KeyIdResolver, PinnedKeyResolver, ResolvedKey};
 use attest::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
-use attest::formats::pkixattest_cms::{
+use attest::formats::pkixattest::{
     oids, Attribute, CountersignatureReport, EkTrust, EvidenceValidationError as Invalid, PkixAttestError,
     PkixEvidence, PkixEvidenceBuilder, SignatureStatus, SignerIdentifier, Unverified, VerificationReport,
 };
@@ -65,7 +63,7 @@ fn a_pending_signer_blocks_encoding_until_its_signature_is_attached() {
     assert_incomplete(evidence.evidence());
     assert!(matches!(
         EvidenceFormat::encode(&evidence),
-        Err(FormatError::PkixAttestCmsError(PkixAttestError::Incomplete(_)))
+        Err(FormatError::PkixAttestError(PkixAttestError::Incomplete(_)))
     ));
 
     let message = evidence.to_be_signed().unwrap();
@@ -367,8 +365,8 @@ fn an_rsa_pss_signature_with_another_hash_than_the_key_size_gives_verifies() {
 #[cfg(feature = "allow_lenient_parsing")]
 #[test]
 fn the_report_says_how_the_evidence_was_decoded() {
-    use attest::formats::pkixattest_cms::known_claims::ClaimConfig;
-    use attest::formats::pkixattest_cms::{oids, ClaimValueType};
+    use attest::formats::pkixattest::known_claims::ClaimConfig;
+    use attest::formats::pkixattest::{oids, ClaimValueType};
     use attest::formats::{ClaimValue, Strictness};
 
     let unknown = rasn::prelude::Oid::new(&[1u32, 3, 6, 1, 4, 1, 32473, 1]).unwrap().to_owned();
@@ -725,11 +723,11 @@ fn the_sniffer_recognizes_signed_evidence_as_der_and_pem_and_a_payload_as_der() 
     let evidence = certified_evidence(Vec::new());
     for input in [evidence.to_der().unwrap(), evidence.to_pem().unwrap().into_bytes()] {
         assert!(attest::verifier::Verifier::new(input.clone(), None).is_ok());
-        assert!(matches!(decode_with_sniffer(input), Some(AttestationData::SignedPkixEvidenceCms(_))));
+        assert!(matches!(decode_with_sniffer(input), Some(AttestationData::SignedPkixEvidence(_))));
     }
 
     let payload = EvidenceFormat::encode(&builder()).unwrap();
-    assert!(matches!(decode_with_sniffer(payload.clone()), Some(AttestationData::PkixEvidenceCms(_))));
+    assert!(matches!(decode_with_sniffer(payload.clone()), Some(AttestationData::PkixEvidence(_))));
     // A payload has no PEM form. The library won't write one, so bc-rust does.
     let bare = bouncycastle_pkix::pem::encode("EVIDENCE", &payload).unwrap().into_bytes();
     assert!(decode_with_sniffer(bare.clone()).is_none());
@@ -737,17 +735,17 @@ fn the_sniffer_recognizes_signed_evidence_as_der_and_pem_and_a_payload_as_der() 
 }
 
 #[test]
-fn decode_as_covers_signed_cms_evidence_and_its_payload() {
+fn decode_as_covers_signed_evidence_and_its_payload() {
     use attest::formats::{decode_as, AttestationData, SupportedFormat};
 
     let signed = certified_evidence(Vec::new()).to_pem().unwrap();
-    let data = decode_as(signed.as_bytes(), SupportedFormat::PkixAttestCms).unwrap();
-    assert!(matches!(data, AttestationData::SignedPkixEvidenceCms(_)));
-    assert_eq!(data.format_metadata().name, "PkixAttestCms");
+    let data = decode_as(signed.as_bytes(), SupportedFormat::PkixAttest).unwrap();
+    assert!(matches!(data, AttestationData::SignedPkixEvidence(_)));
+    assert_eq!(data.format_metadata().name, "PkixAttest");
 
     let payload = EvidenceFormat::encode(&builder()).unwrap();
-    let data = decode_as(&payload, SupportedFormat::PkixAttestCms).unwrap();
-    assert!(matches!(data, AttestationData::PkixEvidenceCms(_)));
+    let data = decode_as(&payload, SupportedFormat::PkixAttest).unwrap();
+    assert!(matches!(data, AttestationData::PkixEvidence(_)));
 
     assert!(decode_as(signed.as_bytes(), SupportedFormat::PlainJSON).is_err());
 }
@@ -804,8 +802,8 @@ fn verified_evidence_has_its_report_in_its_json_form() {
 /// Signed Evidence may hold what the registries don't know, which the structured form can't name.
 #[test]
 fn the_json_form_shows_an_unregistered_claim_by_its_oid() {
-    use attest::formats::pkixattest_cms::known_claims::ClaimConfig;
-    use attest::formats::pkixattest_cms::ClaimValueType;
+    use attest::formats::pkixattest::known_claims::ClaimConfig;
+    use attest::formats::pkixattest::ClaimValueType;
 
     let claim = ClaimConfig {
         oid: rasn::prelude::Oid::new(&[1, 3, 6, 1, 4, 1, 32473, 1]).unwrap().to_owned(),

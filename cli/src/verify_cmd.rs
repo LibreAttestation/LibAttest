@@ -7,7 +7,7 @@ use attest::codecs;
 use attest::crypto;
 use attest::formats::format_sniffer::decode_with_sniffer;
 use attest::formats::{decode_as_with, AttestationData, FormatError, Strictness, SupportedFormat};
-use attest::formats::pkixattest_cms::{Attribute, CountersignatureReport, SignerIdentifier};
+use attest::formats::pkixattest::{Attribute, CountersignatureReport, SignerIdentifier};
 use attest::verifier::{ResultEncoding, SignatureStatus, VerificationReport, VerifiedAttestationData, Verifier};
 
 /// Files that configure trust. AK and EK trust are separate.
@@ -74,8 +74,8 @@ fn run_inner(
     }
     if mode == Mode::DisplayNoVerify {
         // The unsigned payload has no marker of its own; signed Evidence says `"verified": false` itself.
-        let marker = matches!(data, AttestationData::PkixEvidenceCms(_)).then_some(false);
-        if matches!(data, AttestationData::PkixEvidenceCms(_) | AttestationData::SignedPkixEvidenceCms(_)) {
+        let marker = matches!(data, AttestationData::PkixEvidence(_)).then_some(false);
+        if matches!(data, AttestationData::PkixEvidence(_) | AttestationData::SignedPkixEvidence(_)) {
             eprintln!("Warning: NOT VERIFIED. Do not rely on anything shown here.");
         }
         println!("{}", display_json(&data, None, None, marker)?);
@@ -83,10 +83,10 @@ fn run_inner(
     }
     // Only signed PKIX Evidence has signatures to verify.
     let evidence = match &data {
-        AttestationData::SignedPkixEvidenceCms(evidence) => evidence,
+        AttestationData::SignedPkixEvidence(evidence) => evidence,
         _ => {
             let what = match data {
-                AttestationData::PkixEvidenceCms(_) => "unsigned PkixAttestCms PkixEvidence".to_string(),
+                AttestationData::PkixEvidence(_) => "unsigned PkixAttest PkixEvidence".to_string(),
                 _ => format!("{} data", data.format_metadata().name),
             };
             return Err(format!("{what} cannot be verified; use --display-no-verify to display it"));
@@ -96,7 +96,7 @@ fn run_inner(
         eprintln!("Signer: {}", describe_sid(&signer_info.sid));
     }
     let mut verifier =
-        Verifier::new_with(input, Some(SupportedFormat::PkixAttestCms), Strictness::Lenient).map_err(|error| error.to_string())?;
+        Verifier::new_with(input, Some(SupportedFormat::PkixAttest), Strictness::Lenient).map_err(|error| error.to_string())?;
 
     // Read bare ak key files
     for path in trust_files.ak_keys {
@@ -154,7 +154,7 @@ fn run_inner(
     if mode == Mode::Display {
         // Verified Evidence says so itself; take it from the Verifier, which checked it.
         let verified_json = match verified {
-            Some(VerifiedAttestationData::PkixEvidenceCms(evidence)) => Some(evidence.to_json()),
+            Some(VerifiedAttestationData::PkixEvidence(evidence)) => Some(evidence.to_json()),
             _ => None,
         };
         println!("{}", display_json(&data, verified_json, Some(&report), None)?);

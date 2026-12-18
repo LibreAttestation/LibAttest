@@ -20,14 +20,14 @@ use crate::crypto::key_resolver::PinnedKeyResolver;
 use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate as CryptoCertificate, SubjectPublicKey};
 use crate::crypto::{digest, PublicKey, Signer};
-use crate::formats::pkixattest_cms::pkix_evidence::{
+use crate::formats::pkixattest::pkix_evidence::{
     check_certificate_key_id, signature_algorithm, signer_identifier,
 };
-use crate::formats::pkixattest_cms::verify::{
+use crate::formats::pkixattest::verify::{
     algorithm_name, certificate_key, check_signature_over, identified_certificate, matching_certificates,
     scv2_issuer_serials, scv2_policies, signing_certificate_v2, supported_digest, Outcome, MAX_SKID_CANDIDATES,
 };
-use crate::formats::pkixattest_cms::{
+use crate::formats::pkixattest::{
     asn1, oids, profile, signed_attrs, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence,
     SignatureStatus, Unverified, VerificationState,
 };

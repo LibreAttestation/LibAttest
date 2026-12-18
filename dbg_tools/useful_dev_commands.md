@@ -27,5 +27,5 @@ cargo test -p attesttool -- --show-output   # the CLI tests
 To check some base64'd output with dumpasn1:
 
 ```
-echo "MCcMCkR1bW15IENvcnAMEUR1bW15IERldmljZSAyMDAwAQEAMAMCAQA=" | base64 -d | dumpasn1 -c../dbg_tools/dumpasn1.cfg - --
+echo "MCcMCkR1bW15IENvcnAMEUR1bW15IERldmljZSAyMDAwAQEAMAMCAQA=" | base64 -d | dumpasn1 -cdbg_tools/dumpasn1_pkixattest.cfg - --
 ```

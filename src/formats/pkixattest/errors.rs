@@ -1,9 +1,9 @@
 use std::fmt;
 use crate::crypto::CryptoError;
-use crate::formats::pkixattest_cms::parser::UnrecognizedItem;
+use crate::formats::pkixattest::parser::UnrecognizedItem;
 
-/// An error from building, signing, encoding or decoding CMS-based PKIX Evidence
-/// (draft-ietf-rats-pkix-key-attestation, `cms` branch).
+/// An error from building, signing, encoding or decoding PKIX Evidence
+/// (draft-ietf-rats-pkix-key-attestation).
 ///
 /// A variant exists only where a caller would act differently on it; the detail is in its payload.
 #[non_exhaustive]

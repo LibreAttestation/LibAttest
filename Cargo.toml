@@ -45,19 +45,19 @@ name = "attest"
 
 [[test]]
 name = "builder_tests"
-path = "src/formats/pkixattest_cms/tests/builder_tests.rs"
+path = "src/formats/pkixattest/tests/builder_tests.rs"
 
 [[test]]
 name = "custom_claim_tests"
-path = "src/formats/pkixattest_cms/tests/custom_claim_tests.rs"
+path = "src/formats/pkixattest/tests/custom_claim_tests.rs"
 
 [[test]]
 name = "sign_verify_tests"
-path = "src/formats/pkixattest_cms/tests/sign_verify_tests.rs"
+path = "src/formats/pkixattest/tests/sign_verify_tests.rs"
 
 [[test]]
 name = "cms_crate_tests"
-path = "src/formats/pkixattest_cms/tests/cms_crate_tests.rs"
+path = "src/formats/pkixattest/tests/cms_crate_tests.rs"
 
 [[test]]
 name = "plainjson_tests"

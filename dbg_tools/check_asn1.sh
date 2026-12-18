@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validates the reference ASN.1 of the pkixattest_cms model with Glint (an ASN.1 checker): `parse` covers X.680
+# Validates the reference ASN.1 of the pkixattest model with Glint (an ASN.1 checker): `parse` covers X.680
 # syntax, `check --deny-warnings` adds the semantic checks of X.680-X.683. Both must exit 0.
 #
 # Glint is cloned at /home/dev/git/TurboLight/glint by default; set GLINT_DIR to use another checkout. Set
@@ -10,7 +10,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-asn="$repo_root/src/formats/pkixattest_cms/pkix_key_attest_2026_self_contained.asn"
+asn="$repo_root/src/formats/pkixattest/pkix_key_attest_2026_self_contained.asn"
 glint_dir="${GLINT_DIR:-/home/dev/git/TurboLight/glint}"
 
 commit="$(git -C "$glint_dir" rev-parse HEAD)"

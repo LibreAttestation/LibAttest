@@ -85,6 +85,18 @@ remove the TODO, and update this plan and `draft-ambiguities.md`. List them with
 Questions 1 (a second `signing-certificate-v2` is rejected), 3 (no note for ESS v1) and 4 (`digestAlgorithms`
 matched by OID) are answered and in the code.
 
+**Decided 2026-12-18:**
+- **RSA-PSS hash when producing follows the modulus size:** below 3072 bits SHA-256, from 3072 to below 4096 SHA-384,
+  4096 and above SHA-512. It applies to LibAttest's RSA signer (in `crypto`, so `pkix-attest` and the CLI follow it
+  too) and to the CMS `digestAlgorithm`, taken from the AK's public key for local and external signers alike.
+- **Verification accepts SHA-256, SHA-384 and SHA-512 for any key size,** in signatures, `message-digest` and SCv2's
+  `hashAlgorithm`.
+- **Input provided through the external signer is never checked** (`add_external_signature`). The hash rule only
+  simplifies the API and the CLI: a custom pairing of key size and hash is a reason to use external signing.
+- **The `asn1` types that `signer_info()` and `evidence()` expose are re-exported,** not the whole module; the
+  re-export carries a `// TODO` asking for manual review.
+- **`bouncycastle-digest` is an accepted runtime dependency** (SHA-1, for RFC 5280 key identifiers).
+
 ### 0.2 Working agreements
 
 - **Ask when the plan is ambiguous or a decision comes up**, rather than choosing silently. Report any choice made where
@@ -514,7 +526,7 @@ This is a summary of the draft text. The draft is normative; this list is a chec
     - **`codecs::cms`.** Generic CMS (RFC 5652) parts that aren't specific to Evidence. The hand-written CMS profile
       model and its rules stay in `formats/pkixattest_cms` (decision 3). For now `codecs::cms` holds:
       - `digest_algorithm_for(ak_spki_der: &[u8]) -> Option<DigestAlgorithm>`: which content digest goes with an AK
-        in a `SignerInfo` (ECDSA P-224/P-256 → SHA-256, P-384 → SHA-384, P-521 → SHA-512; RSA-PSS → SHA-256; ML-DSA →
+        in a `SignerInfo` (ECDSA P-224/P-256 → SHA-256, P-384 → SHA-384, P-521 → SHA-512; RSA-PSS → by modulus size (§0.1); ML-DSA →
         SHA-512, RFC 9882). It takes the AK's SPKI, not a `SigningAlg`, because an external signer (Phase 2.3) has no
         `Signer` to ask, and the digest has to be fixed before its signed attributes can be built. `None` for a key
         type it doesn't know;
@@ -1517,7 +1529,7 @@ Still to do; the Phase 0 and 1 changes are in the code.
 | `src/verifier/mod.rs`, `lenient.rs`, `attestation_results.rs` | `ParsedEvidence::PkixAttestCms`; EK trust setters; report fields for unrecognized items and countersignatures (Phase 6.3, review question 5) |
 | `cli/` | `--format pkix-attest-cms` across `attest`, `verify` and `create-ak`; one signer for CMS; `verify` trust options (`--ak-key` combinable with `--ak-cert` / `--ca-certs`) and EK options (`--ek-key`, `--ek-cert`, `--ek-ca-certs`); new `countersign` command (`countersign_cmd.rs`) (Phase 6.5) |
 | `cli/tests/` | CMS round trips; OpenSSL interop script (Phases 6 and 7) |
-| `Cargo.toml` | `cms = "0.2"` as a dev-dependency (decision 8); `[[test]]` entries for the new integration tests (§4); no new runtime crates |
+| `Cargo.toml` | `cms = "0.2"` as a dev-dependency (decision 8); `[[test]]` entries for the new integration tests (§4); no new runtime crates except `bouncycastle-digest` (§0.1) |
 | `src/formats/mod.rs`, `src/verifier/mod.rs` (`//!` docs) | list the new format and document its `Strictness` option (Phase 6.6) |
 
 ## 10. Draft questions

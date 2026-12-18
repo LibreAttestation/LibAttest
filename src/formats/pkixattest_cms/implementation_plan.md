@@ -35,13 +35,13 @@ libraries, is deferred to a follow-up phase (§5.2); this plan tests each mode w
 
 ## 0. Status and how to resume
 
-Last updated 2026-12-14. This section says where the work stands. Update it at the end of every phase, along with
+Last updated 2026-12-17. This section says where the work stands. Update it at the end of every phase, along with
 anything in the rest of the file that the phase made untrue.
 
 | Phase | State | Commit on `cms` |
 |---|---|---|
 | 0 Clone and scaffold | done | `b2b069b` |
-| 1 CMS ASN.1 model and profile validation | done | `8f85f54`, plus `b2c4783` (review questions as TODOs) |
+| 1 CMS ASN.1 model and profile validation | done | `8f85f54`, plus `b2c4783` (review questions as TODOs) and the review commits through `04e3673` |
 | 2 Generation (signing) | **next; not started** | |
 | 3 Verification | not started | |
 | 4 Countersignatures | not started | |
@@ -50,8 +50,9 @@ anything in the rest of the file that the phase made untrue.
 | 7 Interop and hardening | not started | |
 | 8 Stock key resolver for `pkixattest` | withdrawn: `pkixattest` will be deleted (§0.6) | |
 
-**The work is paused for the maintainer's code review of Phases 0 and 1.** Don't start Phase 2 until the maintainer
-says so. The review may change this plan, so re-read it first.
+**The maintainer's code review of Phases 0 and 1 is complete** (2026-12-17). It produced decision 14, the lessons in
+§0.7, and the changes recorded in §0.4. Phase 2 is next, but don't start it until the maintainer says so. Re-read
+§0.7 first.
 
 **`pkixattest` is frozen** (§0.6): no remaining phase changes it.
 
@@ -189,7 +190,7 @@ then no phase changes it:
 
 ### 0.7 Lessons from review
 
-The maintainer's review after Phase 1 corrected the patterns below. Follow them in every later phase.
+The maintainer's review of Phases 0 and 1 corrected the patterns below. Follow them in every later phase.
 
 **Errors**
 - **One variant per thing the caller would act on differently,** from the caller's point of view, not the
@@ -223,6 +224,36 @@ The maintainer's review after Phase 1 corrected the patterns below. Follow them 
   the ones that catch input early while it is added piece by piece.
 - **Lenient-only code** goes in an inline `#[cfg(feature = "allow_lenient_parsing")] mod lenient { … }` in the file
   it belongs to.
+- **Read the data once; record while validating.** When a later step needs to know what validation saw, collect it in
+  the same pass rather than walking the structure again. `first_unrecognized`, `unrecognized()` and
+  `unused_digest_algorithms` each re-walked the Evidence; now `decode_and_validate_profile` lists each item as it
+  reads it, and everything else reads that list.
+- **No intermediate struct that mirrors the final one.** Build the real type directly (with `pub(super)` fields if a
+  sibling module builds it), rather than a carrier struct and a constructor that copies it across
+  (`ValidatedEvidence` and `PkixEvidence::new` were removed).
+- **No needless copies or re-encodings.** Compare the bytes already in hand rather than decoding and re-encoding them
+  to canonicalise (decoding already enforces DER; `canonical_spki` was removed). Return borrowed data where the
+  source owns it (`Ak::spki_der()` returns a `Cow`). Don't store a copy of bytes another field already holds
+  (`payload_der` has a TODO).
+- **Code that isn't specific to a format goes in a shared module,** not in the format that first needed it: `Ak` and
+  `AkSigner` are in `crypto::ak`, and their docs name no format.
+- **Descriptive lifetime names** that say what is borrowed (`'reg`, `'ak`), not `'a` / `'k`.
+- **Rust API conventions:** getters have no `get_` prefix. Write `std::` paths for now; the `core::` / `alloc::`
+  conversion is Phase 9.
+
+**Security and API shape**
+- **Make the safe path the only one the types allow.** When misuse is the easiest code to write (decoding Evidence and
+  reading its claims without verifying), put the rule in the types, not in the docs (decision 14). For every new
+  public accessor, ask what a hurried caller would write with it.
+- **Report only what a caller can act on.** An item in a report is something a strictness mode decides on. Data that
+  is unsigned and unused is ignored, not listed: extra `digestAlgorithms` entries were dropped from
+  `UnrecognizedItem`.
+
+**Tests**
+- **A test must check something independent of the code under test.** Restating a constant table against itself, or a
+  drift guard between two modules that may diverge, proves nothing. Check against the draft's text or an independent
+  implementation (the `cms` crate, OpenSSL). The OID self-checks, the drift guards and the `ID_CT_PKIX_EVIDENCE` row
+  of `cms_oid_tests` were removed for this reason.
 
 **Codecs and encodings**
 - **Don't hand-write codec logic** that a dependency has; check bc-rust first (PEM is a thin shim over
@@ -244,6 +275,11 @@ The maintainer's review after Phase 1 corrected the patterns below. Follow them 
   caller chooses (`CERT_LIFETIME`, one hour, in tests).
 - **Check `cargo doc` in both configurations.** Public docs must not link to private items.
 - **The maintainer often has uncommitted edits.** Work with them; never revert them.
+- **After a rename or a behaviour change, grep the docs too:** doc comments, module docs and this plan, not just the
+  code. Stale text survived twice in the review (the `lenient` module's note on digest algorithms, and
+  `validate_profile` in this plan).
+- **When the maintainer renames something, finish the rename everywhere** (the `'reg` / `'ak` lifetimes,
+  `decode_and_validate_profile`).
 
 ## 1. What the draft requires
 

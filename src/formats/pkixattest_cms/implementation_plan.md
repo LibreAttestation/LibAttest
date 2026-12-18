@@ -76,15 +76,14 @@ remove the TODO, and update this plan and `draft-ambiguities.md`. List them with
 | 6 | How does the `Verifier` hand out verified claims? Today `Verifier::verify` returns `(bool, VerificationReport)` and no claims, so an application reads them from a separate decode of the same bytes: the risk decision 14 closes, one level up. Suggestion: for CMS Evidence, the `Verifier` returns the `PkixEvidence<'reg, Verified>` (for example in a `VerifiedAttestationData` enum), and the `pkix-attest` path stays as it is until `pkixattest` is deleted. | `verifier/mod.rs` | Phase 6 |
 | 7 | How is unverified Evidence displayed? `EvidenceFormat::to_json` and the CLI's display output render the claims of Evidence that may never have been verified, a way around decision 14. Suggestion: `to_json` puts the claims under a top-level `"verified": false` for `PkixEvidence<'reg, Unverified>`, and `"verified": true` with the report for `PkixEvidence<'reg, Verified>`. Alternative: the unverified JSON leaves the claims out. | `formats/mod.rs`, CLI `verify` | Phase 6 |
 
-**Answered 2026-12-17, not yet in the code** (their TODOs stay until it is):
-- **1:** reject a second `signing-certificate-v2` attribute in every mode, as `InvalidEvidence(SignedAttributeCount)`.
-  RFC 5035 section 3: "A SignerInfo MUST NOT include multiple instances of the SigningCertificateV2 attribute."
+**Answered 2026-12-17, not yet in the code** (its TODO stays until it is):
 - **2:** SCv2 `policies` and `issuerSerial` are reported in new structured fields of the CMS `VerificationReport`.
   They are still not checked. They are raw DER on `SignatureReport`: `scv2_policies: Option<Vec<u8>>`, and
   `scv2_issuer_serials: Vec<(usize, Vec<u8>)>`, each entry's index in SCv2's `certs` and its `issuerSerial`. No new
   ASN.1 types.
-- **3:** no extra note when ESS v1 is used without v2: the unrecognized attribute's OID is enough. No behaviour
-  change; only the TODO is to be removed.
+
+Questions 1 (a second `signing-certificate-v2` is rejected), 3 (no note for ESS v1) and 4 (`digestAlgorithms`
+matched by OID) are answered and in the code.
 
 ### 0.2 Working agreements
 

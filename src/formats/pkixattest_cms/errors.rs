@@ -70,7 +70,8 @@ pub enum EvidenceValidationError {
     SidCertificateNotIncluded,
     /// `SignerInfo.signedAttrs` is absent.
     SignedAttrsAbsent,
-    /// `signedAttrs` has other than exactly one `content-type` or `message-digest` attribute.
+    /// `signedAttrs` has other than exactly one `content-type` or `message-digest` attribute, or more than one
+    /// `signing-certificate-v2`.
     SignedAttributeCount,
     /// A `content-type`, `message-digest` or `signing-certificate-v2` attribute has other than exactly one value.
     AttributeValueCount,

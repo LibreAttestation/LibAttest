@@ -235,7 +235,8 @@ fn check_sid_certificate_included(
 /// > `id-ct-pkixEvidence`; and, exactly one `message-digest` attribute."
 ///
 /// Each of these attributes has one value (RFC 5652 sections 11.1 and 11.2). When `signing-certificate-v2` is
-/// present its value must decode as a `SigningCertificateV2`; its absence is accepted ("SHOULD", not "MUST").
+/// present it must be the only one, and its value must decode as a `SigningCertificateV2`; its absence is accepted
+/// ("SHOULD", not "MUST").
 ///
 /// > "`signedAttrs` MUST NOT contain a `signing-time` attribute as this data is included explicitly within the
 /// > `PkixEvidence.transaction.timestamp`."
@@ -258,13 +259,15 @@ fn check_signed_attributes(signer_info: &asn1::SignerInfo) -> Result<Vec<Unrecog
     let message_digest = single_attribute(&attributes, &oids::ID_MESSAGE_DIGEST)?;
     decode_canonical::<OctetString>(message_digest.as_bytes())?;
 
-    // TODO: (review question 1) Should more than one `signing-certificate-v2` attribute be rejected?
-    //   Today: any number is accepted in every mode, and each one must decode. The draft only says the signed
-    //   attributes "SHOULD contain exactly one".
-    //   But RFC 5035 forbids more than one instance, and the draft says a Verifier "MUST check it according to
-    //   RFC 5035" when it is present.
-    //   Suggestion: reject a second one here as a `SignedAttributeCount`. See also draft-ambiguities.md question 17.
-    for attribute in attributes.iter().filter(|attribute| attribute.attr_type == *oids::ID_AA_SIGNING_CERTIFICATE_V2) {
+    // The draft says there SHOULD be exactly one `signing-certificate-v2` attribute. Its absence is accepted, but not
+    // a second one. RFC 5035 section 3: "A SignerInfo MUST NOT include multiple
+    // instances of the SigningCertificateV2 attribute."
+    let mut signing_certificates =
+        attributes.iter().filter(|attribute| attribute.attr_type == *oids::ID_AA_SIGNING_CERTIFICATE_V2);
+    if let Some(attribute) = signing_certificates.next() {
+        if signing_certificates.next().is_some() {
+            return Err(Invalid::SignedAttributeCount.into());
+        }
         decode_canonical::<asn1::SigningCertificateV2>(one_value(attribute)?.as_bytes())?;
     }
     Ok(attributes
@@ -274,12 +277,6 @@ fn check_signed_attributes(signer_info: &asn1::SignerInfo) -> Result<Vec<Unrecog
         .collect())
 }
 
-// TODO: (review question 3) Should there be a note when the older ESS `signing-certificate` (v1) attribute is used
-//   without `signing-certificate-v2`?
-//   The plan asks for the report to say that v2 is absent in that case.
-//   Today: v1 is an unrecognized signed attribute like any other, so Strict rejects it, and Lenient accepts it and
-//   lists only its OID (1.2.840.113549.1.9.16.2.12). Nothing says that v2 is missing.
-//   Suggestion: add the note to the verification result's `status_msg` in Phase 3, along with review question 2.
 /// The signed attributes that the profile lists: `content-type`, `message-digest` and `signing-certificate-v2`.
 /// `signing-time` is deliberately not one of them: the draft forbids it.
 fn is_recognized_signed_attribute(attr_type: &ObjectIdentifier) -> bool {

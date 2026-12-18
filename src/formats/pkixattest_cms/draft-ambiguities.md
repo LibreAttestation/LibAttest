@@ -203,8 +203,7 @@ attribute MUST include only a single instance of AttributeValue."
 than one.
 
 **LibAttest:** each of the three must have exactly one value (`InvalidEvidence` otherwise). A second
-`signing-certificate-v2` attribute is to be rejected in every mode, following RFC 5035 (decided 2026-12-17; the code
-still accepts it).
+`signing-certificate-v2` attribute is rejected in every mode, following RFC 5035.
 
 ## Editorial
 

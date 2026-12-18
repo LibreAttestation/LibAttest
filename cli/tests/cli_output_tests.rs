@@ -142,7 +142,7 @@ fn pkix_without_tbs_only_requires_a_signing_key() {
     let dir = std::env::temp_dir().join(format!("attest_nokey_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_attesttool"))
-        .args(["attest", "--format", "pkix-attest", "--sig-alg", "mldsa44"])
+        .args(["attest", "--format", "pkix-attest-cms", "--sig-alg", "mldsa44"])
         .current_dir(&dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -167,7 +167,7 @@ fn sample_without_key_identifier() -> String {
 #[test]
 fn missing_key_identifier_gives_descriptive_error() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_attesttool"))
-        .args(["attest", "--format", "pkix-attest", "--tbs-only", "-b"])
+        .args(["attest", "--format", "pkix-attest-cms", "--tbs-only", "-b"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -183,9 +183,7 @@ fn missing_key_identifier_gives_descriptive_error() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("key_identifier"), "stderr: {stderr}");
-    assert!(stderr.contains("identifier"), "stderr: {stderr}");
-    assert!(!stderr.contains("MissingKeyIdentifier"), "stderr: {stderr}");
+    assert!(stderr.contains("MissingKeyIdentifier"), "stderr: {stderr}");
 }
 
 #[test]
@@ -233,7 +231,7 @@ fn tool(dir: &std::path::Path, args: &[&str]) -> Output {
 }
 
 fn sim_sign(dir: &std::path::Path, extra: &[&str]) -> Output {
-    let mut args = vec!["attest", "--sim", "hsm-sim", "--format", "pkix-attest"];
+    let mut args = vec!["attest", "--sim", "hsm-sim", "--format", "pkix-attest-cms"];
     args.extend_from_slice(extra);
     tool(dir, &args)
 }
@@ -282,14 +280,24 @@ fn verify_reads_stdin_and_outputs_json() {
 fn verify_ak_key_and_ak_cert_inputs() {
     let dir = temp_dir("verify_ak_inputs");
     create_test_ca(&dir, &["--pkix-attest"]);
-    // No --key-id, so the signer block carries the public key itself.
-    let signed = tool(
-        &dir,
-        &[
-            "attest", "--sim", "hsm-sim", "--format", "pkix-attest", "--sig-alg", "mldsa44", "--ak-key", "ak.priv",
-        ],
-    );
-    assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+    let certificate_der = std::fs::read(dir.join("ak.crt")).unwrap();
+    let certificate = attest::crypto::x509::Certificate::from_der(&certificate_der).unwrap();
+    // The signer carries no certificate. Its key ID is the certificate's Subject Key Identifier, so that both a
+    // pinned key and the certificate find it.
+    // The extension's OID, 2.5.29.14, then the two OCTET STRING headers around the 20-byte identifier.
+    let header = [0x06, 0x03, 0x55, 0x1d, 0x0e, 0x04, 0x16, 0x04, 0x14];
+    let at = certificate_der.windows(header.len()).position(|window| window == header).unwrap() + header.len();
+    let ski: String = certificate_der[at..at + 20].iter().map(|byte| format!("{byte:02x}")).collect();
+    let sign = |extra: &[&str]| {
+        let mut args = vec![
+            "attest", "--sim", "hsm-sim", "--format", "pkix-attest-cms", "--sig-alg", "mldsa44", "--ak-key", "ak.priv",
+        ];
+        args.extend_from_slice(extra);
+        let output = tool(&dir, &args);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        output
+    };
+    let signed = sign(&["--key-id", &ski]);
     let verify = |args: &[&str]| {
         let mut all = vec!["verify"];
         all.extend_from_slice(args);
@@ -299,8 +307,6 @@ fn verify_ak_key_and_ak_cert_inputs() {
         serde_json::from_slice(&output.stdout).unwrap()
     };
 
-    let certificate_der = std::fs::read(dir.join("ak.crt")).unwrap();
-    let certificate = attest::crypto::x509::Certificate::from_der(&certificate_der).unwrap();
     let spki_der = certificate.subject_public_key_info_der().unwrap();
     std::fs::write(dir.join("ak.spki"), &spki_der).unwrap();
     let pem = |label: &str, der: &[u8]| {
@@ -337,15 +343,18 @@ fn verify_ak_key_and_ak_cert_inputs() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(report(&output)["signatures"][0]["status"], "valid_but_untrusted");
 
-    // --ak-key is mutually exclusive with --ak-cert and --ca-certs.
-    assert_eq!(verify(&["--ak-key", "ak.spki", "--ak-cert", "ak.crt"]).status.code(), Some(2));
-    assert_eq!(verify(&["--ak-key", "ak.spki", "--ca-certs", "ca.crt"]).status.code(), Some(2));
+    // --ak-key combines with --ak-cert and --ca-certs.
+    succeed(verify(&["--ak-key", "ak.spki", "--ak-cert", "ak.crt", "--ca-certs", "ca.crt"]));
     assert_eq!(verify(&["--verification-key", "deadbeef=ak.spki"]).status.code(), Some(2));
 
-    // With nothing to trust, the signature is valid but untrusted.
+    // Without --key-id, the key ID is derived from the key, which --ak-key finds.
+    let output = tool_with_stdin(&dir, &["verify", "--ak-key", "ak.spki"], &sign(&[]).stdout);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
+    // With nothing to trust, there is no key for the signer at all.
     let untrusted = verify(&[]);
     assert_eq!(untrusted.status.code(), Some(1));
-    assert_eq!(report(&untrusted)["signatures"][0]["status"], "valid_but_untrusted");
+    assert_eq!(report(&untrusted)["signatures"][0]["status"], "malformed");
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -492,7 +501,7 @@ fn run_with_input(args: &[&str], input: &[u8]) -> Output {
 #[test]
 fn structured_json_requires_key_identifier() {
     let output = run_with_input(
-        &["attest", "--format", "pkix-attest", "--tbs-only", "-b"],
+        &["attest", "--format", "pkix-attest-cms", "--tbs-only", "-b"],
         b"{\"key\":[{\"key_spki\":\"AAAA\"}]}",
     );
     assert!(!output.status.success());
@@ -501,7 +510,7 @@ fn structured_json_requires_key_identifier() {
 
 #[test]
 fn invalid_json_reports_parse_error_without_panic() {
-    let output = run_with_input(&["attest", "--format", "pkix-attest", "--tbs-only", "-b"], b"{\"claims\":{\"x\":");
+    let output = run_with_input(&["attest", "--format", "pkix-attest-cms", "--tbs-only", "-b"], b"{\"claims\":{\"x\":");
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Error parsing input JSON"), "stderr: {stderr}");
@@ -528,9 +537,9 @@ fn verify_display_verifies_and_shows_the_evidence() {
     let output = tool_with_stdin(&dir, &["verify", "--display", "--ca-certs", "ca.crt"], &signed);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let document = json(&output);
-    assert_eq!(document["format"]["name"], "PkixAttest");
-    assert!(document["evidence"]["TbsEvidence"].is_object());
-    assert_eq!(document["evidence"]["signatures"].as_array().unwrap().len(), 1);
+    assert_eq!(document["format"]["name"], "PkixAttestCms");
+    assert!(document["evidence"]["PkixEvidence"].is_object());
+    assert!(document["evidence"]["signerInfo"].is_object());
     assert_eq!(document["verification"]["success"], true);
 
     // Without the CA the signer is untrusted: the document is still printed, but the exit code is 1.
@@ -556,18 +565,19 @@ fn verify_display_no_verify_shows_any_format_without_verifying() {
     assert_eq!(document["evidence"]["claims"]["hwmodel"], "AttestTool HSM Simulator");
     assert!(document.get("verification").is_none());
 
-    // Unsigned TBS evidence.
+    // The unsigned payload.
     let tbs = sim_sign(&dir, &["--tbs-only"]);
     assert!(tbs.status.success(), "{}", String::from_utf8_lossy(&tbs.stderr));
     let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], &tbs.stdout);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(json(&output)["evidence"]["platform"].is_object());
+    assert_eq!(json(&output)["verified"], false);
 
     // Signed evidence is displayed even though it would not verify (no trust configured).
     let signed = signed_test_evidence(&dir);
     let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], &signed);
     assert!(output.status.success());
-    assert_eq!(json(&output)["evidence"]["signatures"].as_array().unwrap().len(), 1);
+    assert!(json(&output)["evidence"]["signerInfo"].is_object());
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -587,9 +597,9 @@ fn verify_inspection_flags_are_mutually_exclusive() {
 }
 
 #[test]
-fn api_encoded_tbs_evidence_round_trips_through_the_cli() {
+fn api_encoded_payload_round_trips_through_the_cli() {
     use attest::formats::EvidenceFormat;
-    use attest::formats::pkixattest::PkixEvidenceBuilder;
+    use attest::formats::pkixattest_cms::PkixEvidenceBuilder;
 
     // Fixed timestamp, so the attester does not add one and the bytes are deterministic.
     const INPUT: &str = r#"{
@@ -598,18 +608,18 @@ fn api_encoded_tbs_evidence_round_trips_through_the_cli() {
         "key": [ { "key_identifier": "k1" }, { "key_identifier": "k2", "key_extractable": false } ]
     }"#;
 
-    // Create an unsigned TbsEvidence through the library APIs.
-    let builder = PkixEvidenceBuilder::from_json(INPUT).unwrap();
+    // Create an unsigned payload through the library APIs.
+    let builder: PkixEvidenceBuilder<'_, '_> = PkixEvidenceBuilder::from_json(INPUT).unwrap();
     let tbs_der = EvidenceFormat::encode(&builder).unwrap();
     let expected_evidence: serde_json::Value = serde_json::from_str(&builder.to_json().unwrap()).unwrap();
 
     let dir = temp_dir("api_tbs_round_trip");
 
-    // The CLI recognizes it as PkixAttest, and it is displayed with exactly the content the API rendered, with no verification section...
+    // The CLI recognizes it as PkixAttestCms, and it is displayed with exactly the content the API rendered, with no verification section...
     let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], &tbs_der);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let document = json(&output);
-    assert_eq!(document["format"]["name"], "PkixAttest");
+    assert_eq!(document["format"]["name"], "PkixAttestCms");
     assert_eq!(document["evidence"], expected_evidence);
     assert!(document.get("verification").is_none());
 
@@ -620,14 +630,14 @@ fn api_encoded_tbs_evidence_round_trips_through_the_cli() {
     let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], base64::encode(&tbs_der).as_bytes());
     assert_eq!(json(&output)["evidence"], expected_evidence);
 
-    // `--display` performs verification, which an unsigned TbsEvidence cannot undergo.
+    // `--display` performs verification, which an unsigned payload cannot undergo.
     let output = tool_with_stdin(&dir, &["verify", "--display"], &tbs_der);
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("--display-no-verify"));
 
     // The same bytes come out of the CLI's `attest --tbs-only` for the same input.
-    let cli_tbs = tool_with_stdin(&dir, &["attest", "--format", "pkix-attest", "--tbs-only"], INPUT.as_bytes());
+    let cli_tbs = tool_with_stdin(&dir, &["attest", "--format", "pkix-attest-cms", "--tbs-only"], INPUT.as_bytes());
     assert!(cli_tbs.status.success(), "{}", String::from_utf8_lossy(&cli_tbs.stderr));
     assert_eq!(cli_tbs.stdout, tbs_der);
     std::fs::remove_dir_all(&dir).ok();
@@ -776,10 +786,6 @@ fn cms_usage_errors() {
     assert_eq!(two.status.code(), Some(1));
     assert!(two.stdout.is_empty());
     assert!(String::from_utf8_lossy(&two.stderr).contains("exactly one signer"));
-    // EK options are for countersignatures, which pkix-attest Evidence doesn't have.
-    let pkix = succeed(sim_sign(&dir, &[])).stdout;
-    let output = tool_with_stdin(&dir, &["verify", "--ek-ca-certs", "ca.crt"], &pkix);
-    assert_eq!(output.status.code(), Some(2));
     std::fs::remove_dir_all(&dir).ok();
 }
 

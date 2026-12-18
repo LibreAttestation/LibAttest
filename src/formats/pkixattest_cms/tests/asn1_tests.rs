@@ -101,6 +101,58 @@ fn in_profile_evidence_needs_no_opaque_slot_and_re_encodes_exactly() {
     }
 }
 
+#[test]
+fn trailing_data_and_non_canonical_lengths_are_rejected_in_every_mode() {
+    use crate::formats::pkixattest_cms::{EvidenceValidationError, PkixAttestError};
+    let der = signed_evidence(false);
+    let mut trailing = der.clone();
+    trailing.push(0);
+    // The outer length, in the long form with one byte more than it needs.
+    assert_eq!(der[1], 0x82, "a two-byte length");
+    let non_canonical = [&[der[0], 0x83, 0x00][..], &der[2..]].concat();
+    let invalid = PkixAttestError::InvalidEvidence(EvidenceValidationError::InvalidEncoding);
+    for bad in [trailing, non_canonical, der[..der.len() - 1].to_vec()] {
+        assert_eq!(PkixEvidence::from_der(&bad, None, None).unwrap_err(), invalid);
+        #[cfg(feature = "allow_lenient_parsing")]
+        assert_eq!(
+            PkixEvidence::from_der_with(&bad, crate::formats::Strictness::Lenient, None, None).unwrap_err(),
+            invalid
+        );
+    }
+}
+
+#[test]
+fn unrecognized_items_are_shown_with_dotted_oids() {
+    use crate::formats::pkixattest_cms::{PkixAttestError, UnrecognizedItem};
+    let oid = |arcs: &[u32]| Oid::new(arcs).unwrap().to_owned();
+    for (item, text, json) in [
+        (
+            UnrecognizedItem::Element(oid(&[1, 2, 3])),
+            "element 1.2.3",
+            serde_json::json!({"type": "element", "element_type": "1.2.3"}),
+        ),
+        (
+            UnrecognizedItem::Claim { element_type: oid(&[1, 2, 3]), claim_type: oid(&[1, 2, 4]) },
+            "claim 1.2.4 in element 1.2.3",
+            serde_json::json!({"type": "claim", "element_type": "1.2.3", "claim_type": "1.2.4"}),
+        ),
+        (
+            UnrecognizedItem::SignedAttribute(oid(&[1, 2, 5])),
+            "signed attribute 1.2.5",
+            serde_json::json!({"type": "signed_attribute", "oid": "1.2.5"}),
+        ),
+        (
+            UnrecognizedItem::UnsignedAttribute(oid(&[1, 2, 6])),
+            "unsigned attribute 1.2.6",
+            serde_json::json!({"type": "unsigned_attribute", "oid": "1.2.6"}),
+        ),
+    ] {
+        assert_eq!(item.to_string(), text);
+        assert_eq!(serde_json::to_value(&item).unwrap(), json);
+        assert_eq!(PkixAttestError::Unrecognized(item).to_string(), format!("unrecognized {text}"));
+    }
+}
+
 /// In-profile Evidence with one extra unsigned attribute, of a type nobody knows; and that attribute, as reported.
 fn evidence_with_unknown_unsigned_attribute() -> (Vec<u8>, crate::formats::pkixattest_cms::UnrecognizedItem) {
     let unknown = Oid::new(&[1u32, 2, 3, 4]).unwrap().to_owned();

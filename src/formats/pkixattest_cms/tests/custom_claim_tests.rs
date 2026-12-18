@@ -1,8 +1,8 @@
 //! Evidence built with non-builtin registries of element and claim types.
 //!
-//! Cloned from `pkixattest`'s `test_custom_claim_types.rs`, without the verification tests, which come with that
-//! feature. This is an integration test, so it only uses what `attest` exports: it is also the check that the
-//! registry API is complete enough to be used from outside the crate.
+//! Cloned from `pkixattest`'s `test_custom_claim_types.rs`. This is an integration test, so it only uses what
+//! `attest` exports: it is also the check that the registry API is complete enough to be used from outside the
+//! crate.
 
 use attest::crypto::key_resolver::PinnedKeyResolver;
 use attest::crypto::x509::TrustedKeysAndCerts;
@@ -353,4 +353,41 @@ fn a_claim_for_an_unregistered_element_type_fails_only_when_used() {
         .unwrap();
     let mut builder = PkixEvidenceBuilder::new_with_types(None, Some(&claims));
     assert_unknown(builder.add_claim_by_name("orphan".into(), Some(ClaimValue::Bool(true))), "element 1.3.6.1.4.1.99999.3");
+}
+
+#[cfg(feature = "allow_lenient_parsing")]
+#[test]
+fn evidence_with_custom_claims_verifies_through_the_verifier() {
+    use attest::formats::{Strictness, SupportedFormat};
+    use attest::verifier::{SignatureStatus, Verifier};
+
+    let (elements, claims) = from_scratch();
+    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    builder.add_claim_by_name("serial".into(), Some(s("A1-77"))).unwrap();
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)).unwrap();
+    let der = builder.sign().unwrap().to_der().unwrap();
+
+    // A Strict Verifier rejects it, since it doesn't know the custom types.
+    assert!(Verifier::new(der.clone(), Some(SupportedFormat::PkixAttestCms)).is_err());
+
+    let verify = |der: Vec<u8>| {
+        let mut verifier =
+            Verifier::new_with(der, Some(SupportedFormat::PkixAttestCms), Strictness::Lenient).unwrap();
+        verifier.add_ak_key(key.subject_public_key_info_der().unwrap()).unwrap();
+        verifier.verify()
+    };
+
+    // The verifier knows only the built-in types, so to it the claim is unrecognized. That does not stop the
+    // Evidence from verifying.
+    let (passed, report) = verify(der.clone());
+    assert!(passed && report.success, "{report:?}");
+    assert_eq!(report.signatures[0].status, SignatureStatus::Ok);
+
+    // Unrecognized is not unsigned: the claim is covered by the signature, so changing it fails.
+    let at = der.windows(5).position(|window| window == b"A1-77").expect("the claim value is in the DER");
+    let mut tampered = der;
+    tampered[at] ^= 1;
+    let (passed, report) = verify(tampered);
+    assert!(!passed && !report.success);
 }

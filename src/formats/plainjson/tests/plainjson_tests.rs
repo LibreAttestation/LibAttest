@@ -17,3 +17,13 @@ fn encoded_plain_json_is_sniffed_as_plain_json() {
     };
     assert_eq!(sniffed.claims, blob.claims);
 }
+
+#[cfg(feature = "allow_lenient_parsing")]
+#[test]
+fn the_sniffer_recognizes_plain_json() {
+    use attest::formats::format_sniffer::decode_with_sniffer;
+    use attest::formats::AttestationData;
+
+    let blob = br#"{"claims":{"hwmodel":"m"},"signature":null}"#.to_vec();
+    assert!(matches!(decode_with_sniffer(blob), Some(AttestationData::PlainJSON(_))));
+}

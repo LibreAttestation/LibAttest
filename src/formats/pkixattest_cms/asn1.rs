@@ -72,7 +72,6 @@ impl ReportedElement {
 /// ASN.1 `PkixEvidence ::= SEQUENCE { version INTEGER (1), reportedElements SEQUENCE SIZE (1..MAX) OF
 /// ReportedElement }`: the content that the CMS `SignedData` encapsulates.
 ///
-/// It encodes byte-for-byte like `TbsEvidence` of the pre-CMS `pkixattest` module.
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct PkixEvidence {
     pub version: Integer,
@@ -440,51 +439,6 @@ pub(crate) fn validate_claim_der(value_type: &ClaimValueType, value: &Any) -> bo
         ClaimValueType::KeyPurposes => is_canonical_der::<asn1::KeyPurposes>(der),
         ClaimValueType::SubjectPublicKeyInfo => is_canonical_der::<SubjectPublicKeyInfo>(der),
         ClaimValueType::Null => ct::ct_eq_bytes(der, &[0x05, 0x00]),
-    }
-}
-
-/// The payload is byte-for-byte what `pkixattest` calls `TbsEvidence`, so that the same claims
-/// encode identically in both formats.
-#[cfg(test)]
-mod payload_equality_tests {
-    use super::*;
-    use crate::formats::pkixattest::{asn1 as pre_cms, PkixEvidenceBuilder as PreCmsBuilder};
-    use crate::formats::pkixattest_cms::PkixEvidenceBuilder;
-
-    const JSON: &str = r#"{
-        "platform": { "vendor": "Acme", "hwmodel": "eA==", "fipslevel": 2, "cceallevel": "EAL4" },
-        "transaction": { "nonce": "AAEC", "timestamp": 1763726400 },
-        "key": [ { "key_identifier": "a", "key_spki": "MAowBAYCKgMDAgCq", "key_purpose": ["sign", "1.2.3.4"] },
-                 { "key_identifier": "b", "key_device_bound": true } ] }"#;
-
-    #[test]
-    fn one_payload_encodes_identically_in_both_modules() {
-        let ours = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap().to_payload_evidence().unwrap();
-        let theirs = PreCmsBuilder::from_json_with_types(JSON, None, None).unwrap().to_tbs_evidence().unwrap();
-        let der = rasn::der::encode(&ours).unwrap();
-        assert_eq!(der, rasn::der::encode(&theirs).unwrap());
-
-        // Each module decodes the other's encoding and gets the same structure back.
-        let as_theirs: pre_cms::TbsEvidence = rasn::der::decode(&der).unwrap();
-        assert_eq!(as_theirs, theirs);
-        let as_ours: PkixEvidence = rasn::der::decode(&rasn::der::encode(&theirs).unwrap()).unwrap();
-        assert_eq!(as_ours, ours);
-    }
-
-    /// Unrecognized elements and claims travel through both unchanged.
-    #[test]
-    fn unrecognized_content_encodes_identically_too() {
-        let unknown_claim = ReportedClaim::new(
-            ObjectIdentifier::new(vec![1, 3, 6, 1, 4, 1, 99999, 2]).unwrap(),
-            Any::new(vec![0x30, 0x06, 0x02, 0x01, 0x07, 0x04, 0x01, 0x55]),
-        );
-        let unknown_element = ObjectIdentifier::new(vec![1, 3, 6, 1, 4, 1, 99999, 1]).unwrap();
-        let ours = PkixEvidence::new(Integer::from(1), vec![ReportedElement::new(unknown_element, vec![unknown_claim])]);
-        let der = rasn::der::encode(&ours).unwrap();
-        let theirs: pre_cms::TbsEvidence = rasn::der::decode(&der).unwrap();
-        assert_eq!(rasn::der::encode(&theirs).unwrap(), der);
-        assert_eq!(ours.validate(), Ok(()));
-        assert_eq!(theirs.validate(), Ok(()));
     }
 }
 

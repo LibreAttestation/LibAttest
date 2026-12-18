@@ -1,6 +1,8 @@
 use crate::attester::{Attester, Claim, ClaimType, ClaimValue};
-use crate::formats::pkixattest::{PkixAttestError, asn1, oids};
-use crate::formats::{FormatError, SupportedFormat};
+use crate::formats::pkixattest_cms::{
+    asn1, oids, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidenceBuilder,
+};
+use crate::formats::{EvidenceFormat, FormatError, SupportedFormat};
 
 fn string_claim(name: &str, value: ClaimValue) -> Claim {
     Claim {
@@ -21,20 +23,25 @@ fn encode_pkix_claim(claim: Claim) -> Result<Vec<u8>, FormatError> {
     let mut attester = Attester::new();
     attester.no_auto_timestamp();
     attester.add_claim(claim);
-    attester.encode_unsigned(&SupportedFormat::PkixAttest)
+    attester.encode_unsigned(&SupportedFormat::PkixAttestCms)
 }
 
-fn decode_pkix_tbs(result: Result<Vec<u8>, FormatError>) -> asn1::TbsEvidence {
+fn assert_invalid<T: std::fmt::Debug>(result: Result<T, FormatError>, expected: Invalid) {
+    assert_eq!(
+        result.unwrap_err(),
+        FormatError::PkixAttestCmsError(PkixAttestError::InvalidEvidence(expected))
+    );
+}
+
+fn decode_payload(result: Result<Vec<u8>, FormatError>) -> asn1::PkixEvidence {
     let encoded = result.expect("expected valid unsigned PKIX Evidence");
-    let (tbs, remainder) = rasn::der::decode_with_remainder::<asn1::TbsEvidence>(&encoded).unwrap();
+    let (payload, remainder) = rasn::der::decode_with_remainder::<asn1::PkixEvidence>(&encoded).unwrap();
     assert!(remainder.is_empty());
-    tbs
+    payload
 }
 
 #[test]
-fn the_cms_builder_holds_the_structured_input_the_added_claims_and_a_timestamp() {
-    use crate::formats::pkixattest_cms::oids;
-
+fn the_pkix_builder_holds_the_structured_input_the_added_claims_and_a_timestamp() {
     let input = r#"{ "platform": { "vendor": "Acme" }, "key": [ { "key_identifier": "k1" } ] }"#;
     let mut attester = Attester::try_from_json(input.to_string()).unwrap();
     attester.add_claim(string_claim("hwmodel", ClaimValue::Bytes(b"x".to_vec())));
@@ -49,6 +56,14 @@ fn the_cms_builder_holds_the_structured_input_the_added_claims_and_a_timestamp()
     ] {
         assert!(builder.has_claim(claim), "{:?}", **claim);
     }
+}
+
+#[test]
+fn a_timestamp_in_the_structured_input_disables_the_automatic_one() {
+    let input = r#"{ "transaction": { "timestamp": 1763726400 } }"#;
+    let mut attester = Attester::try_from_json(input.to_string()).unwrap();
+    let builder = attester.pkix_cms_builder().unwrap();
+    assert_eq!(builder.to_json().unwrap(), input.replace(' ', ""));
 }
 
 #[test]
@@ -101,11 +116,11 @@ fn plain_json_input_round_trips() {
 
 #[test]
 fn pkix_attester_accepts_known_claim_names() {
-    let tbs = decode_pkix_tbs(encode_pkix_claim(string_claim(
+    let payload = decode_payload(encode_pkix_claim(string_claim(
         "vendor",
         ClaimValue::String("Example vendor".into()),
     )));
-    let platform = tbs
+    let platform = payload
         .reported_elements
         .iter()
         .find(|element| element.element_type == *oids::ID_EVIDENCE_ELEMENT_PLATFORM)
@@ -125,9 +140,9 @@ fn pkix_attester_accepts_dotted_and_explicit_claim_oids() {
             v: value.clone(),
         },
     ] {
-        let tbs = decode_pkix_tbs(encode_pkix_claim(claim));
+        let payload = decode_payload(encode_pkix_claim(claim));
         assert!(
-            tbs.reported_elements
+            payload.reported_elements
                 .iter()
                 .any(|element| element.claims.iter().any(|c| c.claim_type == oid))
         );
@@ -140,27 +155,18 @@ fn pkix_attester_reports_unknown_and_invalid_claims() {
         assert!(
             matches!(
                 encode_pkix_claim(string_claim(name, ClaimValue::Null)),
-                Err(FormatError::PkixAttestError(PkixAttestError::ClaimTypeUnknown(message)))
-                    if message.contains("claim type is not known")
+                Err(FormatError::PkixAttestCmsError(PkixAttestError::UnregisteredType(what))) if what.contains(name)
             ),
             "{name}"
         );
     }
-    assert!(matches!(
-        encode_pkix_claim(string_claim("vendor", ClaimValue::Bool(true))),
-        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
-            if message.contains("claim value is not valid")
-    ));
+    assert_invalid(encode_pkix_claim(string_claim("vendor", ClaimValue::Bool(true))), Invalid::InvalidClaimValue);
 }
 
 #[test]
-fn pkix_attester_propagates_tbs_validation_errors() {
+fn pkix_attester_propagates_payload_validation_errors() {
     let result = encode_pkix_claim(string_claim("key_expiry", ClaimValue::Time(1_700_000_000)));
-    assert!(matches!(
-        result,
-        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
-            if message.contains("key_identifier")
-    ));
+    assert_invalid(result, Invalid::MissingKeyIdentifier);
 }
 
 #[test]
@@ -176,11 +182,7 @@ fn pkix_attester_preserves_builder_duplicate_checks() {
             v: ClaimValue::String("Example vendor".into()),
         });
     }
-    assert!(matches!(
-        attester.encode_unsigned(&SupportedFormat::PkixAttest),
-        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
-            if message.contains("duplicates are not allowed")
-    ));
+    assert_invalid(attester.encode_unsigned(&SupportedFormat::PkixAttestCms), Invalid::DuplicateClaim);
 }
 
 #[test]
@@ -188,18 +190,18 @@ fn pkix_attester_layers_added_claims_onto_explicit_elements() {
     let mut attester = Attester::try_from_json(r#"{ "platform": { "vendor": "Example vendor" } }"#.to_string()).unwrap();
     attester.no_auto_timestamp();
     attester.add_claim(string_claim("hwmodel", ClaimValue::String("model-1".into())));
-    let tbs = decode_pkix_tbs(attester.encode_unsigned(&SupportedFormat::PkixAttest));
-    assert_eq!(tbs.reported_elements.len(), 1);
-    assert_eq!(tbs.reported_elements[0].claims.len(), 2);
+    let payload = decode_payload(attester.encode_unsigned(&SupportedFormat::PkixAttestCms));
+    assert_eq!(payload.reported_elements.len(), 1);
+    assert_eq!(payload.reported_elements[0].claims.len(), 2);
 }
 
 #[test]
 fn pkix_attester_rejects_empty_explicit_elements() {
-    assert!(matches!(
-        Attester::try_from_json(r#"{ "platform": {} }"#.to_string()),
-        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
-            if message.contains("at least one claim")
-    ));
+    let result = Attester::try_from_json(r#"{ "platform": {} }"#.to_string()).map(|_| ());
+    assert_eq!(
+        result,
+        Err(FormatError::PkixAttestCmsError(PkixAttestError::InvalidEvidence(Invalid::EmptyElement)))
+    );
 }
 
 #[test]
@@ -210,8 +212,8 @@ fn explicit_pkix_elements_cannot_be_encoded_as_plain_json() {
 
 #[test]
 fn pkix_attester_maps_the_iat_alias_to_the_transaction_timestamp() {
-    let tbs = decode_pkix_tbs(encode_pkix_claim(string_claim("iat", ClaimValue::Time(1_700_000_000))));
-    assert!(tbs.reported_elements.iter().any(|element| {
+    let payload = decode_payload(encode_pkix_claim(string_claim("iat", ClaimValue::Time(1_700_000_000))));
+    assert!(payload.reported_elements.iter().any(|element| {
         element.element_type == *oids::ID_EVIDENCE_ELEMENT_TRANSACTION
             && element
                 .claims
@@ -221,12 +223,11 @@ fn pkix_attester_maps_the_iat_alias_to_the_transaction_timestamp() {
 }
 
 #[test]
-fn unsigned_cms_output_is_the_cms_payload() {
+fn unsigned_pkix_output_is_the_payload() {
     let mut attester = Attester::new();
     attester.no_auto_timestamp();
     attester.add_claim(string_claim("vendor", ClaimValue::String("Example".into())));
     let der = attester.encode_unsigned(&SupportedFormat::PkixAttestCms).unwrap();
-    use crate::formats::EvidenceFormat;
-    let builder = crate::formats::pkixattest_cms::PkixEvidenceBuilder::decode(&der).unwrap();
+    let builder = PkixEvidenceBuilder::decode(&der).unwrap();
     assert_eq!(builder.elements().len(), 1);
 }

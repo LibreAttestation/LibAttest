@@ -14,12 +14,6 @@
 #
 # RSA-3072 and RSA-4096 key generation takes minutes in a debug build; those round trips run only
 # with ATTESTTOOL_SLOW_TESTS=1.
-#
-# Round trips that are known not to work yet run only with ATTESTTOOL_KNOWN_GAPS=1: today, a signer
-# identified only by a key ID (`attest --key-id`) is not matched against `verify --ak-key` or
-# `--ak-cert` (the Rust test `verify_resolves_keyid_only_signers_with_ak_key_and_ak_cert` is ignored
-# for the same reason). They are written as the round trips they should be, so that when the feature
-# lands they are switched on by deleting the `if` that gates them.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -46,16 +40,16 @@ verify_sample_round_trip() {
         "$ATTESTTOOL" verify --ca-certs "$dir/ca.crt" -i "$TMP/$name.der"
 }
 
-# `export_signer_spki EVIDENCE OUT` writes, as DER, the public key of an Evidence whose signer is
-# identified by a bare public key. This is test setup, not an assertion: a key to pin with --ak-key
-# has to come from somewhere, and the Evidence is the only place that has it. It reads the field the
-# draft names `subjectPublicKeyInfo` from the displayed Evidence.
-export_signer_spki() {
-    local b64
-    b64=$("$ATTESTTOOL" verify --display-no-verify -i "$1" \
-        | sed -n 's/.*"subjectPublicKeyInfo": *"\([^"]*\)".*/\1/p' | head -n 1)
-    [ -n "$b64" ] || fail "could not read the signer's public key from $1"
-    printf '%s' "$b64" | base64 -d >"$2"
+# `export_ak_spki CA_DIR OUT` writes, as DER, the public key of CA_DIR's AK. This is test setup, not an
+# assertion: a key to pin with --ak-key, taken from the AK certificate with openssl.
+export_ak_spki() {
+    openssl x509 -inform DER -in "$1/ak.crt" -noout -pubkey | sed '/-----/d' | base64 -d >"$2"
+    [ -s "$2" ] || fail "could not read the public key from $1/ak.crt"
+}
+
+# `ak_ski CA_DIR` prints, in hex, the Subject Key Identifier of CA_DIR's AK certificate.
+ak_ski() {
+    openssl x509 -inform DER -in "$1/ak.crt" -noout -ext subjectKeyIdentifier | sed -n 2p | tr -d ' :'
 }
 
 # `round_trip SIG_ALG` runs the round trip of every sample claims file for one AK algorithm.
@@ -177,7 +171,7 @@ test_tampered_signature_does_not_verify() {
     local size
     make_test_ca "$TMP/ca" --sig-alg p256
     # Without intermediates, the Evidence ends in the signature value.
-    "$ATTESTTOOL" attest --format pkix-attest --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
+    "$ATTESTTOOL" attest --format pkix-attest-cms --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
         --ak-key "$TMP/ca/ak.priv" --ak-cert-file "$TMP/ca/ak.crt" >"$TMP/evidence.der"
     expect_exit 0 "untampered Evidence verifies" \
         "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/evidence.der"
@@ -230,111 +224,87 @@ test_verification_time_outside_validity_fails() {
         "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/evidence.der" --at-time 11/14/2026
 }
 
-test_multiple_signers_round_trip() {
-    make_test_ca "$TMP/a" --sig-alg mldsa44
-    make_test_ca "$TMP/b" --sig-alg p384
-    "$ATTESTTOOL" attest --format pkix-attest --in-file "$SAMPLE_CLAIMS/pkixattest/multi_key_attestation.json" \
-        --signer --ak-key "$TMP/a/ak.priv" --ak-cert-file "$TMP/a/ak.crt" --cert-chain-file "$TMP/a/ca.crt" \
-        --signer --ak-key "$TMP/b/ak.priv" --ak-cert-file "$TMP/b/ak.crt" --cert-chain-file "$TMP/b/ca.crt" \
-        >"$TMP/evidence.der"
-
-    expect_exit 0 "both signers must verify" \
-        "$ATTESTTOOL" verify --ca-certs "$TMP/a/ca.crt" --ca-certs "$TMP/b/ca.crt" -i "$TMP/evidence.der"
-
-    # Every signature must pass, so trusting only one of the two CAs fails the Evidence, whichever one.
-    expect_exit 1 "a signer whose CA is not trusted fails the Evidence (signer b)" \
-        "$ATTESTTOOL" verify --ca-certs "$TMP/a/ca.crt" -i "$TMP/evidence.der"
-    expect_exit 1 "a signer whose CA is not trusted fails the Evidence (signer a)" \
-        "$ATTESTTOOL" verify --ca-certs "$TMP/b/ca.crt" -i "$TMP/evidence.der"
+# `attest_uncertified CA_DIR OUT [OPTION...]` writes Evidence signed with CA_DIR/ak.priv that carries no
+# certificate: its signer is identified by a key ID alone.
+attest_uncertified() {
+    local dir=$1 out=$2
+    shift 2
+    "$ATTESTTOOL" attest --format pkix-attest-cms --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
+        --ak-key "$dir/ak.priv" --sig-alg mldsa44 "$@" >"$out" 2>"$LAST_STDERR" \
+        || fail "attesting without a certificate failed: $(cat "$LAST_STDERR")"
 }
 
-# A signer identified by a bare public key carried in the Evidence is trusted only when its key is
-# pinned (--ak-key) or its certificate is supplied (--ak-cert) and chains to a trust anchor.
-test_bare_key_signer_round_trip() {
+# A signer without a certificate is trusted only when its key is pinned (--ak-key) or its certificate is
+# supplied (--ak-cert) and chains to a trust anchor. By default the key ID is derived from the key.
+test_uncertified_signer_round_trip() {
+    command -v openssl >/dev/null || { echo "skipped: no openssl" >&2; return 0; }
     make_test_ca "$TMP/ca"
     make_test_ca "$TMP/other"
-    "$ATTESTTOOL" attest --format pkix-attest --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
-        --ak-key "$TMP/ca/ak.priv" --sig-alg mldsa44 >"$TMP/spki.der"
-    export_signer_spki "$TMP/spki.der" "$TMP/ak.spki"
+    attest_uncertified "$TMP/ca" "$TMP/bare.der"
+    export_ak_spki "$TMP/ca" "$TMP/ak.spki"
 
-    expect_exit 1 "a bare public key is not trusted on its own" \
-        "$ATTESTTOOL" verify -i "$TMP/spki.der"
-    expect_exit 0 "a bare-key signer verifies with its pinned --ak-key" \
-        "$ATTESTTOOL" verify --ak-key "$TMP/ak.spki" -i "$TMP/spki.der"
+    expect_exit 1 "an uncertified signer is not trusted on its own" \
+        "$ATTESTTOOL" verify -i "$TMP/bare.der"
+    expect_exit 0 "an uncertified signer verifies with its pinned --ak-key" \
+        "$ATTESTTOOL" verify --ak-key "$TMP/ak.spki" -i "$TMP/bare.der"
     { echo "-----BEGIN PUBLIC KEY-----"; base64 -w 64 "$TMP/ak.spki"; echo "-----END PUBLIC KEY-----"; } \
         >"$TMP/ak.pub.pem"
-    expect_exit 0 "a bare-key signer verifies with a PEM --ak-key" \
-        "$ATTESTTOOL" verify --ak-key "$TMP/ak.pub.pem" -i "$TMP/spki.der"
+    expect_exit 0 "an uncertified signer verifies with a PEM --ak-key" \
+        "$ATTESTTOOL" verify --ak-key "$TMP/ak.pub.pem" -i "$TMP/bare.der"
     expect_exit 2 "--ak-key does not accept a certificate" \
-        "$ATTESTTOOL" verify --ak-key "$TMP/ca/ak.crt" -i "$TMP/spki.der"
+        "$ATTESTTOOL" verify --ak-key "$TMP/ca/ak.crt" -i "$TMP/bare.der"
+    expect_exit 0 "--ak-key combines with --ak-cert and --ca-certs" \
+        "$ATTESTTOOL" verify --ak-key "$TMP/ak.spki" --ak-cert "$TMP/ca/ak.crt" --ca-certs "$TMP/ca/ca.crt" \
+        -i "$TMP/bare.der"
 
-    # A different key pinned: the signature does not verify under it.
-    "$ATTESTTOOL" attest --format pkix-attest --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
-        --ak-key "$TMP/other/ak.priv" --sig-alg mldsa44 >"$TMP/other-spki.der"
-    export_signer_spki "$TMP/other-spki.der" "$TMP/other.spki"
-    expect_exit 1 "a bare-key signer does not verify against a different pinned key" \
-        "$ATTESTTOOL" verify --ak-key "$TMP/other.spki" -i "$TMP/spki.der"
+    export_ak_spki "$TMP/other" "$TMP/other.spki"
+    expect_exit 1 "an uncertified signer does not verify against a different pinned key" \
+        "$ATTESTTOOL" verify --ak-key "$TMP/other.spki" -i "$TMP/bare.der"
 
-    expect_exit 0 "a bare-key signer verifies with its --ak-cert and CA" \
-        "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" --ca-certs "$TMP/ca/ca.crt" -i "$TMP/spki.der"
-    expect_exit 1 "an --ak-cert without CA certificates is untrusted" \
-        "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" -i "$TMP/spki.der"
-
-    expect_exit 2 "--ak-key conflicts with --ak-cert" \
-        "$ATTESTTOOL" verify --ak-key "$TMP/ak.spki" --ak-cert "$TMP/ca/ak.crt" -i "$TMP/spki.der"
-    expect_exit 2 "--ak-key conflicts with --ca-certs" \
-        "$ATTESTTOOL" verify --ak-key "$TMP/ak.spki" --ca-certs "$TMP/ca/ca.crt" -i "$TMP/spki.der"
     expect_exit 2 "--verification-key no longer exists" \
-        "$ATTESTTOOL" verify --verification-key deadbeef="$TMP/ak.spki" -i "$TMP/spki.der"
+        "$ATTESTTOOL" verify --verification-key deadbeef="$TMP/ak.spki" -i "$TMP/bare.der"
 }
 
 # A signer identified only by a key ID cannot be verified without something that says which key it
-# is. These hold today; the cases where the key or certificate is supplied are in
-# test_key_id_only_signer_round_trip below.
+# is. `verify` finds a pinned key only by a key ID derived from it, and a certificate only by its
+# Subject Key Identifier.
 test_key_id_only_signer_fails_without_a_matching_key() {
+    command -v openssl >/dev/null || { echo "skipped: no openssl" >&2; return 0; }
     make_test_ca "$TMP/ca"
     make_test_ca "$TMP/other"
-    "$ATTESTTOOL" attest --format pkix-attest --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
-        --ak-key "$TMP/ca/ak.priv" --sig-alg mldsa44 --key-id DEADBEEF >"$TMP/keyid.der"
+    attest_uncertified "$TMP/ca" "$TMP/keyid.der" --key-id DEADBEEF
+    export_ak_spki "$TMP/ca" "$TMP/ak.spki"
     expect_exit 1 "a keyId-only signer without an AK key or certificate cannot be verified" \
         "$ATTESTTOOL" verify -i "$TMP/keyid.der"
+    expect_exit 1 "a key ID that is not derived from the key does not find the pinned --ak-key" \
+        "$ATTESTTOOL" verify --ak-key "$TMP/ak.spki" -i "$TMP/keyid.der"
     expect_exit 1 "a keyId-only signer does not verify with a different AK certificate" \
         "$ATTESTTOOL" verify --ak-cert "$TMP/other/ak.crt" --ca-certs "$TMP/other/ca.crt" -i "$TMP/keyid.der"
 }
 
-if [ "${ATTESTTOOL_KNOWN_GAPS:-0}" = 1 ]; then
-    # What `attest --key-id` produces should round-trip through the key or certificate that `verify`
-    # is given for it. Today `verify` does not match a keyId-only signer against either.
-    test_key_id_only_signer_round_trip() {
-        make_test_ca "$TMP/ca"
-        "$ATTESTTOOL" attest --format pkix-attest --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
-            --ak-key "$TMP/ca/ak.priv" --sig-alg mldsa44 >"$TMP/spki.der"
-        export_signer_spki "$TMP/spki.der" "$TMP/ak.spki"
-        "$ATTESTTOOL" attest --format pkix-attest --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
-            --ak-key "$TMP/ca/ak.priv" --sig-alg mldsa44 --key-id DEADBEEF >"$TMP/keyid.der"
+# With the AK certificate's Subject Key Identifier as its key ID, the signer is found by the certificate
+# as well as by the key.
+test_key_id_only_signer_round_trip() {
+    command -v openssl >/dev/null || { echo "skipped: no openssl" >&2; return 0; }
+    make_test_ca "$TMP/ca"
+    make_test_ca "$TMP/other"
+    attest_uncertified "$TMP/ca" "$TMP/keyid.der" --key-id "$(ak_ski "$TMP/ca")"
+    export_ak_spki "$TMP/ca" "$TMP/ak.spki"
 
-        expect_exit 0 "a keyId-only signer verifies with its pinned --ak-key" \
-            "$ATTESTTOOL" verify --ak-key "$TMP/ak.spki" -i "$TMP/keyid.der"
-        { echo "-----BEGIN PUBLIC KEY-----"; base64 -w 64 "$TMP/ak.spki"; echo "-----END PUBLIC KEY-----"; } \
-            >"$TMP/ak.pub.pem"
-        expect_exit 0 "a keyId-only signer verifies with a PEM --ak-key" \
-            "$ATTESTTOOL" verify --ak-key "$TMP/ak.pub.pem" -i "$TMP/keyid.der"
-
-        expect_exit 0 "a keyId-only signer verifies with its DER --ak-cert and CA" \
-            "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" --ca-certs "$TMP/ca/ca.crt" -i "$TMP/keyid.der"
-        { echo "-----BEGIN CERTIFICATE-----"; base64 -w 64 "$TMP/ca/ak.crt"; echo "-----END CERTIFICATE-----"; } \
-            >"$TMP/ak.crt.pem"
-        expect_exit 0 "a keyId-only signer verifies with its PEM --ak-cert and CA" \
-            "$ATTESTTOOL" verify --ak-cert "$TMP/ak.crt.pem" --ca-certs "$TMP/ca/ca.crt" -i "$TMP/keyid.der"
-        expect_exit 1 "an --ak-cert without CA certificates is untrusted" \
-            "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" -i "$TMP/keyid.der"
-
-        # Control for the trust decision: the same Evidence and --ak-cert, with another root.
-        make_test_ca "$TMP/other"
-        expect_exit 1 "a correctly signed keyId-only signer whose --ak-cert does not chain to the root fails" \
-            "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" --ca-certs "$TMP/other/ca.crt" -i "$TMP/keyid.der"
-    }
-fi
+    expect_exit 0 "a keyId-only signer verifies with its pinned --ak-key" \
+        "$ATTESTTOOL" verify --ak-key "$TMP/ak.spki" -i "$TMP/keyid.der"
+    expect_exit 0 "a keyId-only signer verifies with its DER --ak-cert and CA" \
+        "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" --ca-certs "$TMP/ca/ca.crt" -i "$TMP/keyid.der"
+    { echo "-----BEGIN CERTIFICATE-----"; base64 -w 64 "$TMP/ca/ak.crt"; echo "-----END CERTIFICATE-----"; } \
+        >"$TMP/ak.crt.pem"
+    expect_exit 0 "a keyId-only signer verifies with its PEM --ak-cert and CA" \
+        "$ATTESTTOOL" verify --ak-cert "$TMP/ak.crt.pem" --ca-certs "$TMP/ca/ca.crt" -i "$TMP/keyid.der"
+    expect_exit 1 "an --ak-cert without CA certificates is untrusted" \
+        "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" -i "$TMP/keyid.der"
+    # Control for the trust decision: the same Evidence and --ak-cert, with another root.
+    expect_exit 1 "a correctly signed keyId-only signer whose --ak-cert does not chain to the root fails" \
+        "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" --ca-certs "$TMP/other/ca.crt" -i "$TMP/keyid.der"
+}
 
 # A correctly signed Evidence whose signer does not chain to the given root CA must fail on trust, not
 # because of its signature. Both are exit 1, so this is shown with controls: the same Evidence
@@ -350,26 +320,17 @@ test_correctly_signed_but_not_chained_to_ca() {
     expect_exit 1 "a correctly signed AK certificate that does not chain to the root fails" \
         "$ATTESTTOOL" verify --ca-certs "$TMP/other/ca.crt" -i "$TMP/cert.der"
 
-    # Signer identified by a bare public key carried in the Evidence. A bare key has no certificate,
-    # so it cannot chain to any root, including the CA that issued its certificate; it is trusted
-    # only when pinned, which is also the control that its signature is good.
-    "$ATTESTTOOL" attest --format pkix-attest --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
-        --ak-key "$TMP/ca/ak.priv" --sig-alg mldsa44 >"$TMP/spki.der"
-    export_signer_spki "$TMP/spki.der" "$TMP/ak.spki"
-    expect_exit 0 "control: the bare-key signer verifies when its key is pinned" \
-        "$ATTESTTOOL" verify --ak-key "$TMP/ak.spki" -i "$TMP/spki.der"
+    # A signer with no certificate cannot chain to any root, including the CA that issued a certificate
+    # for its key; it is trusted only when pinned, which is also the control that its signature is good.
+    command -v openssl >/dev/null || { echo "skipped: no openssl" >&2; return 0; }
+    attest_uncertified "$TMP/ca" "$TMP/bare.der"
+    export_ak_spki "$TMP/ca" "$TMP/ak.spki"
+    expect_exit 0 "control: the uncertified signer verifies when its key is pinned" \
+        "$ATTESTTOOL" verify --ak-key "$TMP/ak.spki" -i "$TMP/bare.der"
     for root in other ca; do
-        expect_exit 1 "a correctly signed bare key does not chain to the $root root" \
-            "$ATTESTTOOL" verify --ca-certs "$TMP/$root/ca.crt" -i "$TMP/spki.der"
+        expect_exit 1 "a correctly signed uncertified signer does not chain to the $root root" \
+            "$ATTESTTOOL" verify --ca-certs "$TMP/$root/ca.crt" -i "$TMP/bare.der"
     done
-
-    # The bare-key signer with the AK certificate given out of band (--ak-cert): the certificate is
-    # path-validated, so a correctly signed Evidence still fails when the AK certificate does not
-    # chain to the given root. (The keyId-only version is in test_key_id_only_signer_round_trip.)
-    expect_exit 0 "control: the bare-key signer with --ak-cert verifies against its own root" \
-        "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" --ca-certs "$TMP/ca/ca.crt" -i "$TMP/spki.der"
-    expect_exit 1 "a correctly signed bare-key signer whose --ak-cert does not chain to the root fails" \
-        "$ATTESTTOOL" verify --ak-cert "$TMP/ca/ak.crt" --ca-certs "$TMP/other/ca.crt" -i "$TMP/spki.der"
 }
 
 test_malformed_evidence_is_an_input_error() {
@@ -386,9 +347,9 @@ test_malformed_evidence_is_an_input_error() {
     expect_exit 2 "trailing data after the Evidence is an input error" \
         "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/trailing.der"
 
-    "$ATTESTTOOL" attest --format pkix-attest --tbs-only --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
+    "$ATTESTTOOL" attest --format pkix-attest-cms --tbs-only --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
         >"$TMP/tbs.der"
-    expect_exit 2 "an unsigned TbsEvidence is not Evidence" \
+    expect_exit 2 "an unsigned payload is not Evidence" \
         "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/tbs.der"
 
     expect_exit 2 "an unknown flag is a usage error" "$ATTESTTOOL" verify --no-such-flag

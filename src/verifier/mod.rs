@@ -44,9 +44,8 @@
 //!                                           Result
 //! ~~~
 //!
-//! [`Verifier`] currently supports PKIX Evidence only, in the draft's CMS envelope
-//! ([`SupportedFormat::PkixAttestCms`], see [`crate::formats::pkixattest_cms`]) and in its earlier one
-//! ([`SupportedFormat::PkixAttest`]). It checks canonical DER structure, signatures, signer identity, AK certificate
+//! [`Verifier`] currently supports PKIX Evidence only ([`SupportedFormat::PkixAttestCms`], see
+//! [`crate::formats::pkixattest_cms`]). It checks canonical DER structure, signatures, signer identity, AK certificate
 //! key usage and EKU, and certification paths. It does not evaluate nonces or appraise claims, and does not check
 //! revocation (CRL or OCSP).
 //!
@@ -62,13 +61,13 @@
 //!
 //! ## Claims
 //!
-//! [`Verifier::verify`] says whether the Evidence passes. To act on the claims of CMS Evidence, use
+//! [`Verifier::verify`] says whether the Evidence passes. To act on its claims, use
 //! [`Verifier::verify_with_data`] instead, which hands out the Evidence that was verified. Don't decode the input a
 //! second time to read its claims.
 //!
 //! ## Countersignatures
 //!
-//! CMS Evidence may be countersigned, for example by an Endorser, with an EK. Countersignatures are listed in the
+//! Evidence may be countersigned, for example by an Endorser, with an EK. Countersignatures are listed in the
 //! report, and verified once any EK trust is configured with [`Verifier::add_ek_key`],
 //! [`Verifier::add_ek_certificates`] or [`Verifier::add_ek_trust_anchors`]. **They never affect whether the Evidence
 //! passes**: which ones are required is the caller's policy. EK trust and AK trust never stand in for each other.
@@ -76,13 +75,11 @@
 pub mod attestation_results;
 #[cfg(feature = "allow_lenient_parsing")]
 mod lenient;
-mod pkixattest_conversion;
 
 use std::fmt;
 
 use crate::crypto::{CryptoError, PublicKey};
 use crate::formats::{EvidenceFormat, FormatError, SupportedFormat};
-use crate::formats::pkixattest::SignedPkixEvidence;
 use crate::formats::pkixattest_cms::{EkTrust, PkixEvidence, Unverified, Verified};
 pub use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
 use bouncycastle_utils::ct;
@@ -126,13 +123,7 @@ impl fmt::Display for VerifierError {
 
 impl std::error::Error for VerifierError {}
 
-enum ParsedEvidence {
-    PkixAttest(SignedPkixEvidence<'static>),
-    PkixAttestCms(PkixEvidence<'static, Unverified>),
-}
-
-/// Evidence that passed verification, as [`Verifier::verify_with_data`] hands it out. Only CMS Evidence has this
-/// form.
+/// Evidence that passed verification, as [`Verifier::verify_with_data`] hands it out.
 #[non_exhaustive]
 #[derive(Debug, Clone)]
 pub enum VerifiedAttestationData {
@@ -142,7 +133,7 @@ pub enum VerifiedAttestationData {
 }
 
 pub struct Verifier {
-    evidence: ParsedEvidence,
+    evidence: PkixEvidence<'static, Unverified>,
     ak_keys: Vec<SubjectPublicKey>,
     ak_certificates: Vec<Certificate>,
     trust_anchors: Vec<Certificate>,
@@ -155,8 +146,8 @@ pub struct Verifier {
 
 impl Verifier {
     /// Parse one signed PKIX Evidence value, DER or PEM (input that decodes as PEM is PEM). This is
-    /// Strict: an element or claim that the built-in registries do not recognize is an error, and so, in CMS
-    /// Evidence, is an attribute that the draft's profile does not list.
+    /// Strict: an element or claim that the built-in registries do not recognize is an error, and so is an attribute
+    /// that the draft's profile does not list.
     ///
     /// With no format provided, what happens depends on the `allow_lenient_parsing` feature. With it, the format
     /// is sniffed from `bytes`, and then decoded Strict. Without it there is no sniffer, and the result is
@@ -164,20 +155,15 @@ impl Verifier {
     /// because the format sniffer is a lenient parser.
     pub fn new(bytes: Vec<u8>, format: Option<SupportedFormat>) -> Result<Self, VerifierError> {
         let format = resolve_format(&bytes, format)?;
-        let parsed = match format {
+        let evidence = match format {
             SupportedFormat::PlainJSON => return Err(VerifierError::UnsupportedFormat),
-            SupportedFormat::PkixAttest => {
-                ParsedEvidence::PkixAttest(SignedPkixEvidence::decode(&bytes).map_err(VerifierError::Decode)?)
-            }
-            SupportedFormat::PkixAttestCms => {
-                ParsedEvidence::PkixAttestCms(PkixEvidence::decode(&bytes).map_err(VerifierError::Decode)?)
-            }
+            SupportedFormat::PkixAttestCms => PkixEvidence::decode(&bytes).map_err(VerifierError::Decode)?,
         };
-        Ok(Self::from_evidence(parsed))
+        Ok(Self::from_evidence(evidence))
     }
 
     /// A Verifier for decoded Evidence, with no trust configured.
-    fn from_evidence(evidence: ParsedEvidence) -> Self {
+    fn from_evidence(evidence: PkixEvidence<'static, Unverified>) -> Self {
         Self {
             evidence,
             ak_keys: Vec::new(),
@@ -193,8 +179,8 @@ impl Verifier {
 
     /// Pins a bare AK public key (DER SubjectPublicKeyInfo or PEM `PUBLIC KEY`; certificates are
     /// rejected). A signer using this key is trusted without path validation, whether the Evidence
-    /// identifies it by keyId, by SPKI or by a certificate for the key (whose KU/EKU are still
-    /// checked). CMS Evidence identifies an uncertified signer by a key ID alone, which a pinned key
+    /// identifies it by a key ID or by a certificate for the key (whose KU/EKU are still
+    /// checked). Evidence identifies an uncertified signer by a key ID alone, which a pinned key
     /// matches when the ID is derived from it (see [`PkixEvidence::verify`]); for another key ID, use
     /// [`Self::set_key_id_resolver`].
     pub fn add_ak_key(&mut self, key: Vec<u8>) -> Result<(), VerifierError> {
@@ -205,7 +191,7 @@ impl Verifier {
     /// untrusted unless it chains to a certificate added with [`Self::add_trust_anchors`]. That
     /// includes a self-signed one, which is trusted only if it is itself added there.
     /// Not necessary for verifying Evidence that carries AK certificates in the Evidence. For when one of them takes
-    /// the place of an included certificate in CMS Evidence, see [`PkixEvidence::verify`].
+    /// the place of an included certificate, see [`PkixEvidence::verify`].
     pub fn add_ak_certificates(&mut self, certificates: Vec<Certificate>) {
         add_distinct(&mut self.ak_certificates, certificates);
     }
@@ -218,7 +204,7 @@ impl Verifier {
     }
 
     /// Pins a bare EK public key (DER SubjectPublicKeyInfo or PEM `PUBLIC KEY`; certificates are rejected), for
-    /// countersignatures on CMS Evidence. A countersigner using it is trusted without path validation; see
+    /// countersignatures. A countersigner using it is trusted without path validation; see
     /// [`EkTrust::ek_keys`].
     ///
     /// Any EK setting makes [`Self::verify`] check countersignatures rather than only list them.
@@ -238,7 +224,7 @@ impl Verifier {
     }
 
     /// Installs a [`KeyIdResolver`] used for signers identified only by a key ID. Without one, such a
-    /// signer is reported as malformed, unless, in CMS Evidence, a key pinned with [`Self::add_ak_key`]
+    /// signer is reported as malformed, unless a key pinned with [`Self::add_ak_key`]
     /// is there to match the ID against. Replaces any previous resolver.
     /// See [`KeyIdResolver`] for the trust implications: **returned keys are trusted as-is**.
     pub fn set_key_id_resolver<F>(&mut self, resolver: F)
@@ -252,8 +238,8 @@ impl Verifier {
         self.verification_time = unix_seconds;
     }
 
-    /// Verifies the Evidence against the trust configured here, and says whether it passes. It passes only if every
-    /// AK signature does (CMS Evidence has one); countersignatures do not count.
+    /// Verifies the Evidence against the trust configured here, and says whether it passes: whether the AK's
+    /// signature does. Countersignatures do not count.
     ///
     /// This gives no claims: see [`Self::verify_with_data`].
     pub fn verify(&self) -> (bool, VerificationReport) {
@@ -261,47 +247,34 @@ impl Verifier {
         (report.success, report)
     }
 
-    /// Like [`Self::verify`], and for CMS Evidence that passes also returns it as verified, with its claims.
+    /// Like [`Self::verify`], and for Evidence that passes also returns it as verified, with its claims.
     ///
-    /// The data is `None` if the Evidence does not pass, so there are no claims to act on by mistake. It is also
-    /// `None` for [`SupportedFormat::PkixAttest`] Evidence, which has no verified form: check
-    /// [`VerificationReport::passed`] for the verdict.
+    /// The data is `None` if the Evidence does not pass, so there are no claims to act on by mistake.
     pub fn verify_with_data(&self) -> (VerificationReport, Option<VerifiedAttestationData>) {
         let trust = TrustedKeysAndCerts {
             ak_keys: &self.ak_keys,
             ak_certificates: &self.ak_certificates,
             trust_anchors: &self.trust_anchors,
         };
-        match &self.evidence {
-            ParsedEvidence::PkixAttest(evidence) => {
-                let (verified, signature_reports) =
-                    evidence.verify(&trust, self.key_id_resolver.as_deref(), self.verification_time);
-                let signatures = signature_reports.into_iter().map(pkixattest_conversion::signature_report).collect();
-
-                (self.report(verified, signatures, Vec::new()), None)
+        let ek_trust = EkTrust {
+            ek_keys: &self.ek_keys,
+            ek_certificates: &self.ek_certificates,
+            trust_anchors: &self.ek_trust_anchors,
+        };
+        let result = self.evidence.clone().verify(
+            &trust,
+            self.key_id_resolver.as_deref(),
+            Some(&ek_trust),
+            self.verification_time,
+        );
+        let (success, report, data) = match result {
+            Ok(verified) => {
+                let report = verified.report().clone();
+                (true, report, Some(VerifiedAttestationData::PkixEvidenceCms(verified)))
             }
-            ParsedEvidence::PkixAttestCms(evidence) => {
-                let ek_trust = EkTrust {
-                    ek_keys: &self.ek_keys,
-                    ek_certificates: &self.ek_certificates,
-                    trust_anchors: &self.ek_trust_anchors,
-                };
-                let result = evidence.clone().verify(
-                    &trust,
-                    self.key_id_resolver.as_deref(),
-                    Some(&ek_trust),
-                    self.verification_time,
-                );
-                let (success, report, data) = match result {
-                    Ok(verified) => {
-                        let report = verified.report().clone();
-                        (true, report, Some(VerifiedAttestationData::PkixEvidenceCms(verified)))
-                    }
-                    Err(failed) => (false, failed.report, None),
-                };
-                (self.report(success, vec![report.signature], report.countersignatures), data)
-            }
-        }
+            Err(failed) => (false, failed.report, None),
+        };
+        (self.report(success, vec![report.signature], report.countersignatures), data)
     }
 
     /// The report of a verification of this Verifier's Evidence.

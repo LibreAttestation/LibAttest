@@ -8,7 +8,8 @@ Section names refer to the draft. "Lenient" and "Strict" are LibAttest's two par
 `implementation_plan.md` §3.
 
 Question numbers are stable, because the plan refers to them. Questions 15 to 17 were added in Phase 1 (the model and
-profile checks). Questions 18 and 19 were added in Phase 4 (countersignatures). Questions 5, 7 and 8 are withdrawn: they concerned
+profile checks). Questions 18 and 19 were added in Phase 4 (countersignatures), and question 20 was carried over from
+the list for LibAttest's earlier envelope when that was removed. Questions 5, 7 and 8 are withdrawn: they concerned
 multiple `SignerInfo`s and the `ak-spki` claim, which the draft dropped in `35c8941` (2026-12-10).
 
 ## Conformance and the profile
@@ -103,6 +104,13 @@ binds each signer to one certificate and removes the search, or use `issuerAndSe
 **LibAttest:** tries every matching certificate, up to 8 per SKID, and treats more as malformed. SCv2, when present,
 selects the certificate directly. Whether Evidence passes doesn't depend on certificate order. For an
 `issuerAndSerialNumber`, which a certification authority gives to one certificate only, the first match is used.
+
+### 20. Are bare signing keys allowed?
+
+Is there a good reason to support an Attestation Key that has no certificate, so that the `SignerInfo` names it by a
+`subjectKeyIdentifier` alone? Parsing and verification would be a lot simpler if a certificate were required.
+
+**LibAttest:** supports uncertified AKs. The Verifier finds the key by the key ID, through a resolver or a pinned key.
 
 ## Countersignatures
 

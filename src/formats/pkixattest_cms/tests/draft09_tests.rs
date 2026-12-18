@@ -2,11 +2,9 @@
 //! encoded, what the builder accepts and rejects, the OIDs and claim catalog, and the payload's ASN.1
 //! structure (known-answer DER and structural validation).
 //!
-//! Cloned and trimmed from `pkixattest`'s tests: the registry-collision tests are not repeated here
-//! (`tests/custom_claim_tests.rs` covers the registry through the public API), and the envelope tests
-//! belong to the CMS model of Phase 1.
+//! The envelope is tested in `asn1_tests.rs`, and the registries through the public API in `custom_claim_tests.rs`.
 
-use super::known_claims::KNOWN_CLAIMS;
+use super::known_claims::{ClaimConfig, KNOWN_CLAIMS, has_duplicate_names};
 use super::pkix_evidence::Element;
 use super::*;
 use crate::formats::ClaimValue;
@@ -550,4 +548,194 @@ fn payload_validation_rejects_invalid_structure() {
     invalid = payload();
     invalid.reported_elements[0].claims.clear();
     assert_eq!(invalid.validate(), Err(Invalid::EmptyElement));
+}
+
+// ---- claim names and registry collisions ----------------------------------------------------
+
+fn assert_conflict<T: std::fmt::Debug>(result: Result<T, PkixAttestError>) {
+    assert!(
+        matches!(&result, Err(PkixAttestError::RegistryConflict(message)) if message.contains("name conflicts")),
+        "{result:?}"
+    );
+}
+
+/// What the registry holds for every built-in claim, by OID, so that a test can tell whether
+/// anything changed. (Claims are looked up by OID: a replacement keeps the OID but not the name.)
+fn registry_snapshot(claims: &KnownClaimTypes) -> Vec<(String, Vec<String>, ObjectIdentifier)> {
+    KNOWN_CLAIMS
+        .iter()
+        .map(|builtin| {
+            let current = claims.get_by_oid(&builtin.oid).unwrap();
+            (current.name, current.alt_names, current.oid)
+        })
+        .collect()
+}
+
+#[test]
+fn known_claims_have_only_the_configured_alternate_name() {
+    for config in KNOWN_CLAIMS.iter() {
+        if config.oid == *oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP {
+            assert_eq!(config.alt_names, ["iat"]);
+        } else {
+            assert!(config.alt_names.is_empty(), "{}", config.name);
+        }
+    }
+}
+
+/// The EAT names for the claims that the draft also defines are the draft's own names, so they need
+/// no alternate names: each resolves to the claim of that name, with no alias.
+#[test]
+fn eat_claim_names_match_draft_names_without_redundant_aliases() {
+    let registry = KnownClaimTypes::builtin();
+    let cases = [
+        ("nonce", oids::ID_EVIDENCE_CLAIM_TRANSACTION_NONCE.clone()),
+        ("oemid", oids::ID_EVIDENCE_CLAIM_PLATFORM_OEMID.clone()),
+        ("hwmodel", oids::ID_EVIDENCE_CLAIM_PLATFORM_HWMODEL.clone()),
+        ("hwversion", oids::ID_EVIDENCE_CLAIM_PLATFORM_HWVERSION.clone()),
+        ("swname", oids::ID_EVIDENCE_CLAIM_PLATFORM_SWNAME.clone()),
+        ("swversion", oids::ID_EVIDENCE_CLAIM_PLATFORM_SWVERSION.clone()),
+        ("dbgstat", oids::ID_EVIDENCE_CLAIM_PLATFORM_DBGSTAT.clone()),
+        ("uptime", oids::ID_EVIDENCE_CLAIM_PLATFORM_UPTIME.clone()),
+        ("bootcount", oids::ID_EVIDENCE_CLAIM_PLATFORM_BOOTCOUNT.clone()),
+    ];
+    for (name, expected_oid) in cases {
+        let config = registry.get_by_name(name).unwrap();
+        assert_eq!(config.name, name);
+        assert_eq!(config.oid, expected_oid, "{name}");
+        assert!(config.alt_names.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn custom_claim_aliases_are_rejected_when_they_shadow_known_names() {
+    let mut claims = KnownClaimTypes::builtin();
+    let before = registry_snapshot(&claims);
+    let mut custom = claims.get_by_name("key_identifier").unwrap();
+    custom.alt_names = vec!["key-alias".into(), "vendor".into()];
+    assert_conflict(claims.add(custom));
+    assert_eq!(registry_snapshot(&claims), before);
+    assert!(claims.get_by_name("key-alias").is_none());
+
+    let mut custom = claims.get_by_name("key_identifier").unwrap();
+    custom.alt_names = vec!["key-alias".into()];
+    claims.add(custom).unwrap();
+
+    let mut builder = PkixEvidenceBuilder::new_with_types(None, Some(&claims));
+    builder
+        .add_claim_by_name("key-alias".into(), Some(ClaimValue::String("key".into())))
+        .unwrap();
+    builder
+        .add_claim_by_name("vendor".into(), Some(ClaimValue::String("vendor".into())))
+        .unwrap();
+
+    let claims = builder
+        .elements()
+        .iter()
+        .flat_map(|element| element.claims().iter())
+        .collect::<Vec<_>>();
+    assert!(
+        claims
+            .iter()
+            .any(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER)
+    );
+    assert!(
+        claims
+            .iter()
+            .any(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_PLATFORM_VENDOR)
+    );
+}
+
+#[test]
+fn claim_config_registration_uses_shared_name_collision_checker() {
+    assert!(!has_duplicate_names(&["one", "Two"]));
+    assert!(has_duplicate_names(&["same", "same"]));
+    assert!(!has_duplicate_names(&["vendor", "Vendor"]));
+
+    // The built-in registry holds exactly the built-in claim configs.
+    let builtin = KnownClaimTypes::builtin();
+    for config in KNOWN_CLAIMS.iter() {
+        assert_eq!(builtin.get_by_oid(&config.oid).as_ref(), Some(&**config));
+    }
+
+    let custom_config = |name: &str, suffix: u32, alt_names: &[&str]| {
+        let mut config = ClaimConfig::new(
+            name,
+            oid(&[1, 3, 6, 1, 4, 1, 55555, suffix]),
+            oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
+            ClaimValueType::Utf8String,
+            false,
+        );
+        config.alt_names = alt_names.iter().map(|name| (*name).to_string()).collect();
+        config
+    };
+
+    let collisions = [
+        ("vendor", &[][..]),
+        ("new-claim", &["vendor"][..]),
+        ("iat", &[][..]),
+        ("new-claim", &["iat"][..]),
+        ("same", &["same"][..]),
+        ("new-claim", &["repeat", "repeat"][..]),
+    ];
+    for (index, (name, aliases)) in collisions.into_iter().enumerate() {
+        let mut claims = KnownClaimTypes::builtin();
+        let config = custom_config(name, index as u32 + 1, aliases);
+        let new_oid = config.oid.clone();
+        let result = claims.add(config);
+        assert!(
+            matches!(&result, Err(PkixAttestError::RegistryConflict(message)) if message.contains("name conflicts")),
+            "{name} {aliases:?}: {result:?}"
+        );
+        assert!(claims.get_by_oid(&new_oid).is_none(), "{name} {aliases:?} was added anyway");
+    }
+
+    // Names are case-sensitive.
+    let mut case_sensitive = KnownClaimTypes::builtin();
+    case_sensitive.add(custom_config("Vendor", 100, &[])).unwrap();
+
+    let mut existing_alias = KnownClaimTypes::builtin();
+    existing_alias.add(custom_config("first", 101, &["shared"])).unwrap();
+    assert_conflict(existing_alias.add(custom_config("second", 102, &["shared"])));
+}
+
+#[test]
+fn claim_config_replacement_is_collision_checked_before_mutation() {
+    let mut claims = KnownClaimTypes::builtin();
+    let mut replacement = claims.get_by_name("key_identifier").unwrap();
+    replacement.name = "renamed-key-identifier".into();
+    replacement.alt_names = vec!["renamed-key".into()];
+    claims.add(replacement).unwrap();
+    assert!(claims.get_by_name("renamed-key").is_some());
+    assert!(claims.get_by_name("key_identifier").is_none());
+
+    let before = registry_snapshot(&claims);
+    let mut conflicting_replacement = claims.get_by_name("renamed-key-identifier").unwrap();
+    conflicting_replacement.alt_names = vec!["vendor".into()];
+    assert_conflict(claims.add(conflicting_replacement));
+    assert_eq!(registry_snapshot(&claims), before);
+}
+
+#[test]
+fn timestamp_alias_preserves_validation_and_duplicate_rules() {
+    let mut invalid = PkixEvidenceBuilder::new();
+    assert_invalid(invalid.add_claim_by_name("iat".into(), Some(ClaimValue::Int(0))), Invalid::InvalidClaimValue);
+
+    let mut duplicate = PkixEvidenceBuilder::new();
+    duplicate.set_replace_if_dup(false);
+    duplicate
+        .add_claim_by_name("timestamp".into(), Some(ClaimValue::Time(0)))
+        .unwrap();
+    assert_invalid(duplicate.add_claim_by_name("iat".into(), Some(ClaimValue::Time(1))), Invalid::DuplicateClaim);
+}
+
+#[test]
+fn claim_config_constructor_starts_without_alternate_names() {
+    let config = ClaimConfig::new(
+        "custom",
+        oid(&[1, 2, 3]),
+        oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
+        ClaimValueType::Utf8String,
+        false,
+    );
+    assert!(config.alt_names.is_empty());
 }

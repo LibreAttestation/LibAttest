@@ -5,21 +5,15 @@
 //! Only available with the `allow_lenient_parsing` feature.
 
 use crate::formats::{AttestationData, EvidenceFormat, Strictness};
-use crate::formats::pkixattest::{PkixEvidenceBuilder, SignedPkixEvidence};
 use crate::formats::plainjson::PlainJsonBlob;
-use crate::formats::pkixattest_cms::PkixEvidence as PkixCmsEvidence;
+use crate::formats::pkixattest_cms::{PkixEvidence as PkixCmsEvidence, PkixEvidenceBuilder as PkixCmsEvidenceBuilder};
 
 /// Tries every supported format in [`AttestationData`], returning the first one that decodes successfully,
 /// or None if none do.
 ///
-/// Signed PKIX Evidence is tried as CMS Evidence
-/// ([`SignedPkixEvidenceCms`](AttestationData::SignedPkixEvidenceCms)) first, and then in the earlier envelope.
-/// Either may be DER or PEM; each decoder unwraps its own PEM. An unsigned payload can be byte for byte the same in
-/// both, so the sniffer returns the earlier envelope's builder
-/// ([`PkixEvidence`](AttestationData::PkixEvidence)) for it, and never
-/// [`PkixEvidenceCms`](AttestationData::PkixEvidenceCms): ask
-/// [`decode_as`](crate::formats::decode_as) for [`SupportedFormat::PkixAttestCms`](crate::formats::SupportedFormat)
-/// to get that one. Sniffing does not verify anything.
+/// Signed PKIX Evidence ([`SignedPkixEvidenceCms`](AttestationData::SignedPkixEvidenceCms)) may be DER or PEM; its
+/// decoder unwraps its own PEM. An unsigned payload ([`PkixEvidenceCms`](AttestationData::PkixEvidenceCms)) is DER
+/// only. Sniffing does not verify anything.
 ///
 /// Decodes with [`Strictness::Lenient`], so unrecognized elements and claims are accepted. To check strictness
 /// after sniffing, decode again with [`decode_as`](crate::formats::decode_as) or
@@ -36,11 +30,8 @@ pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<AttestationData<'static>> {
     if let Ok(evidence) = PkixCmsEvidence::decode_with(&bytes, Strictness::Lenient) {
         return Some(AttestationData::SignedPkixEvidenceCms(evidence));
     }
-    if let Ok(evidence) = SignedPkixEvidence::decode_with(&bytes, Strictness::Lenient) {
-        return Some(AttestationData::SignedPkixEvidence(evidence));
-    }
-    if let Ok(evidence) = PkixEvidenceBuilder::decode_with(&bytes, Strictness::Lenient) {
-        return Some(AttestationData::PkixEvidence(evidence));
+    if let Ok(evidence) = PkixCmsEvidenceBuilder::decode_with(&bytes, Strictness::Lenient) {
+        return Some(AttestationData::PkixEvidenceCms(evidence));
     }
     if let Ok(blob) = PlainJsonBlob::decode_with(&bytes, Strictness::Lenient) {
         return Some(AttestationData::PlainJSON(blob));
@@ -51,32 +42,6 @@ pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<AttestationData<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::{Signer, SigningAlg, SigningKey};
-    use crate::formats::pkixattest::AkSigner;
-
-    const JSON: &str = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"1"}]}"#;
-
-    #[test]
-    fn sniffs_each_supported_format() {
-        let builder = PkixEvidenceBuilder::from_json(JSON).unwrap();
-        let tbs_der = EvidenceFormat::encode(&builder).unwrap();
-        assert!(matches!(decode_with_sniffer(tbs_der), Some(AttestationData::PkixEvidence(_))));
-
-        let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let mut builder = PkixEvidenceBuilder::from_json(JSON).unwrap();
-        builder
-            .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key_id(b"kid".to_vec()).with_key(&key))
-            .unwrap();
-        let signed = builder.sign().unwrap();
-        let evidence_der = EvidenceFormat::encode(&signed).unwrap();
-        assert!(matches!(
-            decode_with_sniffer(evidence_der),
-            Some(AttestationData::SignedPkixEvidence(_))
-        ));
-
-        let blob = br#"{"claims":{"hwmodel":"m"},"signature":null}"#.to_vec();
-        assert!(matches!(decode_with_sniffer(blob), Some(AttestationData::PlainJSON(_))));
-    }
 
     #[test]
     fn sniffer_rejects_unrecognized_data() {

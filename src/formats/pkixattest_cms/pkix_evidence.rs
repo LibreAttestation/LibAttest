@@ -641,11 +641,8 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         known_element_types: &'reg KnownElementTypes,
         known_claim_types: &'reg KnownClaimTypes,
     ) -> Result<Self, PkixAttestError> {
-        let (content_info, remainder) = codecs::der::decode_with_remainder::<asn1::ContentInfo>(der)
-            .map_err(|_| Invalid::InvalidEncoding)?;
-        if !remainder.is_empty() {
-            return Err(Invalid::InvalidEncoding.into());
-        }
+        // Canonical: the DER decoder by itself accepts, for one, a length that is longer than it needs to be.
+        let content_info = profile::decode_canonical::<asn1::ContentInfo>(der)?;
 
         profile::decode_and_validate_profile(&content_info, known_element_types, known_claim_types)
     }

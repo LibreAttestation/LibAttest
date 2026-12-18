@@ -5,7 +5,7 @@ use crate::formats::format_sniffer::decode_with_sniffer;
 use crate::formats::{AttestationData, EvidenceFormat, FormatError, Strictness, SupportedFormat};
 use crate::formats::pkixattest_cms::PkixEvidence;
 use super::attestation_results::{CountersignatureReport, SignatureReport, UnrecognizedItem};
-use super::{pkixattest_conversion, ParsedEvidence, VerificationReport, Verifier, VerifierError};
+use super::{VerificationReport, Verifier, VerifierError};
 
 impl Verifier {
     /// Like [`Verifier::new`], with the caller's choice of [`Strictness`]. [`Strictness::Strict`] is exactly
@@ -19,28 +19,20 @@ impl Verifier {
         format: Option<SupportedFormat>,
         strictness: Strictness,
     ) -> Result<Self, VerifierError> {
-        let parsed = match resolve_format(&bytes, format)? {
+        let evidence = match resolve_format(&bytes, format)? {
             SupportedFormat::PlainJSON => return Err(VerifierError::UnsupportedFormat),
-            // By its module path: `SignedPkixEvidence` alone is the `AttestationData` variant of that name.
-            SupportedFormat::PkixAttest => ParsedEvidence::PkixAttest(
-                crate::formats::pkixattest::SignedPkixEvidence::decode_with(&bytes, strictness)
-                    .map_err(VerifierError::Decode)?,
-            ),
-            SupportedFormat::PkixAttestCms => ParsedEvidence::PkixAttestCms(
-                PkixEvidence::decode_with(&bytes, strictness).map_err(VerifierError::Decode)?,
-            ),
+            SupportedFormat::PkixAttestCms => {
+                PkixEvidence::decode_with(&bytes, strictness).map_err(VerifierError::Decode)?
+            }
         };
-        Ok(Self::from_evidence(parsed))
+        Ok(Self::from_evidence(evidence))
     }
 
     /// The mode the Evidence was decoded with. It is fixed when the Verifier is created, before any verification.
     ///
     /// Only available with the `allow_lenient_parsing` feature.
     pub fn strictness(&self) -> Strictness {
-        match &self.evidence {
-            ParsedEvidence::PkixAttest(evidence) => evidence.strictness(),
-            ParsedEvidence::PkixAttestCms(evidence) => evidence.strictness(),
-        }
+        self.evidence.strictness()
     }
 
     /// The report of a verification of this Verifier's Evidence, with the mode it was decoded with and what that
@@ -51,12 +43,7 @@ impl Verifier {
         signatures: Vec<SignatureReport>,
         countersignatures: Vec<CountersignatureReport>,
     ) -> VerificationReport {
-        let ignored: Vec<UnrecognizedItem> = match &self.evidence {
-            ParsedEvidence::PkixAttest(evidence) => {
-                evidence.unrecognized().into_iter().map(pkixattest_conversion::unrecognized_item).collect()
-            }
-            ParsedEvidence::PkixAttestCms(evidence) => evidence.unrecognized().to_vec(),
-        };
+        let ignored: Vec<UnrecognizedItem> = self.evidence.unrecognized().to_vec();
         VerificationReport { success, signatures, countersignatures, strictness: self.strictness(), ignored }
     }
 }
@@ -68,9 +55,6 @@ pub(super) fn resolve_format(bytes: &[u8], format: Option<SupportedFormat>) -> R
     }
     match decode_with_sniffer(bytes.to_vec()) {
         Some(AttestationData::PlainJSON(_)) => Ok(SupportedFormat::PlainJSON),
-        Some(AttestationData::PkixEvidence(_) | AttestationData::SignedPkixEvidence(_)) => {
-            Ok(SupportedFormat::PkixAttest)
-        }
         Some(AttestationData::PkixEvidenceCms(_) | AttestationData::SignedPkixEvidenceCms(_)) => {
             Ok(SupportedFormat::PkixAttestCms)
         }

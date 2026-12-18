@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # `attesttool verify` and its format handling. Without --format the format is sniffed from the
 # data; with --format the data must be in exactly that format, and any mismatch is a usage/input
-# error (exit 2) that prints nothing on stdout. Only signed PkixAttest Evidence can be verified, so
+# error (exit 2) that prints nothing on stdout. Only signed PKIX Evidence can be verified, so
 # --display needs it too; --display-no-verify shows any format. The cases below mix the formats
-# that `attesttool attest` can produce -- signed Evidence, unsigned TbsEvidence and plain JSON --
+# that `attesttool attest` can produce -- signed Evidence, the unsigned payload (--tbs-only) and plain JSON --
 # with every --format value, and with the three modes of `verify`.
 #
 # Like the other suites, these assert on exit codes, and on consistency between invocations; never
@@ -30,8 +30,8 @@ make_inputs() {
     make_test_ca "$TMP/ca"
     attest_sample "$TMP/ca" "$CLAIMS" >"$TMP/signed.der" 2>"$LAST_STDERR" \
         || fail "signed evidence: $(cat "$LAST_STDERR")"
-    "$ATTESTTOOL" attest --format pkix-attest --tbs-only --in-file "$CLAIMS" >"$TMP/tbs.der" 2>"$LAST_STDERR" \
-        || fail "tbs evidence: $(cat "$LAST_STDERR")"
+    "$ATTESTTOOL" attest --format pkix-attest-cms --tbs-only --in-file "$CLAIMS" >"$TMP/tbs.der" 2>"$LAST_STDERR" \
+        || fail "unsigned payload: $(cat "$LAST_STDERR")"
     "$ATTESTTOOL" attest --sim hsm-sim --format plain-json >"$TMP/plain.json" 2>"$LAST_STDERR" \
         || fail "plain json: $(cat "$LAST_STDERR")"
     [ -s "$TMP/signed.der" ] && [ -s "$TMP/tbs.der" ] && [ -s "$TMP/plain.json" ] \
@@ -68,7 +68,7 @@ contains_value() {
 test_signed_evidence_verifies_with_matching_or_no_format() {
     make_inputs
     expect_accepted "$TMP/signed.der" "sniffed format" --ca-certs "$TMP/ca/ca.crt"
-    expect_accepted "$TMP/signed.der" "--format pkix-attest" --format pkix-attest --ca-certs "$TMP/ca/ca.crt"
+    expect_accepted "$TMP/signed.der" "--format pkix-attest-cms" --format pkix-attest-cms --ca-certs "$TMP/ca/ca.crt"
 }
 
 # --display does the verification too: it exits as `verify` does, and prints a document either way.
@@ -84,9 +84,9 @@ test_display_verifies_as_well() {
 test_display_no_verify_accepts_each_matching_format() {
     make_inputs
     expect_accepted "$TMP/signed.der" "signed, sniffed" --display-no-verify
-    expect_accepted "$TMP/signed.der" "signed as pkix-attest" --format pkix-attest --display-no-verify
+    expect_accepted "$TMP/signed.der" "signed as pkix-attest-cms" --format pkix-attest-cms --display-no-verify
     expect_accepted "$TMP/tbs.der" "tbs, sniffed" --display-no-verify
-    expect_accepted "$TMP/tbs.der" "tbs as pkix-attest" --format pkix-attest --display-no-verify
+    expect_accepted "$TMP/tbs.der" "tbs as pkix-attest-cms" --format pkix-attest-cms --display-no-verify
     expect_accepted "$TMP/plain.json" "plain, sniffed" --display-no-verify
     expect_accepted "$TMP/plain.json" "plain as plain-json" --format plain-json --display-no-verify
 }
@@ -95,7 +95,7 @@ test_display_no_verify_accepts_each_matching_format() {
 test_sniffed_and_explicit_formats_agree() {
     local file format
     make_inputs
-    for file in signed.der:pkix-attest tbs.der:pkix-attest plain.json:plain-json; do
+    for file in signed.der:pkix-attest-cms tbs.der:pkix-attest-cms plain.json:plain-json; do
         format=${file#*:}
         file=${file%%:*}
         "$ATTESTTOOL" verify --display-no-verify <"$TMP/$file" >"$TMP/sniffed.out"
@@ -122,32 +122,32 @@ test_display_shows_the_attested_claims() {
 
 test_signed_evidence_is_not_plain_json() {
     make_inputs
-    expect_accepted "$TMP/signed.der" "control: verify as pkix-attest" --format pkix-attest --ca-certs "$TMP/ca/ca.crt"
+    expect_accepted "$TMP/signed.der" "control: verify as pkix-attest-cms" --format pkix-attest-cms --ca-certs "$TMP/ca/ca.crt"
     expect_rejected "$TMP/signed.der" "verify signed evidence as plain-json" --format plain-json --ca-certs "$TMP/ca/ca.crt"
-    expect_accepted "$TMP/signed.der" "control: --display as pkix-attest" \
-        --format pkix-attest --display --ca-certs "$TMP/ca/ca.crt"
+    expect_accepted "$TMP/signed.der" "control: --display as pkix-attest-cms" \
+        --format pkix-attest-cms --display --ca-certs "$TMP/ca/ca.crt"
     expect_rejected "$TMP/signed.der" "--display signed evidence as plain-json" \
         --format plain-json --display --ca-certs "$TMP/ca/ca.crt"
-    expect_accepted "$TMP/signed.der" "control: --display-no-verify as pkix-attest" \
-        --format pkix-attest --display-no-verify
+    expect_accepted "$TMP/signed.der" "control: --display-no-verify as pkix-attest-cms" \
+        --format pkix-attest-cms --display-no-verify
     expect_rejected "$TMP/signed.der" "--display-no-verify signed evidence as plain-json" \
         --format plain-json --display-no-verify
 }
 
-test_tbs_evidence_is_not_plain_json() {
+test_unsigned_payload_is_not_plain_json() {
     make_inputs
-    expect_accepted "$TMP/tbs.der" "control: --display-no-verify as pkix-attest" --format pkix-attest --display-no-verify
-    expect_rejected "$TMP/tbs.der" "--display-no-verify tbs evidence as plain-json" --format plain-json --display-no-verify
-    expect_rejected "$TMP/tbs.der" "verify tbs evidence as plain-json" --format plain-json
+    expect_accepted "$TMP/tbs.der" "control: --display-no-verify as pkix-attest-cms" --format pkix-attest-cms --display-no-verify
+    expect_rejected "$TMP/tbs.der" "--display-no-verify the unsigned payload as plain-json" --format plain-json --display-no-verify
+    expect_rejected "$TMP/tbs.der" "verify the unsigned payload as plain-json" --format plain-json
 }
 
 test_plain_json_is_not_pkix_attest() {
     make_inputs
     expect_accepted "$TMP/plain.json" "control: --display-no-verify as plain-json" --format plain-json --display-no-verify
-    expect_rejected "$TMP/plain.json" "--display-no-verify plain json as pkix-attest" \
-        --format pkix-attest --display-no-verify
-    expect_rejected "$TMP/plain.json" "verify plain json as pkix-attest" --format pkix-attest
-    expect_rejected "$TMP/plain.json" "--display plain json as pkix-attest" --format pkix-attest --display
+    expect_rejected "$TMP/plain.json" "--display-no-verify plain json as pkix-attest-cms" \
+        --format pkix-attest-cms --display-no-verify
+    expect_rejected "$TMP/plain.json" "verify plain json as pkix-attest-cms" --format pkix-attest-cms
+    expect_rejected "$TMP/plain.json" "--display plain json as pkix-attest-cms" --format pkix-attest-cms --display
 }
 
 test_garbage_matches_no_format() {
@@ -156,7 +156,7 @@ test_garbage_matches_no_format() {
     # The options used here are all accepted for real data in the tests above.
     expect_rejected "$TMP/garbage" "garbage, sniffed"
     expect_rejected "$TMP/garbage" "garbage, --display-no-verify" --display-no-verify
-    expect_rejected "$TMP/garbage" "garbage as pkix-attest" --format pkix-attest
+    expect_rejected "$TMP/garbage" "garbage as pkix-attest-cms" --format pkix-attest-cms
     expect_rejected "$TMP/garbage" "garbage as plain-json" --format plain-json
 }
 
@@ -167,21 +167,21 @@ test_mismatch_is_reported_with_trust_options() {
     make_inputs
     now=$(date +%s)
     expect_accepted "$TMP/signed.der" "control: the same trust options with matching data" \
-        --format pkix-attest --ca-certs "$TMP/ca/ca.crt" --at-time "$now"
-    expect_rejected "$TMP/plain.json" "plain json as pkix-attest, with trust" \
-        --format pkix-attest --ca-certs "$TMP/ca/ca.crt" --at-time "$now"
+        --format pkix-attest-cms --ca-certs "$TMP/ca/ca.crt" --at-time "$now"
+    expect_rejected "$TMP/plain.json" "plain json as pkix-attest-cms, with trust" \
+        --format pkix-attest-cms --ca-certs "$TMP/ca/ca.crt" --at-time "$now"
     expect_rejected "$TMP/signed.der" "signed evidence as plain-json, with trust" \
         --format plain-json --ca-certs "$TMP/ca/ca.crt" --at-time "$now"
 }
 
 # ---- data that has the right format but cannot be verified ---------------------------------------
 
-test_unsigned_tbs_evidence_cannot_be_verified() {
+test_unsigned_payload_cannot_be_verified() {
     make_inputs
     expect_accepted "$TMP/tbs.der" "control: the same data is fine to display" --display-no-verify
-    expect_rejected "$TMP/tbs.der" "verify tbs evidence, sniffed" --ca-certs "$TMP/ca/ca.crt"
-    expect_rejected "$TMP/tbs.der" "verify tbs evidence as pkix-attest" --format pkix-attest
-    expect_rejected "$TMP/tbs.der" "--display tbs evidence" --format pkix-attest --display
+    expect_rejected "$TMP/tbs.der" "verify the unsigned payload, sniffed" --ca-certs "$TMP/ca/ca.crt"
+    expect_rejected "$TMP/tbs.der" "verify the unsigned payload as pkix-attest-cms" --format pkix-attest-cms
+    expect_rejected "$TMP/tbs.der" "--display the unsigned payload" --format pkix-attest-cms --display
 }
 
 test_plain_json_cannot_be_verified() {

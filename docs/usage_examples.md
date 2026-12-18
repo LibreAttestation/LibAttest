@@ -7,7 +7,7 @@
 $ attesttool attest create-ak --create-test-ca --pkix-attest --force
 
 # Create evidence
-$ cat cli/sample_claims/pkixattest/single_key_attestation.json| attesttool attest --format pkix-attest -b > single_key.rats
+$ cat cli/sample_claims/pkixattest/single_key_attestation.json| attesttool attest --format pkix-attest-cms -b > single_key.rats
 
 # Validate the evidence
 $ cat single_key.rats| attesttool verify --ca-certs ca.crt

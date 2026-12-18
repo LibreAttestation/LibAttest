@@ -2,7 +2,7 @@
 # Full pipeline through the binary, one step feeding the next:
 #
 #   1. `attesttool attest create-ak --create-test-ca`   -> test CA + AK certificate (ca.crt, ak.crt)
-#   2. `attesttool attest -f pkix-attest -i <sample>`    -> PKIX Evidence over each file in
+#   2. `attesttool attest -f pkix-attest-cms -i <sample>`    -> PKIX Evidence over each file in
 #                                                           cli/sample_claims (incl. pkixattest/)
 #   3. `attesttool verify --ca-certs ca.crt`             -> exit 0
 #
@@ -88,24 +88,14 @@ test_evidence_encodings_round_trip() {
         "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" <"$TMP/e.der"
 }
 
-test_every_sample_with_two_signers() {
-    local claims name
+# The Evidence has exactly one signer.
+test_a_second_signer_is_refused() {
     make_test_ca "$TMP/a" --sig-alg p256
     make_test_ca "$TMP/b" --sig-alg mldsa65
-    while read -r claims; do
-        name=$(basename "$claims" .json)
-        "$ATTESTTOOL" attest -f pkix-attest -i "$claims" \
-            --signer --ak-key "$TMP/a/ak.priv" --ak-cert-file "$TMP/a/ak.crt" --cert-chain-file "$TMP/a/ca.crt" \
-            --signer --ak-key "$TMP/b/ak.priv" --ak-cert-file "$TMP/b/ak.crt" --cert-chain-file "$TMP/b/ca.crt" \
-            >"$TMP/$name.der" 2>"$LAST_STDERR" || fail "two-signer attest of $name failed: $(cat "$LAST_STDERR")"
-        expect_exit 0 "$name two-signer Evidence must verify" \
-            "$ATTESTTOOL" verify --ca-certs "$TMP/a/ca.crt" --ca-certs "$TMP/b/ca.crt" -i "$TMP/$name.der"
-        # Every signature must pass, so each signer is needed: trusting only one of the CAs fails.
-        expect_exit 1 "$name must not verify when only signer b's CA is trusted" \
-            "$ATTESTTOOL" verify --ca-certs "$TMP/a/ca.crt" -i "$TMP/$name.der"
-        expect_exit 1 "$name must not verify when only signer a's CA is trusted" \
-            "$ATTESTTOOL" verify --ca-certs "$TMP/b/ca.crt" -i "$TMP/$name.der"
-    done < <(sample_claims_files)
+    expect_exit 1 "two --signer groups must be refused" \
+        "$ATTESTTOOL" attest -f pkix-attest-cms -i "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
+        --signer --ak-key "$TMP/a/ak.priv" --ak-cert-file "$TMP/a/ak.crt" \
+        --signer --ak-key "$TMP/b/ak.priv" --ak-cert-file "$TMP/b/ak.crt"
 }
 
 test_wrong_ca_fails_verification() {

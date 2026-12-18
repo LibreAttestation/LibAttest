@@ -44,14 +44,6 @@ cms = "0.2"
 name = "attest"
 
 [[test]]
-name = "test_custom_claim_types"
-path = "src/formats/pkixattest/tests/test_custom_claim_types.rs"
-
-[[test]]
-name = "test_pkix_evidence"
-path = "src/formats/pkixattest/tests/test_pkix_evidence.rs"
-
-[[test]]
 name = "builder_tests"
 path = "src/formats/pkixattest_cms/tests/builder_tests.rs"
 
@@ -70,10 +62,6 @@ path = "src/formats/pkixattest_cms/tests/cms_crate_tests.rs"
 [[test]]
 name = "plainjson_tests"
 path = "src/formats/plainjson/tests/plainjson_tests.rs"
-
-[[test]]
-name = "test_verify"
-path = "src/formats/pkixattest/tests/test_verify.rs"
 
 [features]
 default = ["allow_lenient_parsing"]

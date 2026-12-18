@@ -2,7 +2,7 @@ use attest::SigningAlg;
 use attest::crypto::x509::{create_csr, create_test_ca_certificate, issue_certificate};
 use attest::crypto::{Signer, SigningKey};
 use attest::crypto::ExtensionRequests;
-use attest::formats::pkixattest::PkixEvidenceBuilder;
+use attest::formats::pkixattest_cms::PkixEvidenceBuilder;
 use attest::formats::plainjson::PlainJsonBlob;
 use attest::formats::{EvidenceFormat, SupportedFormat};
 use std::fs;
@@ -84,10 +84,7 @@ pub fn create_ak(opts: &CreateAkOptions) -> Result<(), String> {
     for format in &opts.profiles {
         extensions.add(&match format {
             SupportedFormat::PlainJSON => PlainJsonBlob::x509_ak_extensions(),
-            SupportedFormat::PkixAttest => PkixEvidenceBuilder::x509_ak_extensions(),
-            SupportedFormat::PkixAttestCms => {
-                attest::formats::pkixattest_cms::PkixEvidenceBuilder::x509_ak_extensions()
-            }
+            SupportedFormat::PkixAttestCms => PkixEvidenceBuilder::x509_ak_extensions(),
         });
     }
 

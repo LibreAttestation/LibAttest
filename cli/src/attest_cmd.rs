@@ -1,11 +1,9 @@
 use crate::{AvailableSims, OutputEncoding, hsm_sim};
 use attest::attester::Attester;
 use attest::formats;
-use attest::formats::EvidenceFormat;
 use attest::crypto::ak;
 use attest::crypto::x509::Certificate;
-use attest::formats::pkixattest::{AkSigner, SignedPkixEvidence};
-use attest::formats::pkixattest_cms;
+use attest::formats::pkixattest_cms::PkixEvidence;
 use attest::codecs;
 use std::{
     fs,
@@ -36,7 +34,7 @@ pub fn perform_sim(
 fn debug_perform_sim() {
     perform_sim(
         &AvailableSims::HsmSim,
-        Some(formats::SupportedFormat::PkixAttest),
+        Some(formats::SupportedFormat::PkixAttestCms),
         false,
         OutputEncoding::Base64,
         SigningOptions {
@@ -153,8 +151,8 @@ pub(super) fn decode_hex_arg(text: &str) -> Result<Vec<u8>, String> {
     codecs::hex::decode(text).map_err(|_| "key ID is not valid hex".to_string())
 }
 
-/// One signer's files, loaded. Each format makes its own `AkSigner` from this, and attaches the key with
-/// `with_key` when registering, since the builders borrow keys rather than owning them.
+/// The signer's files, loaded. The `AkSigner` is made from this, and the key attached with `with_key` when
+/// registering, since the builder borrows keys rather than owning them.
 struct LoadedSigner {
     key: attest::SigningKey,
     /// The AK certificate, checked against the key.
@@ -219,53 +217,9 @@ fn spki_of(key: &attest::SigningKey) -> Result<Vec<u8>, String> {
     key.subject_public_key_info_der().map_err(|e| e.to_string())
 }
 
-/// Signs with every signer. Each key file is read once, and every key is kept in memory until
-/// the Evidence is signed. Nothing is returned (and so nothing is written) unless every signer
-/// succeeds. The result is DER, or with `pem` the PEM text of `SignedPkixEvidence::to_pem`.
+/// Signs with the signer. Nothing is returned (and so nothing is written) unless signing succeeds. The result is
+/// DER, or with `pem` the PEM text of the Evidence's `to_pem`.
 fn sign_pkix(attester: &mut Attester, opts: &SigningOptions, pem: bool) -> Result<Vec<u8>, String> {
-    let specs = build_signers(&opts.opts)?;
-    // Validate every key ID up front, before any key is loaded.
-    for (n, spec) in specs.iter().enumerate() {
-        if let Some(k) = &spec.key_id {
-            decode_hex_arg(k).map_err(|e| format!("signer {}: {e}", n + 1))?;
-        }
-    }
-    let mut builder = attester.pkix_builder().map_err(|e| e.to_string())?;
-
-    // The builder borrows the keys, so the keys and the AkSigners live in separate Vecs: a key can't
-    // be borrowed by an AkSigner held in the same Vec. Each AkSigner gets its key attached and is
-    // moved into the builder.
-    let mut keys = Vec::with_capacity(specs.len());
-    let mut ak_signers = Vec::with_capacity(specs.len());
-    for (n, spec) in specs.iter().enumerate() {
-        let LoadedSigner { key, cert, chain, key_id } =
-            load_signer(spec).map_err(|e| format!("signer {}: {e}", n + 1))?;
-        let mut ak_signer = match cert {
-            Some(cert) => AkSigner::from_certificate(cert, chain),
-            None => AkSigner::from_spki(spki_of(&key).map_err(|e| format!("signer {}: {e}", n + 1))?),
-        };
-        if let Some(key_id) = key_id {
-            ak_signer = ak_signer.with_key_id(key_id);
-        }
-        keys.push(key);
-        ak_signers.push(ak_signer);
-    }
-    for (n, (ak_signer, key)) in ak_signers.into_iter().zip(&keys).enumerate() {
-        builder.add_signer(ak_signer.with_key(key)).map_err(|e| format!("signer {}: {e}", n + 1))?;
-    }
-    let signed = builder.sign().map_err(|e| e.to_string())?;
-    let der = EvidenceFormat::encode(&signed).map_err(|e| e.to_string())?;
-    // Act as the draft's Presenter check: what is written must pass a Strict decoder.
-    SignedPkixEvidence::from_der(&der, None, None)
-        .map_err(|e| format!("the Evidence that was just generated fails Strict decoding: {e}"))?;
-    if pem {
-        return signed.to_pem().map(String::into_bytes).map_err(|e| e.to_string());
-    }
-    Ok(der)
-}
-
-/// Like [`sign_pkix`], for the CMS envelope, which has exactly one signer.
-fn sign_pkix_cms(attester: &mut Attester, opts: &SigningOptions, pem: bool) -> Result<Vec<u8>, String> {
     let specs = build_signers(&opts.opts)?;
     let [spec] = specs.as_slice() else {
         return Err("pkix-attest-cms Evidence has exactly one signer: give --signer at most once".into());
@@ -283,7 +237,7 @@ fn sign_pkix_cms(attester: &mut Attester, opts: &SigningOptions, pem: bool) -> R
     let signed = builder.sign().map_err(|e| e.to_string())?;
     let der = signed.to_der().map_err(|e| e.to_string())?;
     // Act as the draft's Presenter check: what is written must pass a Strict decoder.
-    pkixattest_cms::PkixEvidence::from_der(&der, None, None)
+    PkixEvidence::from_der(&der, None, None)
         .map_err(|e| format!("the Evidence that was just generated fails Strict decoding: {e}"))?;
     if pem {
         return signed.to_pem().map(String::into_bytes).map_err(|e| e.to_string());
@@ -335,20 +289,18 @@ pub fn parse_input(
 /// Encodes the attester's claims in `fmt`. PKIX output is signed unless `--tbs-only` was
 /// given; signing options are ignored for plain JSON.
 fn emit(attester: &mut Attester, fmt: formats::SupportedFormat, output_encoding: OutputEncoding, signing: SigningOptions) {
-    let is_cms = matches!(fmt, formats::SupportedFormat::PkixAttestCms);
-    let is_pkix = is_cms || matches!(fmt, formats::SupportedFormat::PkixAttest);
+    let is_pkix = matches!(fmt, formats::SupportedFormat::PkixAttestCms);
     let pem = matches!(output_encoding, OutputEncoding::Pem);
     if pem && (!is_pkix || signing.tbs_only) {
-        eprintln!("Error: --pem is only supported for signed Evidence: use --format pkix-attest or pkix-attest-cms, without --tbs-only.");
+        eprintln!("Error: --pem is only supported for signed Evidence: use --format pkix-attest-cms, without --tbs-only.");
         std::process::exit(1);
     }
     if !is_pkix && signing.tbs_only {
-        eprintln!("Error: --tbs-only is only supported with --format pkix-attest or pkix-attest-cms.");
+        eprintln!("Error: --tbs-only is only supported with --format pkix-attest-cms.");
         std::process::exit(1);
     }
     if is_pkix && !signing.tbs_only {
-        let sign = if is_cms { sign_pkix_cms } else { sign_pkix };
-        match sign(attester, &signing, pem) {
+        match sign_pkix(attester, &signing, pem) {
             Ok(r) => output(r, &fmt, output_encoding),
             Err(e) => {
                 eprintln!("Error: {e}");

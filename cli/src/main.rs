@@ -46,7 +46,6 @@ enum AvailableSims {
 #[derive(ValueEnum, Clone, Debug)]
 enum SupportedFormat {
     PlainJSON,
-    PkixAttest,
     PkixAttestCms,
 }
 
@@ -63,7 +62,6 @@ fn map_format(format: &Option<SupportedFormat>) -> Option<formats::SupportedForm
     match format {
         None => None,
         Some(SupportedFormat::PlainJSON) => Some(formats::SupportedFormat::PlainJSON),
-        Some(SupportedFormat::PkixAttest) => Some(formats::SupportedFormat::PkixAttest),
         Some(SupportedFormat::PkixAttestCms) => Some(formats::SupportedFormat::PkixAttestCms),
     }
 }
@@ -110,8 +108,7 @@ enum Subcommands {
         /// and --cert-chain-file options that follow it, up to the next --signer. Every group needs
         /// --ak-key and one of --sig-alg or --ak-cert-file; groups get no default key or certificate. Do not mix grouped and
         /// ungrouped signer options. Without any --signer, a single signer is configured by the
-        /// ungrouped options. pkix-attest-cms Evidence has exactly one signer, so it takes at most one
-        /// --signer.
+        /// ungrouped options. The Evidence has exactly one signer, so there is at most one --signer.
         signer: Vec<String>,
 
         #[arg(long)]
@@ -139,7 +136,8 @@ enum Subcommands {
 
         #[arg(long)]
         /// Key ID of the signer as hexadecimal (case-insensitive, e.g. 00A1fF), included in the signer
-        /// identifier. At most once per signer. Suppresses the derived SPKI, not the certificate.
+        /// identifier. At most once per signer. With a certificate it must be the certificate's Subject Key
+        /// Identifier; without either, the ID is derived from the key.
         key_id: Vec<String>,
 
         #[arg(short = 'x', conflicts_with_all = ["base64", "pem"])]
@@ -151,8 +149,8 @@ enum Subcommands {
         base64: bool,
 
         #[arg(short = 'p', long, conflicts_with_all = ["hex", "base64", "tbs_only"])]
-        /// Write the signed Evidence as PEM: one block labelled EVIDENCE. Only signed pkix-attest and
-        /// pkix-attest-cms Evidence has a PEM form, so this is an error with plain JSON.
+        /// Write the signed Evidence as PEM: one block labelled EVIDENCE. Only signed pkix-attest-cms
+        /// Evidence has a PEM form, so this is an error with plain JSON.
         pem: bool,
 
         #[command(subcommand)]
@@ -176,7 +174,7 @@ enum Subcommands {
 
         #[arg(long, conflicts_with_all = ["ak_key", "ak_cert", "ca_certs", "at_time", "ek_key", "ek_cert", "ek_ca_certs"])]
         /// Print a JSON document with the format and the entire Evidence, without performing any
-        /// verification. Works for any recognized format, including unsigned TbsEvidence.
+        /// verification. Works for any recognized format, including an unsigned PKIX Evidence payload.
         display_no_verify: bool,
 
         #[arg(short, long)]
@@ -189,12 +187,11 @@ enum Subcommands {
         #[arg(long = "ak-key", value_name = "FILE")]
         /// Bare AK public key (DER SubjectPublicKeyInfo or PEM "PUBLIC KEY"; not a certificate) that
         /// is trusted as given, without path validation. May be repeated. Where possible, `ak-cert` is preferred.
-        /// It can be combined with --ak-cert and --ca-certs only for pkix-attest-cms Evidence.
         ak_key: Vec<String>,
 
         #[arg(long = "ak-cert", value_name = "FILE")]
-        /// AK certificate(s) (DER, PEM, or a PEM bundle) for signers that the Evidence identifies only
-        /// by a keyId or a bare public key. Validated like a certificate in the Evidence (KU/EKU and a
+        /// AK certificate(s) (DER, PEM, or a PEM bundle) for a signer that the Evidence identifies only
+        /// by a key ID. Validated like a certificate in the Evidence (KU/EKU and a
         /// path to --ca-certs); without a path the result is untrusted (exit 1). To trust a self-signed
         /// AK certificate, also pass it to --ca-certs. May be repeated.
         ak_cert: Vec<String>,
@@ -206,18 +203,18 @@ enum Subcommands {
 
         #[arg(long = "ek-key", value_name = "FILE")]
         /// Bare EK public key (DER SubjectPublicKeyInfo or PEM "PUBLIC KEY"; not a certificate) that is
-        /// trusted for countersignatures as given. May be repeated. pkix-attest-cms only. Like the other
+        /// trusted for countersignatures as given. May be repeated. Like the other
         /// --ek options, it makes `verify` check countersignatures; they never affect the exit code.
         ek_key: Vec<String>,
 
         #[arg(long = "ek-cert", value_name = "FILE")]
         /// EK certificate(s) (DER, PEM, or a PEM bundle) for countersigners whose certificates are not in the
-        /// Evidence, and intermediates for them. This trusts none of them. May be repeated. pkix-attest-cms only.
+        /// Evidence, and intermediates for them. This trusts none of them. May be repeated.
         ek_cert: Vec<String>,
 
         #[arg(long = "ek-ca-certs", value_name = "FILE")]
         /// Trust anchor(s) for EK certificates (DER, PEM, or a PEM bundle). They are never trust anchors for AK
-        /// certificates, nor --ca-certs for EK certificates. May be repeated. pkix-attest-cms only.
+        /// certificates, nor --ca-certs for EK certificates. May be repeated.
         ek_ca_certs: Vec<String>,
 
         #[arg(long, value_name = "TIME", value_parser = verify_cmd::parse_verification_time)]
@@ -320,8 +317,8 @@ enum AttestCommands {
         pkix_attest: bool,
 
         #[arg(short, long)]
-        /// Also select the AK certificate profile of this evidence format: pkix-attest (as --pkix-attest) or
-        /// pkix-attest-cms. plain-json requires no extensions. May be repeated.
+        /// Also select the AK certificate profile of this evidence format: pkix-attest-cms (as --pkix-attest).
+        /// plain-json requires no extensions. May be repeated.
         format: Vec<SupportedFormat>,
 
         #[arg(long)]
@@ -384,7 +381,7 @@ fn main() {
         }) => {
             let mut profiles = Vec::new();
             if *pkix_attest {
-                profiles.push(formats::SupportedFormat::PkixAttest);
+                profiles.push(formats::SupportedFormat::PkixAttestCms);
             }
             profiles.extend(format.iter().filter_map(|format| map_format(&Some(format.clone()))));
             let opts = create_ak_cmd::CreateAkOptions {

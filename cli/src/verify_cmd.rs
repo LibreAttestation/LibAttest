@@ -10,8 +10,7 @@ use attest::formats::{decode_as_with, AttestationData, FormatError, Strictness, 
 use attest::formats::pkixattest_cms::{Attribute, CountersignatureReport, SignerIdentifier};
 use attest::verifier::{ResultEncoding, SignatureStatus, VerificationReport, VerifiedAttestationData, Verifier};
 
-/// Files that configure trust. AK and EK trust are separate. For pkix-attest Evidence, `ak_keys` excludes
-/// `ak_certs` and `ca_certs`, and there are no EK files.
+/// Files that configure trust. AK and EK trust are separate.
 pub(super) struct TrustedKeyFiles<'a> {
     pub ak_keys: &'a [String],
     pub ak_certs: &'a [String],
@@ -73,44 +72,31 @@ fn run_inner(
     if verbose {
         eprintln!("Format: {}", data.format_metadata().name);
     }
-    let is_cms = matches!(data, AttestationData::PkixEvidenceCms(_) | AttestationData::SignedPkixEvidenceCms(_));
     if mode == Mode::DisplayNoVerify {
-        // The unsigned CMS payload has no marker of its own; signed CMS Evidence says `"verified": false` itself.
+        // The unsigned payload has no marker of its own; signed Evidence says `"verified": false` itself.
         let marker = matches!(data, AttestationData::PkixEvidenceCms(_)).then_some(false);
-        if is_cms {
+        if matches!(data, AttestationData::PkixEvidenceCms(_) | AttestationData::SignedPkixEvidenceCms(_)) {
             eprintln!("Warning: NOT VERIFIED. Do not rely on anything shown here.");
         }
         println!("{}", display_json(&data, None, None, marker)?);
         return Ok(0);
     }
     // Only signed PKIX Evidence has signatures to verify.
-    let format = match data {
-        AttestationData::SignedPkixEvidence(_) => SupportedFormat::PkixAttest,
-        AttestationData::SignedPkixEvidenceCms(_) => SupportedFormat::PkixAttestCms,
+    let evidence = match &data {
+        AttestationData::SignedPkixEvidenceCms(evidence) => evidence,
         _ => {
             let what = match data {
-                AttestationData::PkixEvidence(_) => "unsigned PkixAttest TbsEvidence".to_string(),
                 AttestationData::PkixEvidenceCms(_) => "unsigned PkixAttestCms PkixEvidence".to_string(),
                 _ => format!("{} data", data.format_metadata().name),
             };
             return Err(format!("{what} cannot be verified; use --display-no-verify to display it"));
         }
     };
-    if !is_cms {
-        if !trust_files.ak_keys.is_empty() && !(trust_files.ak_certs.is_empty() && trust_files.ca_certs.is_empty()) {
-            return Err("--ak-key cannot be used with --ak-cert or --ca-certs for pkix-attest Evidence".into());
-        }
-        if !(trust_files.ek_keys.is_empty() && trust_files.ek_certs.is_empty() && trust_files.ek_ca_certs.is_empty()) {
-            return Err("--ek-key, --ek-cert and --ek-ca-certs apply only to pkix-attest-cms Evidence".into());
-        }
-    }
-    if let AttestationData::SignedPkixEvidenceCms(evidence) = &data {
-        if let (true, Some(signer_info)) = (verbose, evidence.signer_info()) {
-            eprintln!("Signer: {}", describe_sid(&signer_info.sid));
-        }
+    if let (true, Some(signer_info)) = (verbose, evidence.signer_info()) {
+        eprintln!("Signer: {}", describe_sid(&signer_info.sid));
     }
     let mut verifier =
-        Verifier::new_with(input, Some(format), Strictness::Lenient).map_err(|error| error.to_string())?;
+        Verifier::new_with(input, Some(SupportedFormat::PkixAttestCms), Strictness::Lenient).map_err(|error| error.to_string())?;
 
     // Read bare ak key files
     for path in trust_files.ak_keys {

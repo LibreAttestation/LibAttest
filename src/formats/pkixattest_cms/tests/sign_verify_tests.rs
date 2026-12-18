@@ -244,8 +244,18 @@ fn an_uncertified_signer_needs_a_resolver_that_knows_it() {
     // SEQUENCE { SEQUENCE { OID 1.2.3.4 }, BIT STRING 0x00 }
     let unsupported = [0x30, 0x0b, 0x30, 0x05, 0x06, 0x03, 0x2a, 0x03, 0x04, 0x03, 0x02, 0x00, 0x00];
     let resolver = move |_: &[u8]| Some(ResolvedKey::Uncertified(unsupported.to_vec()));
-    let report = report_of(evidence, &[], Some(&resolver));
+    let report = report_of(evidence.clone(), &[], Some(&resolver));
     assert_status(&report, SignatureStatus::Unsupported, "uses an unsupported algorithm");
+
+    // SEQUENCE { SEQUENCE { OID 2.16.840.1.101.3.4.3.17 (ML-DSA-44) }, BIT STRING aa bb cc }: a known algorithm,
+    // but nowhere near the right length for its public key.
+    let malformed = [
+        0x30, 0x13, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11, 0x03, 0x04, 0x00,
+        0xaa, 0xbb, 0xcc,
+    ];
+    let resolver = move |_: &[u8]| Some(ResolvedKey::Uncertified(malformed.to_vec()));
+    let report = report_of(evidence, &[], Some(&resolver));
+    assert_status(&report, SignatureStatus::Malformed, "");
 }
 
 /// The report of verifying `evidence` with only these pinned AK keys: no trust anchor and no resolver.
@@ -309,7 +319,15 @@ fn an_unsupported_signature_algorithm_is_unsupported_but_a_bad_signature_is_inva
         let mut evidence = builder.sign().unwrap();
         let ak = evidence.pending_signers().remove(0);
         evidence.add_external_signature(&ak, &algorithm, &[0x5a; 8]).unwrap();
-        assert_eq!(report_of(evidence, &[common::root_ca()], None).signature.status, status);
+        let report = report_of(evidence, &[common::root_ca()], None);
+        assert_eq!(report.signature.status, status);
+        // The algorithm is named, or at least given by its OID.
+        let name = if status == SignatureStatus::Unsupported {
+            "Unknown (1.2.3.4)"
+        } else {
+            "ECDSA with SHA-256 (1.2.840.10045.4.3.2)"
+        };
+        assert_eq!(report.signature.algorithm.as_deref(), Some(name));
     }
 }
 
@@ -700,14 +718,22 @@ fn a_bad_countersignature_whose_sid_names_a_pinned_ek_is_an_invalid_signature() 
 
 #[cfg(feature = "allow_lenient_parsing")]
 #[test]
-fn the_sniffer_recognizes_signed_cms_evidence_as_der_and_pem() {
+fn the_sniffer_recognizes_signed_evidence_as_der_and_pem_and_a_payload_as_der() {
     use attest::formats::format_sniffer::decode_with_sniffer;
     use attest::formats::AttestationData;
 
     let evidence = certified_evidence(Vec::new());
     for input in [evidence.to_der().unwrap(), evidence.to_pem().unwrap().into_bytes()] {
+        assert!(attest::verifier::Verifier::new(input.clone(), None).is_ok());
         assert!(matches!(decode_with_sniffer(input), Some(AttestationData::SignedPkixEvidenceCms(_))));
     }
+
+    let payload = EvidenceFormat::encode(&builder()).unwrap();
+    assert!(matches!(decode_with_sniffer(payload.clone()), Some(AttestationData::PkixEvidenceCms(_))));
+    // A payload has no PEM form. The library won't write one, so bc-rust does.
+    let bare = bouncycastle_pkix::pem::encode("EVIDENCE", &payload).unwrap().into_bytes();
+    assert!(decode_with_sniffer(bare.clone()).is_none());
+    assert!(attest::verifier::Verifier::new(bare, None).is_err());
 }
 
 #[test]
@@ -723,7 +749,7 @@ fn decode_as_covers_signed_cms_evidence_and_its_payload() {
     let data = decode_as(&payload, SupportedFormat::PkixAttestCms).unwrap();
     assert!(matches!(data, AttestationData::PkixEvidenceCms(_)));
 
-    assert!(decode_as(signed.as_bytes(), SupportedFormat::PkixAttest).is_err());
+    assert!(decode_as(signed.as_bytes(), SupportedFormat::PlainJSON).is_err());
 }
 
 fn json(text: String) -> serde_json::Value {

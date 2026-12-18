@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::codecs;
 use crate::codecs::der::decode_der_exact;
-use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
+use crate::crypto::key_resolver::{KeyIdResolver, PinnedKeyResolver, ResolvedKey};
 use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate as CryptoCertificate, TrustedKeysAndCerts};
 use crate::crypto::{digest, signature_algorithm_name, CryptoError, DigestAlgorithm, PublicKey};
@@ -75,10 +75,11 @@ pub enum SignatureStatus {
 /// The outcome for the signer of the Evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SignatureReport {
-    /// The subject DN of the AK certificate. `None` for an uncertified AK, or if no certificate was established.
+    /// The subject DN of the AK certificate. `None` for an uncertified AK, for an AK trusted because its key is in
+    /// `ak_keys`, or if no certificate was established.
     pub signer: Option<String>,
     /// The subject DN of the trust anchor that the AK certificate chains to. `None` for a key or certificate from
-    /// the key ID resolver.
+    /// the key ID resolver, and for a key in `ak_keys`.
     pub trust_anchor: Option<String>,
     /// The name and OID of the `SignerInfo`'s signature algorithm.
     pub algorithm: Option<String>,
@@ -159,21 +160,32 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
     /// trust anchors.
     ///
     /// 1. The signed `message-digest` must be the digest of `eContent`, by the `SignerInfo`'s `digestAlgorithm`.
-    /// 2. The AK is found from the `sid`: in the included certificates, or, for a `subjectKeyIdentifier` that
-    ///    matches the Subject Key Identifier of none of them, with `resolver`. Up to 8 included certificates may
-    ///    match; `signing-certificate-v2` selects one, and otherwise the first, in `certificates` order, that passes
-    ///    steps 4 and 5 is the signer's.
+    /// 2. The signer is found from the `sid`, in the included certificates.
+    ///    - An `issuerAndSerialNumber` names one certificate, by the contract of a certification authority: the first
+    ///      that matches, in `certificates` order, is the signer's.
+    ///    - A `subjectKeyIdentifier` matches the Subject Key Identifier of up to 8 certificates.
+    ///      `signing-certificate-v2` selects one, and otherwise the first that passes steps 4 and 5 is the signer's.
+    ///
+    ///    If no included certificate matches, a `subjectKeyIdentifier` is looked up with `resolver`. If that knows
+    ///    nothing, or the `sid` is an `issuerAndSerialNumber`, the `sid` is matched against `trust.ak_certificates` in
+    ///    the same way. Last, a `subjectKeyIdentifier` may be derived from one of `trust.ak_keys`, by the methods of
+    ///    [`PinnedKeyResolver`]: the signer is then uncertified.
     /// 3. `signing-certificate-v2`, if present, must identify the signer's certificate.
     /// 4. The signature over the signed attributes must verify.
-    /// 5. A key or certificate from `resolver` is trusted as it is. An included certificate must be acceptable as
-    ///    an AK certificate and chain to one of `trust`'s trust anchors, through the included certificates.
+    /// 5. A key or certificate from `resolver` is trusted as it is, and so is a key of `trust.ak_keys`. A certificate
+    ///    for a key in `ak_keys` must still be acceptable as an AK certificate, but needs no path. Any other
+    ///    certificate must be acceptable as an AK certificate and chain to one of `trust`'s trust anchors, through
+    ///    the included certificates.
     ///
-    /// Only `trust.trust_anchors` is used: `trust.ak_keys` and `trust.ak_certificates` are not. To trust an AK
-    /// key, give it to the resolver, for example a
-    /// [`PinnedKeyResolver`](crate::crypto::key_resolver::PinnedKeyResolver).
+    ///    For that, a certificate of `trust.ak_certificates` with the signer's public key takes the place of the
+    ///    included one: the first such, with no fallback. It does not when `signing-certificate-v2` is present, since
+    ///    that names the signer's certificate.
+    ///
+    /// `trust.ak_certificates` are not trust anchors, and are not used as intermediates.
     ///
     /// SHA-256, SHA-384 and SHA-512 are accepted as the `digestAlgorithm` and the `ESSCertIDv2.hashAlgorithm`, and
-    /// as the hash of an RSA-PSS signature, whatever the key size.
+    /// as the hash of an RSA-PSS signature, whatever the key size. The hash of an ECDSA signature is the one its
+    /// `signatureAlgorithm` names, which may also be SHA-1 or SHA-224, whatever the curve.
     pub fn verify(
         self,
         trust: &TrustedKeysAndCerts<'_>,
@@ -264,48 +276,46 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
     ) -> Result<Outcome, Outcome> {
         self.check_message_digest(signer_info)?;
 
-        // Every certificate is compared, rather than stopping at the first match.
-        let matching: Vec<&CryptoCertificate> = self
-            .certificates
-            .iter()
-            .filter(|certificate| match &signer_info.sid {
-                asn1::SignerIdentifier::IssuerAndSerialNumber(sid) => {
-                    profile::has_issuer_and_serial_number(certificate, sid).unwrap_or(false)
+        let mut matching = matching_certificates(&self.certificates, &signer_info.sid);
+        if matching.is_empty() {
+            if let asn1::SignerIdentifier::SubjectKeyIdentifier(key_id) = &signer_info.sid {
+                if let Some(resolved) = resolver.and_then(|resolve| resolve(key_id)) {
+                    let message = "Valid against AK resolved from key ID";
+                    return check_uncarried_signer(signer_info, signing_certificate, resolved, message);
                 }
-                // A certificate with no readable Subject Key Identifier matches no `sid`.
-                asn1::SignerIdentifier::SubjectKeyIdentifier(key_id) => certificate
-                    .subject_key_identifier()
-                    .ok()
-                    .flatten()
-                    .is_some_and(|identifier| ct::ct_eq_bytes(identifier.0.as_bytes(), key_id)),
-            })
-            .collect();
-
+            }
+            matching = matching_certificates(trust.ak_certificates, &signer_info.sid);
+        }
         if matching.is_empty() {
             return match &signer_info.sid {
                 asn1::SignerIdentifier::SubjectKeyIdentifier(key_id) => {
-                    check_resolved_signer(signer_info, signing_certificate, key_id, resolver)
+                    check_pinned_key_id(signer_info, signing_certificate, key_id, trust, resolver.is_some())
                 }
                 asn1::SignerIdentifier::IssuerAndSerialNumber(_) => {
                     Err(Outcome::malformed("The certificate that the sid names is not included"))
                 }
             };
         }
+        // An `issuerAndSerialNumber` identifies one certificate.
+        if let asn1::SignerIdentifier::IssuerAndSerialNumber(_) = signer_info.sid {
+            matching.truncate(1);
+        }
         if matching.len() > MAX_SKID_CANDIDATES {
-            return Err(Outcome::malformed(format!(
-                "More than {MAX_SKID_CANDIDATES} included certificates match the sid"
-            )));
+            return Err(Outcome::malformed(format!("More than {MAX_SKID_CANDIDATES} certificates match the sid")));
         }
         let candidates = match signing_certificate {
             Some(signing_certificate) => vec![identified_certificate(signing_certificate, &matching)?],
             None => matching,
         };
+        let check = |certificate| {
+            self.check_certified_signer(signer_info, signing_certificate.is_some(), certificate, trust, time)
+        };
 
         if let [certificate] = candidates[..] {
-            return self.check_certified_signer(signer_info, certificate, trust, time);
+            return check(certificate);
         }
         for certificate in &candidates {
-            if let Ok(outcome) = self.check_certified_signer(signer_info, certificate, trust, time) {
+            if let Ok(outcome) = check(certificate) {
                 return Ok(outcome);
             }
         }
@@ -339,23 +349,39 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         Ok(())
     }
 
-    /// Steps 4 and 5 for a signer certified by an included certificate.
+    /// Steps 4 and 5 for a signer certified by a certificate that the Evidence or `trust.ak_certificates` holds.
+    /// `is_bound` says that `signing-certificate-v2` names it.
     fn check_certified_signer(
         &self,
         signer_info: &asn1::SignerInfo,
+        is_bound: bool,
         certificate: &CryptoCertificate,
         trust: &TrustedKeysAndCerts<'_>,
         time: u64,
     ) -> Result<Outcome, Outcome> {
-        check_signature(signer_info, &certificate_key(certificate, "The AK certificate's public key")?)?;
+        let key = certificate_key(certificate, "The AK certificate's public key")?;
+        check_signature(signer_info, &key)?;
 
-        let signer = Some(certificate.subject_name().to_string());
-        if let Err(message) = validate_ak_certificate(certificate) {
-            return Err(Outcome {
-                signer,
-                ..Outcome::malformed(format!("The AK certificate is unacceptable: {message}"))
+        // Every key is compared, rather than stopping at the first match.
+        let is_pinned = trust
+            .ak_keys
+            .iter()
+            .fold(false, |found, pinned| found | ct::ct_eq_bytes(&pinned.spki_der, key.spki_der()));
+        if is_pinned {
+            check_ak_certificate(certificate)?;
+            return Ok(Outcome {
+                status: SignatureStatus::Ok,
+                status_msg: Some("Valid against explicitly-trusted AK".to_string()),
+                signer: None,
+                trust_anchor: None,
             });
         }
+
+        let certificate = match provided_certificate(trust.ak_certificates, key.spki_der()) {
+            Some(provided) if !is_bound => provided,
+            _ => certificate,
+        };
+        let signer = check_ak_certificate(certificate)?;
         // The trust anchors are already considered as issuers by the path builder.
         let path_options = PathValidationOptions {
             time,
@@ -394,29 +420,98 @@ impl<'reg> PkixEvidence<'reg, Verified> {
     }
 }
 
-/// A signer whose `sid` matches no included certificate: its key comes from `resolver`, and is trusted for that.
-fn check_resolved_signer(
+/// Those of `certificates` that `sid` names, in their order. Every certificate is compared, rather than stopping at
+/// the first match.
+fn matching_certificates<'c>(
+    certificates: &'c [CryptoCertificate],
+    sid: &asn1::SignerIdentifier,
+) -> Vec<&'c CryptoCertificate> {
+    certificates
+        .iter()
+        .filter(|certificate| match sid {
+            asn1::SignerIdentifier::IssuerAndSerialNumber(sid) => {
+                profile::has_issuer_and_serial_number(certificate, sid).unwrap_or(false)
+            }
+            // A certificate with no readable Subject Key Identifier matches no `sid`.
+            asn1::SignerIdentifier::SubjectKeyIdentifier(key_id) => certificate
+                .subject_key_identifier()
+                .ok()
+                .flatten()
+                .is_some_and(|identifier| ct::ct_eq_bytes(identifier.0.as_bytes(), key_id)),
+        })
+        .collect()
+}
+
+/// The first of the caller's AK certificates whose public key is `spki_der`. Every certificate is compared, rather
+/// than stopping at the first match.
+fn provided_certificate<'c>(certificates: &'c [CryptoCertificate], spki_der: &[u8]) -> Option<&'c CryptoCertificate> {
+    let mut provided = None;
+    for certificate in certificates {
+        // A certificate whose public key cannot be encoded is no certificate for this key.
+        if certificate.subject_public_key_info_der().is_ok_and(|other| ct::ct_eq_bytes(&other, spki_der)) {
+            provided.get_or_insert(certificate);
+        }
+    }
+    provided
+}
+
+/// Checks that `certificate` is acceptable as an AK certificate, and returns its subject DN for the report.
+fn check_ak_certificate(certificate: &CryptoCertificate) -> Result<Option<String>, Outcome> {
+    let signer = Some(certificate.subject_name().to_string());
+    match validate_ak_certificate(certificate) {
+        Ok(()) => Ok(signer),
+        Err(message) => Err(Outcome {
+            signer,
+            ..Outcome::malformed(format!("The AK certificate is unacceptable: {message}"))
+        }),
+    }
+}
+
+/// A signer known only by a key ID that the resolver does not know, and that no certificate has: it may be derived
+/// from one of `trust.ak_keys`.
+fn check_pinned_key_id(
     signer_info: &asn1::SignerInfo,
     signing_certificate: Option<&asn1::SigningCertificateV2>,
     key_id: &[u8],
-    resolver: Option<&KeyIdResolver>,
+    trust: &TrustedKeysAndCerts<'_>,
+    has_resolver: bool,
 ) -> Result<Outcome, Outcome> {
-    let Some(resolver) = resolver else {
-        return Err(Outcome::malformed("Signer is identified only by key ID, but no key ID resolver was provided"));
-    };
-    let (key, certificate) = match resolver(key_id) {
-        None => {
-            return Err(Outcome::failed(
-                SignatureStatus::ValidButUntrusted,
-                "No trusted key is known for the signer's key ID",
-            ));
+    // Every key is compared, rather than stopping at the first match.
+    let mut pinned = None;
+    for ak in trust.ak_keys {
+        if let Some(resolved) = PinnedKeyResolver::new(std::slice::from_ref(&ak.public_key)).resolve(key_id) {
+            pinned.get_or_insert(resolved);
         }
-        Some(ResolvedKey::Uncertified(spki_der)) => {
+    }
+    match pinned {
+        Some(resolved) => {
+            let message = "Valid against explicitly-trusted AK";
+            check_uncarried_signer(signer_info, signing_certificate, resolved, message)
+        }
+        None if !has_resolver && trust.ak_keys.is_empty() => {
+            Err(Outcome::malformed("Signer is identified only by key ID, but no key ID resolver was provided"))
+        }
+        None => Err(Outcome::failed(
+            SignatureStatus::ValidButUntrusted,
+            "No trusted key is known for the signer's key ID",
+        )),
+    }
+}
+
+/// A signer whose key comes from the resolver or from `trust.ak_keys` by its key ID, and is trusted for that.
+fn check_uncarried_signer(
+    signer_info: &asn1::SignerInfo,
+    signing_certificate: Option<&asn1::SigningCertificateV2>,
+    resolved: ResolvedKey,
+    message: &str,
+) -> Result<Outcome, Outcome> {
+    let (key, certificate) = match resolved {
+        ResolvedKey::Uncertified(spki_der) => {
             let key = PublicKey::from_spki_der(&spki_der)
                 .map_err(|error| Outcome::unusable_key("The public key from the key ID resolver", &error))?;
             (key, None)
         }
-        Some(ResolvedKey::Certified(certificate)) => {
+        ResolvedKey::Certified(certificate) => {
             let key = certificate_key(&certificate, "The certificate's public key from the key ID resolver")?;
             (key, Some(certificate))
         }
@@ -430,7 +525,7 @@ fn check_resolved_signer(
     check_signature(signer_info, &key)?;
     Ok(Outcome {
         status: SignatureStatus::Ok,
-        status_msg: Some("Valid against AK resolved from key ID".to_string()),
+        status_msg: Some(message.to_string()),
         signer: certificate.map(|certificate| certificate.subject_name().to_string()),
         trust_anchor: None,
     })

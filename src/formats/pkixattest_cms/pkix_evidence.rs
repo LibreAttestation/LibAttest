@@ -320,6 +320,9 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// Runs every check that does not need a signature:
     /// - no signer is registered yet ([`Invalid::SignerInfoCount`]);
     /// - the key ID, if given, is not empty ([`Invalid::EmptyKeyId`]);
+    /// - the key ID of a certified AK, if given, is its certificate's Subject Key Identifier
+    ///   ([`Invalid::SignerKeyIdMismatch`]), so a certificate without that extension takes no key ID. An AK given as
+    ///   an SPKI takes any;
     /// - the SPKI is a well-formed DER SubjectPublicKeyInfo ([`Invalid::InvalidClaimValue`]);
     ///   its algorithm is not checked here;
     /// - with a key and a certificate, the certificate matches the key
@@ -329,7 +332,7 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     ///   attributes hold a digest of the payload, also when the signature is made elsewhere. These are the key types
     ///   that LibAttest supports.
     ///
-    /// The first three and the key mismatch are [`PkixAttestError::InvalidEvidence`].
+    /// The key ID and SPKI checks, a second signer and the key mismatch are [`PkixAttestError::InvalidEvidence`].
     ///
     /// The payload is not changed: the AK is not named in a claim. On any error, `self` is
     /// unchanged.
@@ -350,6 +353,13 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
                 if let Some(key) = key {
                     certificate.check_matches_signer(key)?;
                 }
+                // The draft says that the `sid` identifies the AK certificate.
+                if let Some(key_id) = &key_id {
+                    let identifier = certificate.subject_key_identifier().ok().flatten();
+                    if !identifier.is_some_and(|identifier| ct::ct_eq_bytes(identifier.0.as_bytes(), key_id)) {
+                        return Err(Invalid::SignerKeyIdMismatch.into());
+                    }
+                }
             }
             Ak::Spki(spki) => {
                 decode_der_exact::<SubjectPublicKeyInfo>(spki).map_err(|_| Invalid::InvalidClaimValue)?;
@@ -369,8 +379,8 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
 
     /// Fixes the payload and the signer's `SignerInfo`, and signs it if the signer has a private key.
     ///
-    /// The `SignerInfo` names a certified AK by `issuerAndSerialNumber`, or by `subjectKeyIdentifier` if a key ID
-    /// was given. An AK given as an SPKI is named by `subjectKeyIdentifier`: the key ID, or, if none was given, the
+    /// The `SignerInfo` names a certified AK by `issuerAndSerialNumber`, or by `subjectKeyIdentifier` if a key ID,
+    /// which is then the certificate's Subject Key Identifier, was given. An AK given as an SPKI is named by `subjectKeyIdentifier`: the key ID, or, if none was given, the
     /// one derived from the key by RFC 5280 method (1). The signed attributes are `content-type`,
     /// `message-digest` and, for a certified AK, `signing-certificate-v2`. `certificates` holds the AK certificate
     /// and its intermediates, each once.

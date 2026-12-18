@@ -132,6 +132,55 @@ fn more_than_eight_certificates_for_the_sid_are_not_tried() {
     assert_status(evidence(&certificates, |_| {}), SignatureStatus::Malformed, "More than 8");
 }
 
+/// A certification authority does not issue two certificates with one serial number, so an `issuerAndSerialNumber`
+/// takes the first that matches: there is no cap, and no other is tried.
+#[test]
+fn an_issuer_and_serial_number_takes_the_first_matching_certificate() {
+    let mut certificates = vec![ak(); 9];
+    certificates.push(intermediate());
+    let name_the_certificate = |info: &mut asn1::SignerInfo| {
+        let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
+        builder.add_signer(AkSigner::from_certificate(ak(), Vec::new())).unwrap();
+        let unsigned = builder.sign().unwrap().signed_data.signer_infos.to_vec()[0].clone();
+        info.sid = unsigned.sid;
+        info.version = unsigned.version;
+    };
+    assert_status(evidence(&certificates, name_the_certificate), SignatureStatus::Ok, "");
+}
+
+/// A caller's AK certificate with the signer's key takes the place of the included one, unless
+/// `signing-certificate-v2` names that one.
+#[test]
+fn a_provided_ak_certificate_takes_the_place_of_the_included_one() {
+    let root = [certificate(include_bytes!("fixtures/root.crt"))];
+    let provided = [ak()];
+    let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &provided, trust_anchors: &root };
+    let certificates = [self_signed(), intermediate()];
+
+    let unnamed = evidence(&certificates, |info| set_signing_certificate(info, None, None));
+    let verified = unnamed.verify(&trust, None, TIME).unwrap();
+    assert_eq!(verified.report().signature.trust_anchor.as_deref(), Some("CN=Test Root CA"));
+
+    let named = evidence(&certificates, |info| set_signing_certificate(info, Some(vec![cert_id(&self_signed())]), None));
+    let failed = named.verify(&trust, None, TIME).unwrap_err();
+    assert_eq!(failed.report.signature.status, SignatureStatus::ValidButUntrusted);
+}
+
+/// The signer's certificate is not in the Evidence: the caller's one serves, and `signing-certificate-v2` is checked
+/// against it. It is not a trust anchor.
+#[test]
+fn a_provided_ak_certificate_serves_when_none_is_included() {
+    let root = [certificate(include_bytes!("fixtures/root.crt"))];
+    let provided = [ak()];
+    let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &provided, trust_anchors: &root };
+    let verified = evidence(&[intermediate()], |_| {}).verify(&trust, None, TIME).unwrap();
+    assert_eq!(verified.report().signature.signer.as_deref(), Some("CN=Test Attester"));
+
+    let no_anchor = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &provided, trust_anchors: &[] };
+    let failed = evidence(&[intermediate()], |_| {}).verify(&no_anchor, None, TIME).unwrap_err();
+    assert_eq!(failed.report.signature.status, SignatureStatus::ValidButUntrusted);
+}
+
 /// Another producer's `signing-certificate-v2`: another hash, and `policies` and `issuerSerial`, which are reported
 /// and not checked.
 #[test]
@@ -168,6 +217,21 @@ fn signing_certificate_v2_on_an_uncertified_signer_is_malformed() {
     let report = report_with(evidence(&[], |_| {}), Some(&resolver));
     assert_eq!(report.status, SignatureStatus::Malformed, "{report:?}");
     assert!(report.status_msg.unwrap().contains("not certified"));
+}
+
+/// No included certificate has the signer's key ID, so the resolver's certificate is the signer's:
+/// `signing-certificate-v2` is checked against that one.
+#[test]
+fn a_certificate_from_the_resolver_makes_the_signer_certified() {
+    let resolver = |_: &[u8]| Some(ResolvedKey::Certified(ak()));
+    let report = report_with(evidence(&[], |_| {}), Some(&resolver));
+    assert_eq!(report.status, SignatureStatus::Ok, "{report:?}");
+    assert_eq!(report.signer.as_deref(), Some("CN=Test Attester"));
+
+    let resolver = |_: &[u8]| Some(ResolvedKey::Certified(intermediate()));
+    let report = report_with(evidence(&[], |_| {}), Some(&resolver));
+    assert_eq!(report.status, SignatureStatus::Malformed, "{report:?}");
+    assert!(report.status_msg.unwrap().contains("does not match the signer's certificate"));
 }
 
 #[test]

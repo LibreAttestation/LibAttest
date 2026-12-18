@@ -78,8 +78,10 @@
 //!
 //! Decoded Evidence has no claim accessors. [`PkixEvidence::verify`] consumes it and returns a
 //! `PkixEvidence<'reg, Verified>`, which gives the claims; on failure it returns the Evidence with a
-//! [`VerificationReport`] that says why. The caller supplies the trust anchors for a certified AK, and a
-//! [`KeyIdResolver`](crate::crypto::key_resolver::KeyIdResolver) for an AK identified only by a key ID.
+//! [`VerificationReport`] that says why. The caller supplies trust as
+//! [`TrustedKeysAndCerts`](crate::crypto::x509::TrustedKeysAndCerts): trust anchors for a certified AK, AK
+//! certificates that the Verifier has out of band, and pinned AK keys, which need no path. An AK identified only by
+//! a key ID may also be found with a [`KeyIdResolver`](crate::crypto::key_resolver::KeyIdResolver).
 //!
 //! ```
 //! use attest::crypto::ak::AkSigner;

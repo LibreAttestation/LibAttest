@@ -72,8 +72,10 @@ happens when a SKID matches an included certificate *and* a known out-of-band ke
 
 **LibAttest:** tries included certificates first. A SKID may match several included certificates, such as a
 renewed certificate for the same AK. SCv2 selects among them when present; otherwise every one that verifies the
-signature and path-validates is a valid candidate, and the first in `certificates` order is used (question 9). The
-out-of-band key resolver is consulted only when no included certificate matches.
+signature and path-validates is a valid candidate, and the first in `certificates` order is used (question 9). Only
+when no included certificate matches are the out-of-band sources consulted: the key ID resolver, then the Verifier's
+AK certificates, then its pinned AK keys, by the key IDs derived from them. When signing, a key ID for a certified AK
+must be the certificate's SKI.
 
 ### 9. Unsigned `certificates` are a denial-of-service vector
 
@@ -96,7 +98,8 @@ bound. Producers that include several certificates for the same AK SHOULD includ
 binds each signer to one certificate and removes the search, or use `issuerAndSerialNumber`.
 
 **LibAttest:** tries every matching certificate, up to 8 per SKID, and treats more as malformed. SCv2, when present,
-selects the certificate directly. Whether Evidence passes doesn't depend on certificate order.
+selects the certificate directly. Whether Evidence passes doesn't depend on certificate order. For an
+`issuerAndSerialNumber`, which a certification authority gives to one certificate only, the first match is used.
 
 ## Countersignatures
 

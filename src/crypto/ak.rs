@@ -62,7 +62,7 @@ impl<'ak> AkSigner<'ak> {
     }
 
     /// The key ID that identifies this signer, instead of one derived from the AK. It must not be empty; the
-    /// format's builder checks.
+    /// format's builder checks, and may restrict it further.
     pub fn with_key_id(mut self, key_id: Vec<u8>) -> Self {
         self.key_id = Some(key_id);
         self

@@ -119,6 +119,9 @@ pub enum EvidenceValidationError {
     EmptyKeyId,
     /// The signing key's SPKI is not the AK's.
     SignerKeyMismatch,
+    /// A key ID for a certified AK that is not its certificate's Subject Key Identifier, so that the `sid` would not
+    /// identify the certificate.
+    SignerKeyIdMismatch,
 }
 
 impl fmt::Display for EvidenceValidationError {

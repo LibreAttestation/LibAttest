@@ -91,7 +91,19 @@ entry's index in SCv2's `certs` and its `issuerSerial`), and are not checked. No
   simplifies the API and the CLI: a custom pairing of key size and hash is a reason to use external signing.
 - **The `asn1` types that `signer_info()` and `evidence()` expose are re-exported,** not the whole module; the
   re-export carries a `// TODO` asking for manual review.
-- **`bouncycastle-digest` is an accepted runtime dependency** (SHA-1, for RFC 5280 key identifiers).
+- **`bouncycastle-digest` is an accepted runtime dependency** (SHA-1, for RFC 5280 key identifiers, and now also for
+  verifying ecdsa-with-SHA1).
+- **Every ECDSA algorithm of RFC 5912's `SignatureAlgs` is verified:** ecdsa-with-SHA1, -SHA224, -SHA256, -SHA384
+  and -SHA512, with absent parameters, on any supported curve. The hash is the one the algorithm identifier names. A
+  hash shorter than the field is left-padded, as FIPS 186 takes it as an integer. It is in `crypto`, so it applies
+  to every signature that LibAttest verifies, certificates in a path included. Signing still takes the hash from the
+  curve, and `digestAlgorithm`, `message-digest`, SCv2's `hashAlgorithm` and RSA-PSS stay SHA-256/384/512.
+- **`verify()` honors `trust.ak_keys` and `trust.ak_certificates`** (Phase 3), with all of it inside
+  `pkixattest_cms`; Phase 6 only wires them out to the CLI.
+- **An `issuerAndSerialNumber` identifies one certificate,** by a certification authority's contract never to reuse
+  a serial number: the first match is used.
+- **A key ID for a certified AK must be its certificate's Subject Key Identifier** (Phase 2.3); `add_signer` refuses
+  any other (`SignerKeyIdMismatch`).
 
 ### 0.2 Working agreements
 
@@ -412,12 +424,12 @@ This is a summary of the draft text. The draft is normative; this list is a chec
    - **Exactly one `SignerInfo`** is checked at decode time (`InvalidEvidence` in every mode, Phase 1.2), so the
      verifier never sees another count and has no cross-signer logic: no same-Attester check, no `ak-spki` cross-check
      and no "every signer" loop.
-   - **The `KeyIdResolver` is needed for AKs specified by keyid** (Phase 3). It is the draft's "implementation-specific or out-of-band
+   - **The `KeyIdResolver` is for AKs specified by keyid** (Phase 3). It is the draft's "implementation-specific or out-of-band
      mechanism" for obtaining, and establishing trust in, the public key of a signer identified only by
      `subjectKeyIdentifier` whose certificate isn't in the Evidence. It is optional in `verify()`, as in
-     `pkixattest`, but without one such a signer can't be verified at all (`Malformed`). It may also return the AK's
-     certificate, which makes the signer certified (Phase 3). LibAttest ships a stock resolver built from pinned
-     keys, and `Verifier` and the CLI always pass it, so callers who only pin keys don't have to write one.
+     `pkixattest`. It may also return the AK's certificate, which makes the signer certified (Phase 3). Without one,
+     such a signer is found only through `trust.ak_certificates` or `trust.ak_keys`: callers who only pin keys don't
+     have to write a resolver (decided 2026-12-18).
    - The signer's report is exposed, on success and on failure. A looser trust policy is applied through the trust
      inputs (the resolver, the trust anchors), so that verification passes, not by reading the claims of Evidence
      that failed: those are reachable only through `PkixEvidence<'reg, Verified>` (decision 14). An `Unsupported` algorithm
@@ -834,6 +846,10 @@ Rules that keep the suite light:
 | 3 | `message-digest` isn't checked | `eContent` changed after signing (`InvalidSignature`) | `sign_verify_tests.rs` |
 | 3 | a re-certified AK is rejected | two included certificates with the AK's SKI: the first fails path validation and the second passes (`Ok`, whichever order `certificates` is in); the same with SCv2 naming the second, which is used without trying the first | `sign_verify_tests.rs` |
 | 3 | the candidate cap is missing | nine included certificates with the signer's SKI (`Malformed`, no signature verified) | `sign_verify_tests.rs` |
+| 3 | an `issuerAndSerialNumber` is treated like a SKID | nine copies of the named certificate (`Ok`) | `verify_tests.rs` |
+| 3 | `ak_keys` or `ak_certificates` aren't honored, or trust more than they should | a pinned certified signer (`Ok` with no anchor; `Malformed` without the attestation EKU); a pinned uncertified signer; a provided certificate that replaces the included one unless SCv2 names it, and one that serves when none is included (not an anchor) | `sign_verify_tests.rs`, `verify_tests.rs` |
+| 2 | a `sid` doesn't identify the AK certificate | a certified AK with another key ID (`SignerKeyIdMismatch`) | `sign_verify_tests.rs` |
+| 2 | an ECDSA hash is tied to the curve | one OpenSSL signature per hash, on other curves than LibAttest signs that hash with, including SHA-1 on P-521 | `src/crypto/tests/` |
 | 3 | path building ignores the Evidence's intermediates | an intermediate carried only in the Evidence (ported from `pkixattest`) | `sign_verify_tests.rs` |
 | 3 | `PinnedKeyResolver` finds the wrong key | by derived SKID (method 1, one RFC 7093 method), by explicit mapping; no match (`None`) | `src/crypto/tests/` |
 | 3 | key resolution is wrong | the stock resolver resolves a SKID signer end to end; resolver returns `None` (`ValidButUntrusted`); no resolver (`Malformed`, its own message); certified-only Evidence never calls the resolver; a `ResolvedKey::Certified` (certified: SCv2 checked against it) | `sign_verify_tests.rs` |
@@ -963,7 +979,10 @@ Summary; the detailed steps are in this file at `8f85f54`, and §0.4 records whe
      (`InvalidEvidence(SignerInfoCount)`).
    - **`sid`** from the registered `Ak`: a certificate gives `issuerAndSerialNumber` (v1), or
      `subjectKeyIdentifier` (v3) with a key ID; an SPKI gives `subjectKeyIdentifier`, with a key ID derived by RFC 5280
-     method 1 when none is given. A certified signer gets SCv2.
+     method 1 when none is given. A certified signer gets SCv2. A certified AK's key ID must be its certificate's
+     Subject Key Identifier (`ct_eq_bytes`), so that the `sid` identifies the certificate: `add_signer` fails with
+     `InvalidEvidence(SignerKeyIdMismatch)` otherwise, also for a certificate without that extension. An uncertified
+     AK takes any non-empty key ID (decided 2026-12-18).
    - **`to_be_signed(&self) -> Result<Vec<u8>, PkixAttestError>`** (new in this module) returns the pending
      signer's signed attributes, as built by `sign()` and DER-encoded with the universal `SET OF` tag (`0x31`), not
      the `[0]` stored in the `SignerInfo`: the exact message an external signer needs to sign. It depends on the AK:
@@ -1013,10 +1032,9 @@ pub enum ResolvedKey {
 ```
 
 - It is called only for a SKID that matches no included certificate's SKI extension. Evidence whose signer has
-  its certificate included never calls it. `None` means no resolver is configured: such a signer is
-  `Malformed`, with a `status_msg` saying that no key ID resolver was provided (as in `pkixattest`), rather than
-  that the key is unknown. `Verifier` always passes `Some` (the stock resolver), so `None` only arises when
-  calling `verify()` directly.
+  its certificate included never calls it. With no resolver and no `trust.ak_keys`, a signer that nothing else
+  finds is `Malformed`, with a `status_msg` saying that no key ID resolver was provided (as in `pkixattest`), rather
+  than that the key is unknown.
 - It returns at most one AK, so it must map the SKID to the right key itself. A SKID that isn't derived from the
   key needs an explicit mapping in the resolver.
 - `ResolvedKey::Certified` is how a certified AK whose certificate isn't in the Evidence is verified. It is
@@ -1024,12 +1042,11 @@ pub enum ResolvedKey {
   and no KU/EKU or validity check. The resolver is where that policy belongs. The signer is then **certified** for
   every later step: SCv2 is checked against that certificate (step 3). An SPKI or certificate whose key can't be
   parsed is `Malformed`, or `Unsupported` if its algorithm isn't supported, as in `pkixattest`'s resolver path.
-- `None` means no trusted key is known for the key ID: the signer fails with `ValidButUntrusted` (the caller's
-  remedy is to add trust). The Evidence carries no key of its own for an uncertified AK, so there is nothing else
-  to try.
-- **Stock resolver:** `crypto::key_resolver::PinnedKeyResolver`, built in step 0 below. `Verifier` uses it, built
-  from the pinned AK keys, unless the caller sets its own (Phase 6.3), and so does the CLI. The CMS verifier only
-  calls it through `KeyIdResolver`; nothing about it is in `pkixattest_cms`.
+- A resolver that returns `None` leaves the signer to `trust.ak_certificates` and then `trust.ak_keys` (step 2). If
+  they don't know it either, it fails with `ValidButUntrusted` (the caller's remedy is to add trust).
+- **Stock resolver:** `crypto::key_resolver::PinnedKeyResolver`, built in step 0 below. `verify()` itself uses its
+  derivations to find a SKID among `trust.ak_keys`, so a caller who only pins keys needs no resolver (decided
+  2026-12-18).
 
 **Step 0, in `crypto/`, before the CMS verifier: `PinnedKeyResolver`.** It is generic X.509 functionality, like
 `KeyIdResolver`, so it is written and tested in `src/crypto/key_resolver.rs`, apart from any format, and can be its
@@ -1052,7 +1069,9 @@ For the `SignerInfo`:
    `message-digest` in constant time (`ct_eq_bytes`). A mismatch is `InvalidSignature`: the signature doesn't cover this content.
    An unsupported digest is `Unsupported`.
 2. **Resolve the AK.**
-   - `issuerAndSerialNumber` → the included certificate.
+   - `issuerAndSerialNumber` → the first included certificate that matches. A certification authority never issues
+     two certificates with one serial number, so there is no candidate loop, cap or SCv2 selection (decided
+     2026-12-18). SCv2 is still checked against it.
    - SKID → the included certificates whose SKI extension equals it (`ct_eq_bytes`, against every certificate):
      the signer's *candidates*. Several can
      match, for example when the same AK was certified more than once (a renewal, or two CAs); that is valid.
@@ -1066,8 +1085,12 @@ For the `SignerInfo`:
      - If none passes, the signer fails. A single candidate gets its status from step 4 or 5, as usual. With
        several, the signer is `Malformed`, and `status_msg` says only how many candidates were tried and that
        none verified and path-validated. A candidate's failure doesn't send the signer to the resolver.
-   - SKID matching no included certificate → the `KeyIdResolver`. If it returns `None`, or there is no resolver,
-     see the `KeyIdResolver` notes above. If the returned key doesn't verify the signature, step 4 reports it.
+   - SKID matching no included certificate → the `KeyIdResolver`, whose answer is final: if the returned key
+     doesn't verify the signature, step 4 reports it.
+   - If there is no resolver answer (or the `sid` is an `issuerAndSerialNumber` that matches nothing), the `sid` is
+     matched against `trust.ak_certificates` in the same way, and the match is treated as an included certificate is.
+   - Last, a SKID is compared with the key IDs derived from each of `trust.ak_keys`: a match is an uncertified,
+     trusted signer. Otherwise see the `KeyIdResolver` notes above.
 3. **SCv2, if present:** the first `ESSCertIDv2` hash must match the signer certificate (`ct_eq_bytes`), or
    `Malformed`. An empty `certs` list is also `Malformed`, on a certified or uncertified signer: it decodes, and
    fails verification (decided 2026-12-17). RFC 5035 section 3 sets no minimum size, but says "The first certificate
@@ -1082,9 +1105,16 @@ For the `SignerInfo`:
    `signedAttrs` re-encoded with the `SET OF` tag. Both call the same crate-private helper,
    `signed_attrs_tbs(&SignerInfo)`, so signing and verification can't disagree on the message. An unsupported algorithm is
    `Unsupported`; a signature that doesn't verify is `InvalidSignature`. Both fail the Evidence.
-5. **Establish trust:** a signer whose key or certificate came from the resolver is trusted for that reason alone. A
-   signer certified by an included certificate needs path validation with `validate_ak_certificate`, using the
-   Evidence's non-leaf `certificates` as intermediates, as `pkixattest`'s verifier already does.
+5. **Establish trust** (as `pkixattest`'s verifier does; `trust.ak_keys` and `ak_certificates` decided
+   2026-12-18):
+   - A signer whose key or certificate came from the resolver is trusted for that reason alone.
+   - A certified signer whose key is in `trust.ak_keys` (`ct_eq_bytes`, against every key) needs no path. Its
+     certificate must still pass `validate_ak_certificate`; this goes further than `pkixattest`, which doesn't check
+     it. The report's `signer` and `trust_anchor` are `None`.
+   - Otherwise, the first of `trust.ak_certificates` with the signer's SPKI takes the certificate's place, with no
+     fallback, unless SCv2 is present: SCv2 names the signer's certificate.
+   - That certificate needs `validate_ak_certificate` and path validation to a trust anchor, with the Evidence's
+     `certificates` as intermediates. `ak_certificates` are neither anchors nor intermediates.
 
 Overall result per decision 5: the `SignerInfo` is `Ok`. There is nothing to check across signers: the profile has
 exactly one, which decoding already enforced (Phase 1.2).
@@ -1225,9 +1255,9 @@ Out of scope for this plan, see §5.2. The number is kept so that later phases k
    `Verifier::new_with` (§3.2) (moved from Phase 3, 2026-12-17). `VerificationReport` gains the unrecognized items from the format's report (§3.2). For countersignatures, add `add_ek_key`, `add_ek_certificates`,
    and `add_ek_trust_anchors`, which build the
    `EkTrust` (Phase 4.3), alongside the
-   existing AK methods. `set_key_id_resolver` (one setter, for every format) replaces the stock `PinnedKeyResolver` (Phase 3), which is otherwise
-   built from the pinned AK keys, so a `Verifier` always has a resolver for CMS Evidence. `pkix-attest` Evidence keeps
-   today's behaviour: it gets no stock resolver (Phase 8 is withdrawn). How the report carries CMS results without
+   existing AK methods, whose keys and certificates it passes to `verify()` in `TrustedKeysAndCerts`, and the
+   resolver from `set_key_id_resolver`, if one is set. No stock resolver is needed: `verify()` finds pinned keys by
+   their key IDs itself (Phase 3). `pkix-attest` Evidence keeps today's behaviour (Phase 8 is withdrawn). How the report carries CMS results without
    changing `pkixattest`'s types is review question 5, and how it hands out verified claims is review question 6
    (§0.1). Calling none of them keeps generic mode. `VerificationReport` gains `countersignatures`.
 4. **JSON** (how unverified Evidence shows its claims is review question 7):
@@ -1245,15 +1275,17 @@ Out of scope for this plan, see §5.2. The number is kept so that later phases k
    registers it with `add_signer`; the CMS path reuses that code with the CMS module's types:
    - a group with `--ak-cert-file` gets an `issuerAndSerialNumber` `sid`, and its `--cert-chain-file`s go into
      `certificates`;
+   - a group with `--ak-cert-file` and `--key-id` gets a `subjectKeyIdentifier` `sid`, and `--key-id` must be the
+     certificate's Subject Key Identifier: any other is an error (`SignerKeyIdMismatch`, Phase 2.3);
    - a group with only `--key-id` gets a `subjectKeyIdentifier` `sid`;
    - a group with neither gets a `subjectKeyIdentifier` `sid` derived from the key (RFC 5280 method 1, Phase 2.3),
      since CMS cannot carry a bare SPKI in `sid`. `verify --verbose` shows the derived value.
 
    **AK trust when verifying (`verify`).** One invocation supplies trust for whichever kind of signer the Evidence
    has:
-   - `--ak-key FILE`, repeatable: pinned raw AK public keys for an uncertified signer. They make up the CLI's
-     `PinnedKeyResolver` (Phase 3), which matches the signer's SKID to a key by derived SKID, so no SKID-to-key
-     mapping is needed on the command line. A signer whose SKID isn't derived from its key can't be verified with
+   - `--ak-key FILE`, repeatable: pinned raw AK public keys. `verify()` matches an uncertified signer's SKID to a
+     key by derived SKID (Phase 3), so no SKID-to-key mapping is needed on the command line, and trusts a certified
+     signer's pinned key without a path. A signer whose SKID isn't derived from its key can't be verified with
      `--ak-key`;
    - `--ak-cert FILE` and `--ca-certs FILE`, repeatable, as today, for a certified signer;
    - the current rule that `--ak-key` excludes `--ak-cert` and `--ca-certs` is lifted, so one trust configuration

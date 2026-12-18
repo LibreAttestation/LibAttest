@@ -11,7 +11,7 @@ mod common;
 
 use attest::crypto::ak::{Ak, AkSigner};
 use attest::crypto::key_resolver::{KeyIdResolver, PinnedKeyResolver, ResolvedKey};
-use attest::crypto::x509::{Certificate, TrustedKeysAndCerts};
+use attest::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
 use attest::formats::pkixattest_cms::{
     EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence, PkixEvidenceBuilder, SignatureStatus,
     SignerIdentifier, Unverified, VerificationReport,
@@ -92,25 +92,40 @@ fn a_pending_signer_blocks_encoding_until_its_signature_is_attached() {
     assert!(PkixEvidence::from_der(&evidence.to_der().unwrap(), None, None).is_ok());
 }
 
-/// The `sid` forms that `cms_crate_tests.rs` doesn't cover: those with a key ID. Also, `certificates` holds each
-/// certificate once.
+fn subject_key_identifier(certificate: &Certificate) -> Vec<u8> {
+    use der::Decode;
+    let certificate = x509_cert::Certificate::from_der(certificate.der()).unwrap();
+    let extension = certificate.tbs_certificate.get::<x509_cert::ext::pkix::SubjectKeyIdentifier>().unwrap();
+    extension.unwrap().1 .0.into_bytes()
+}
+
+/// The `sid` forms that `cms_crate_tests.rs` doesn't cover: those with a key ID, which for a certified AK is its
+/// certificate's Subject Key Identifier. Also, `certificates` holds each certificate once.
 #[test]
 fn a_key_id_is_the_subject_key_identifier() {
     let (key, certificate) = common::ecdsa_ak();
+    let identifier = subject_key_identifier(&certificate);
     let chain = vec![common::int_ca(), common::int_ca(), certificate.clone()];
     let certified = AkSigner::from_certificate(certificate, chain);
     let uncertified = AkSigner::from_spki(key.subject_public_key_info_der().unwrap());
 
-    for (signer, certificates) in [(certified, 2), (uncertified, 0)] {
+    for (signer, key_id, certificates) in [(certified, identifier, 2), (uncertified, b"kid".to_vec(), 0)] {
         let mut builder = builder();
-        builder.add_signer(signer.with_key_id(b"kid".to_vec()).with_key(&key)).unwrap();
+        builder.add_signer(signer.with_key_id(key_id.clone()).with_key(&key)).unwrap();
         let der = builder.sign().unwrap().to_der().unwrap();
         let evidence = PkixEvidence::from_der(&der, None, None).unwrap();
         // `subjectKeyIdentifier [0] IMPLICIT OCTET STRING`, so a `SignerInfo` of version 3.
         let sid = &evidence.signer_info().unwrap().sid;
-        assert!(matches!(sid, SignerIdentifier::SubjectKeyIdentifier(id) if id.as_ref() == b"kid"));
+        assert!(matches!(sid, SignerIdentifier::SubjectKeyIdentifier(id) if id.as_ref() == key_id));
         assert_eq!(evidence.certificates().len(), certificates);
     }
+}
+
+#[test]
+fn a_certified_ak_takes_no_key_id_but_its_subject_key_identifier() {
+    let (_, certificate) = common::ecdsa_ak();
+    let signer = AkSigner::from_certificate(certificate, Vec::new()).with_key_id(b"kid".to_vec());
+    assert_invalid(builder().add_signer(signer), Invalid::SignerKeyIdMismatch);
 }
 
 #[test]
@@ -232,22 +247,42 @@ fn an_uncertified_signer_needs_a_resolver_that_knows_it() {
     assert_status(&report, SignatureStatus::Unsupported, "uses an unsupported algorithm");
 }
 
-/// The key ID "kid" is not the certificate's Subject Key Identifier, so the included certificate is not used, and
-/// the resolver's is: `signing-certificate-v2` is checked against that one.
+/// The report of verifying `evidence` with only these pinned AK keys: no trust anchor and no resolver.
+fn report_with_pinned_key(evidence: PkixEvidence<'static, Unverified>, spki_der: &[u8]) -> VerificationReport {
+    let keys = [SubjectPublicKey { spki_der: spki_der.to_vec(), public_key: common::public_key(spki_der) }];
+    let trust = TrustedKeysAndCerts { ak_keys: &keys, ak_certificates: &[], trust_anchors: &[] };
+    match evidence.verify(&trust, None, common::TIME) {
+        Ok(verified) => verified.report().clone(),
+        Err(failed) => failed.report,
+    }
+}
+
 #[test]
-fn a_certificate_from_the_resolver_makes_the_signer_certified() {
-    let (key, certificate) = common::ecdsa_ak();
-    let signer = AkSigner::from_certificate(certificate.clone(), Vec::new()).with_key_id(b"kid".to_vec());
-    let evidence = signed_by(&key, signer);
+fn a_pinned_ak_key_needs_no_path_but_its_certificate_must_still_be_an_ak_certificate() {
+    let (_, certificate) = common::ecdsa_ak();
+    let spki = certificate.subject_public_key_info_der().unwrap();
+    let report = report_with_pinned_key(certified_evidence(Vec::new()), &spki);
+    assert_status(&report, SignatureStatus::Ok, "explicitly-trusted AK");
+    assert_eq!((report.signature.signer, report.signature.trust_anchor), (None, None));
 
-    let resolver = move |_: &[u8]| Some(ResolvedKey::Certified(certificate.clone()));
-    let report = report_of(evidence.clone(), &[], Some(&resolver));
-    assert_status(&report, SignatureStatus::Ok, "resolved from key ID");
-    assert_eq!(report.signature.signer.as_deref(), Some("CN=Test Attester"));
+    let key = common::key(attest::SigningAlg::Ecdsa(256), include_str!("fixtures/ak-no-eku.key"));
+    let certificate = common::certificate(include_str!("fixtures/ak-no-eku.crt"));
+    let spki = certificate.subject_public_key_info_der().unwrap();
+    let evidence = signed_by(&key, AkSigner::from_certificate(certificate, Vec::new()));
+    let report = report_with_pinned_key(evidence, &spki);
+    assert_status(&report, SignatureStatus::Malformed, "Extended Key Usage is absent");
+}
 
-    let resolver = |_: &[u8]| Some(ResolvedKey::Certified(common::int_ca()));
-    let report = report_of(evidence, &[], Some(&resolver));
-    assert_status(&report, SignatureStatus::Malformed, "does not match the signer's certificate");
+#[test]
+fn a_pinned_ak_key_verifies_an_uncertified_signer_by_its_derived_key_id() {
+    let (key, spki) = common::uncertified_ak();
+    let evidence = signed_by(&key, AkSigner::from_spki(spki.clone()));
+    let report = report_with_pinned_key(evidence.clone(), &spki);
+    assert_status(&report, SignatureStatus::Ok, "explicitly-trusted AK");
+
+    let (_, other) = common::uncertified_rsa_ak(3072);
+    let report = report_with_pinned_key(evidence, &other);
+    assert_status(&report, SignatureStatus::ValidButUntrusted, "No trusted key");
 }
 
 #[test]

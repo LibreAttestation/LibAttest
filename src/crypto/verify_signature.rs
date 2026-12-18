@@ -1,6 +1,7 @@
 //! Signature verification: [`PublicKey`] parses a DER `SubjectPublicKeyInfo` and verifies a signature over a message,
 //! given the signature's DER `AlgorithmIdentifier` (ML-DSA, ECDSA or RSA-PSS). It checks that the algorithm matches
-//! the key, and dispatches to the backend that implements it.
+//! the key, and dispatches to the backend that implements it. An ECDSA algorithm identifier names its hash (SHA-1,
+//! SHA-224, SHA-256, SHA-384 or SHA-512), which any supported curve may be used with.
 
 use rasn::prelude::{Any as RasnAny, Integer, ObjectIdentifier};
 use rasn::{AsnType, Decode as RasnDecode, Decoder, Encode as RasnEncode, Encoder};
@@ -9,6 +10,7 @@ use spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned};
 
 use bouncycastle_utils::ct;
 
+use super::ecdsa::SignatureHash;
 use super::{CryptoError, SigningAlg};
 use crate::codecs;
 
@@ -183,15 +185,11 @@ impl PublicKey {
                 self.verify_mldsa(SigningAlg::MlDsa87, message, signature, &algorithm_identifier)
             }
             RSA_PSS_OID => self.verify_rsa_pss(&algorithm_identifier, message, signature),
-            "1.2.840.10045.4.3.2" => {
-                self.verify_ecdsa(DigestAlgorithm::Sha256, message, signature, &algorithm_identifier)
-            }
-            "1.2.840.10045.4.3.3" => {
-                self.verify_ecdsa(DigestAlgorithm::Sha384, message, signature, &algorithm_identifier)
-            }
-            "1.2.840.10045.4.3.4" => {
-                self.verify_ecdsa(DigestAlgorithm::Sha512, message, signature, &algorithm_identifier)
-            }
+            "1.2.840.10045.4.1" => self.verify_ecdsa(SignatureHash::Sha1, message, signature, &algorithm_identifier),
+            "1.2.840.10045.4.3.1" => self.verify_ecdsa(SignatureHash::Sha224, message, signature, &algorithm_identifier),
+            "1.2.840.10045.4.3.2" => self.verify_ecdsa(SignatureHash::Sha256, message, signature, &algorithm_identifier),
+            "1.2.840.10045.4.3.3" => self.verify_ecdsa(SignatureHash::Sha384, message, signature, &algorithm_identifier),
+            "1.2.840.10045.4.3.4" => self.verify_ecdsa(SignatureHash::Sha512, message, signature, &algorithm_identifier),
             _ => Err(CryptoError::UnsupportedSignatureAlgorithm(oid)),
         }
     }
@@ -241,7 +239,7 @@ impl PublicKey {
 
     fn verify_ecdsa(
         &self,
-        digest: DigestAlgorithm,
+        hash: SignatureHash,
         message: &[u8],
         signature: &[u8],
         algorithm_identifier: &AlgorithmIdentifierOwned,
@@ -251,17 +249,8 @@ impl PublicKey {
                 "ECDSA signature parameters must be absent".into(),
             ));
         }
-        let expected_digest = match self.algorithm {
-            SigningAlg::Ecdsa(224 | 256) => DigestAlgorithm::Sha256,
-            SigningAlg::Ecdsa(384) => DigestAlgorithm::Sha384,
-            SigningAlg::Ecdsa(521) => DigestAlgorithm::Sha512,
-            _ => return Err(CryptoError::SignatureAlgorithmKeyMismatch),
-        };
-        if digest != expected_digest {
-            return Err(CryptoError::SignatureAlgorithmKeyMismatch);
-        }
         match &self.backend {
-            PublicKeyBackend::Ecdsa(key) => key.verify(digest, message, signature),
+            PublicKeyBackend::Ecdsa(key) => key.verify(hash, message, signature),
             PublicKeyBackend::MlDsa(_) | PublicKeyBackend::Rsa(_) => Err(CryptoError::SignatureAlgorithmKeyMismatch),
         }
     }

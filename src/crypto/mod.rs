@@ -77,13 +77,12 @@ impl SigningAlg {
 ///
 /// The OID names the signature scheme, not the key, so the names describe the scheme: P-224 and
 /// P-256 keys both sign under ecdsa-with-SHA256, and RSASSA-PSS carries its hash in its parameters.
-/// ECDSA with SHA-1 or SHA-224 is only verified: this library doesn't sign with them.
+/// ECDSA with SHA-224 is only verified: this library doesn't sign with it.
 const SIGNATURE_ALGORITHM_NAMES: &[(&str, &str)] = &[
     ("2.16.840.1.101.3.4.3.17", "ML-DSA-44"),
     ("2.16.840.1.101.3.4.3.18", "ML-DSA-65"),
     ("2.16.840.1.101.3.4.3.19", "ML-DSA-87"),
     ("1.2.840.113549.1.1.10", "RSASSA-PSS"),
-    ("1.2.840.10045.4.1", "ECDSA with SHA-1"),
     ("1.2.840.10045.4.3.1", "ECDSA with SHA-224"),
     ("1.2.840.10045.4.3.2", "ECDSA with SHA-256"),
     ("1.2.840.10045.4.3.3", "ECDSA with SHA-384"),

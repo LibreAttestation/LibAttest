@@ -5,8 +5,6 @@
 //! signature's `AlgorithmIdentifier`, whatever the curve: any [`SignatureHash`] on any of the four curves.
 
 use super::{CryptoError, Signer, SigningAlg};
-use bouncycastle_core::traits::HashOneShot;
-use bouncycastle_digest::sha1::SHA1;
 use der::{Decode, Encode};
 use pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
 use rand_core::{OsRng, RngCore};
@@ -15,11 +13,10 @@ use signature::RandomizedSigner;
 use signature::hazmat::{PrehashVerifier, RandomizedPrehashSigner};
 use spki::{AlgorithmIdentifierOwned, ObjectIdentifier};
 
-/// The hash that an ECDSA signature algorithm names: those of RFC 5912's `SignatureAlgs`. It applies to signatures
+/// The hash that an ECDSA signature algorithm names: those of RFC 5912's `SignatureAlgs`, except SHA-1. It applies to signatures
 /// only; it is not a [`DigestAlgorithm`](super::DigestAlgorithm).
 #[derive(Debug, Clone, Copy)]
 pub(super) enum SignatureHash {
-    Sha1,
     Sha224,
     Sha256,
     Sha384,
@@ -29,7 +26,6 @@ pub(super) enum SignatureHash {
 impl SignatureHash {
     fn digest(self, message: &[u8]) -> Vec<u8> {
         match self {
-            Self::Sha1 => SHA1::hash(message).to_vec(),
             Self::Sha224 => sha2::Sha224::digest(message).to_vec(),
             Self::Sha256 => sha2::Sha256::digest(message).to_vec(),
             Self::Sha384 => sha2::Sha384::digest(message).to_vec(),
@@ -74,7 +70,7 @@ impl PublicKey {
     pub(super) fn verify(&self, hash: SignatureHash, message: &[u8], signature: &[u8]) -> Result<(), CryptoError> {
         // FIPS 186 takes the hash as an integer, so one shorter than the field is padded with zeros on the left.
         // RustCrypto's `verify_prehash` does that itself only down to half the field size, and rejects a shorter one,
-        // such as SHA-1 on P-384. It cuts a longer one to its leftmost bytes, as FIPS 186 does.
+        // such as SHA-224 on P-521. It cuts a longer one to its leftmost bytes, as FIPS 186 does.
         let field_len = match self {
             Self::P224(_) => 28,
             Self::P256(_) => 32,

@@ -526,3 +526,41 @@ fn pinned_key_resolver_finds_a_key_by_derived_or_mapped_key_id() {
     assert_eq!(resolver.resolve(b"serial 1"), expected);
     assert_eq!(resolver.resolve(b"serial 2"), None);
 }
+
+/// ECDSA verification takes its hash from the algorithm identifier, not from the curve, and doesn't accept SHA-1.
+///
+/// The vectors are OpenSSL's, each from a fresh key on the curve named in the test:
+/// `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:CURVE -out key`,
+/// `openssl pkey -in key -pubout -outform DER -out ecdsa-HASH.spki.der` and
+/// `openssl dgst -HASH -sign key -out ecdsa-HASH.sig msg`, where `msg` is the message below.
+#[test]
+fn ecdsa_hash_is_the_algorithm_identifiers_on_any_curve() {
+    const MESSAGE: &[u8] = b"LibAttest ECDSA test vector";
+    macro_rules! vector {
+        ($hash:literal) => {
+            (
+                include_bytes!(concat!("fixtures/ecdsa-", $hash, ".spki.der")),
+                include_bytes!(concat!("fixtures/ecdsa-", $hash, ".sig")),
+            )
+        };
+    }
+    // AlgorithmIdentifier { ecdsa-with-SHA2 n }, with absent parameters.
+    let algorithm = |n| [0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, n];
+    let vectors: [(u8, (&[u8], &[u8])); 4] = [
+        (1, vector!("sha224")), // P-521
+        (2, vector!("sha256")), // P-384
+        (3, vector!("sha384")), // P-256
+        (4, vector!("sha512")), // P-224
+    ];
+    for (arc, (spki, signature)) in vectors {
+        let key = PublicKey::from_spki_der(spki).unwrap();
+        key.verify(&algorithm(arc), MESSAGE, signature).unwrap();
+        assert!(key.verify(&algorithm(arc), b"another message", signature).is_err());
+    }
+
+    // ecdsa-with-SHA1, 1.2.840.10045.4.1.
+    let sha1 = [0x30, 0x09, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01];
+    let (spki, signature) = vector!("sha256");
+    let result = PublicKey::from_spki_der(spki).unwrap().verify(&sha1, MESSAGE, signature);
+    assert!(matches!(result, Err(CryptoError::UnsupportedSignatureAlgorithm(_))), "{result:?}");
+}

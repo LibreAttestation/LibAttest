@@ -11,7 +11,7 @@ rust-version = "1.88"
 
 [dependencies]
 bouncycastle-core = { path = "../../bouncycastle/bc-rust/crypto/core" }
-# SHA-1, for RFC 5280 key identifiers and ecdsa-with-SHA1 verification. Already in the build through bouncycastle-pqc and -rng.
+# SHA-1, for RFC 5280 key identifiers. Already in the build through bouncycastle-pqc and -rng.
 bouncycastle-digest = { path = "../../bouncycastle/bc-rust/crypto/digest" }
 bouncycastle-pkix = { path = "../../bouncycastle/bc-rust/pkix", default-features = false, features = ["alloc"] }
 bouncycastle-pqc = { path = "../../bouncycastle/bc-rust/crypto/pqc" }

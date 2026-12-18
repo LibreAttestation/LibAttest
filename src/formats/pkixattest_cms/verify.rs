@@ -185,7 +185,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
     ///
     /// SHA-256, SHA-384 and SHA-512 are accepted as the `digestAlgorithm` and the `ESSCertIDv2.hashAlgorithm`, and
     /// as the hash of an RSA-PSS signature, whatever the key size. The hash of an ECDSA signature is the one its
-    /// `signatureAlgorithm` names, which may also be SHA-1 or SHA-224, whatever the curve.
+    /// `signatureAlgorithm` names, which may also be SHA-224, whatever the curve.
     pub fn verify(
         self,
         trust: &TrustedKeysAndCerts<'_>,

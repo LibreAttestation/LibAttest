@@ -1,7 +1,6 @@
 //! Signature verification: [`PublicKey`] parses a DER `SubjectPublicKeyInfo` and verifies a signature over a message,
 //! given the signature's DER `AlgorithmIdentifier` (ML-DSA, ECDSA or RSA-PSS). It checks that the algorithm matches
-//! the key, and dispatches to the backend that implements it. An ECDSA algorithm identifier names its hash (SHA-1,
-//! SHA-224, SHA-256, SHA-384 or SHA-512), which any supported curve may be used with.
+//! the key, and dispatches to the backend that implements it. An ECDSA algorithm identifier names its hash (SHA-224, SHA-256, SHA-384 or SHA-512), which any supported curve may be used with.
 
 use rasn::prelude::{Any as RasnAny, Integer, ObjectIdentifier};
 use rasn::{AsnType, Decode as RasnDecode, Decoder, Encode as RasnEncode, Encoder};
@@ -185,7 +184,6 @@ impl PublicKey {
                 self.verify_mldsa(SigningAlg::MlDsa87, message, signature, &algorithm_identifier)
             }
             RSA_PSS_OID => self.verify_rsa_pss(&algorithm_identifier, message, signature),
-            "1.2.840.10045.4.1" => self.verify_ecdsa(SignatureHash::Sha1, message, signature, &algorithm_identifier),
             "1.2.840.10045.4.3.1" => self.verify_ecdsa(SignatureHash::Sha224, message, signature, &algorithm_identifier),
             "1.2.840.10045.4.3.2" => self.verify_ecdsa(SignatureHash::Sha256, message, signature, &algorithm_identifier),
             "1.2.840.10045.4.3.3" => self.verify_ecdsa(SignatureHash::Sha384, message, signature, &algorithm_identifier),

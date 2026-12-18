@@ -91,10 +91,9 @@ entry's index in SCv2's `certs` and its `issuerSerial`), and are not checked. No
   simplifies the API and the CLI: a custom pairing of key size and hash is a reason to use external signing.
 - **The `asn1` types that `signer_info()` and `evidence()` expose are re-exported,** not the whole module; the
   re-export carries a `// TODO` asking for manual review.
-- **`bouncycastle-digest` is an accepted runtime dependency** (SHA-1, for RFC 5280 key identifiers, and now also for
-  verifying ecdsa-with-SHA1).
-- **Every ECDSA algorithm of RFC 5912's `SignatureAlgs` is verified:** ecdsa-with-SHA1, -SHA224, -SHA256, -SHA384
-  and -SHA512, with absent parameters, on any supported curve. The hash is the one the algorithm identifier names. A
+- **`bouncycastle-digest` is an accepted runtime dependency** (SHA-1, for RFC 5280 key identifiers).
+- **The SHA-2 ECDSA algorithms of RFC 5912's `SignatureAlgs` are verified:** ecdsa-with-SHA224, -SHA256, -SHA384 and
+  -SHA512, not ecdsa-with-SHA1 (removed 2026-12-18). They are verified with absent parameters, on any supported curve. The hash is the one the algorithm identifier names. A
   hash shorter than the field is left-padded, as FIPS 186 takes it as an integer. It is in `crypto`, so it applies
   to every signature that LibAttest verifies, certificates in a path included. Signing still takes the hash from the
   curve, and `digestAlgorithm`, `message-digest`, SCv2's `hashAlgorithm` and RSA-PSS stay SHA-256/384/512.
@@ -849,7 +848,7 @@ Rules that keep the suite light:
 | 3 | an `issuerAndSerialNumber` is treated like a SKID | nine copies of the named certificate (`Ok`) | `verify_tests.rs` |
 | 3 | `ak_keys` or `ak_certificates` aren't honored, or trust more than they should | a pinned certified signer (`Ok` with no anchor; `Malformed` without the attestation EKU); a pinned uncertified signer; a provided certificate that replaces the included one unless SCv2 names it, and one that serves when none is included (not an anchor) | `sign_verify_tests.rs`, `verify_tests.rs` |
 | 2 | a `sid` doesn't identify the AK certificate | a certified AK with another key ID (`SignerKeyIdMismatch`) | `sign_verify_tests.rs` |
-| 2 | an ECDSA hash is tied to the curve | one OpenSSL signature per hash, on other curves than LibAttest signs that hash with, including SHA-1 on P-521 | `src/crypto/tests/` |
+| 2 | an ECDSA hash is tied to the curve | one OpenSSL signature per hash, on other curves than LibAttest signs that hash with, including SHA-224 on P-521; ecdsa-with-SHA1 is unsupported | `src/crypto/tests/` |
 | 3 | path building ignores the Evidence's intermediates | an intermediate carried only in the Evidence (ported from `pkixattest`) | `sign_verify_tests.rs` |
 | 3 | `PinnedKeyResolver` finds the wrong key | by derived SKID (method 1, one RFC 7093 method), by explicit mapping; no match (`None`) | `src/crypto/tests/` |
 | 3 | key resolution is wrong | the stock resolver resolves a SKID signer end to end; resolver returns `None` (`ValidButUntrusted`); no resolver (`Malformed`, its own message); certified-only Evidence never calls the resolver; a `ResolvedKey::Certified` (certified: SCv2 checked against it) | `sign_verify_tests.rs` |

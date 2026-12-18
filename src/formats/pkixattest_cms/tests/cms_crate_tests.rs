@@ -13,7 +13,7 @@ use attest::crypto::x509::{Certificate, TrustedKeysAndCerts};
 use attest::formats::pkixattest_cms::{PkixEvidence, PkixEvidenceBuilder};
 use attest::formats::EvidenceFormat;
 use attest::{Signer, SigningKey};
-use cms_checks::{assert_parses_as_cms, ExpectedShape, ExpectedSid};
+use cms_checks::{assert_countersignatures_parse_as_cms, assert_parses_as_cms, ExpectedShape, ExpectedSid};
 
 const JSON: &str = r#"{
     "platform": { "vendor": "Acme" },
@@ -37,7 +37,7 @@ fn check(der: &[u8], expected: ExpectedShape) {
     let resolver = move |key_id: &[u8]| pinned.resolve(key_id);
     let root = [common::root_ca()];
     let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &root };
-    let verified = evidence.verify(&trust, Some(&resolver), common::TIME).unwrap_or_else(|failed| panic!("{:?}", failed.report));
+    let verified = evidence.verify(&trust, Some(&resolver), None, common::TIME).unwrap_or_else(|failed| panic!("{:?}", failed.report));
     assert_eq!(verified.elements(), builder().elements().clone());
 }
 
@@ -118,6 +118,33 @@ fn external_signature() {
 
     check(
         &evidence.to_der().unwrap(),
+        ExpectedShape {
+            sid: ExpectedSid::IssuerAndSerialNumber(certificate.der().to_vec()),
+            payload_der,
+            ak_spki_der: key.subject_public_key_info_der().unwrap(),
+        },
+    );
+}
+
+/// Countersigned Evidence is still ordinary CMS, and so is each countersignature.
+#[test]
+fn countersigned_evidence() {
+    let (key, certificate) = common::ecdsa_ak();
+    let (ek, ek_certificate) = common::countersigner();
+    let mut builder = builder();
+    let payload_der = builder.encode().unwrap();
+    builder
+        .add_signer(AkSigner::from_certificate(certificate.clone(), vec![common::int_ca()]).with_key(&key))
+        .unwrap();
+    let mut evidence = builder.sign().unwrap();
+    evidence.countersign(&ek, Some(&ek_certificate), None, None, &[]).unwrap();
+    evidence.countersign(&ek, None, None, None, &[]).unwrap();
+    let der = evidence.to_der().unwrap();
+
+    let ek_spki = ek.subject_public_key_info_der().unwrap();
+    assert_eq!(assert_countersignatures_parse_as_cms(&der, &ek_spki), 2);
+    check(
+        &der,
         ExpectedShape {
             sid: ExpectedSid::IssuerAndSerialNumber(certificate.der().to_vec()),
             payload_der,

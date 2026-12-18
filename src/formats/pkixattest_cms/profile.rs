@@ -363,7 +363,7 @@ pub(super) fn check_payload(
 }
 
 /// Decodes `der` as a `T` with nothing after it, and requires that `T` re-encodes to the same bytes.
-fn decode_canonical<T: rasn::Decode + rasn::Encode>(der: &[u8]) -> Result<T, PkixAttestError> {
+pub(super) fn decode_canonical<T: rasn::Decode + rasn::Encode>(der: &[u8]) -> Result<T, PkixAttestError> {
     let value = decode_der_exact::<T>(der).map_err(|_| Invalid::InvalidEncoding)?;
     let reencoded = encode(&value).map_err(|_| Invalid::InvalidEncoding)?;
     if !ct::ct_eq_bytes(&reencoded, der) {

@@ -103,11 +103,68 @@
 //! # let time = 0;
 //!
 //! let evidence = PkixEvidence::from_der(&received, None, None)?;
-//! let verified = evidence.verify(&trust, Some(&resolver), time).map_err(|failed| format!("{:?}", failed.report))?;
+//! let verified = evidence.verify(&trust, Some(&resolver), None, time).map_err(|failed| format!("{:?}", failed.report))?;
 //! assert_eq!(verified.elements().len(), 1);
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! ## Countersignatures
+//!
+//! A third party, such as an Endorser, countersigns the Attester's signature with
+//! [`PkixEvidence::countersign`]. Its key is an EK: EK keys, certificates and trust anchors are given to
+//! [`PkixEvidence::verify`] as an [`EkTrust`], apart from the AK trust, and the report lists each countersignature
+//! as a [`CountersignatureReport`].
+//!
+//! `countersign()` always makes `signedAttrs`. RFC 5652 also allows a countersignature without them, signed directly
+//! over the countersigned signature. The profile is taken to require them: such a countersignature is `Malformed`,
+//! except in Evidence decoded `Lenient`, where it is verified.
+//!
+//! ```
+//! use attest::crypto::ak::AkSigner;
+//! use attest::crypto::x509::{SubjectPublicKey, TrustedKeysAndCerts};
+//! use attest::crypto::PublicKey;
+//! use attest::formats::pkixattest_cms::{EkTrust, PkixEvidence, PkixEvidenceBuilder, SignatureStatus};
+//! use attest::{Signer, SigningAlg, SigningKey};
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
+//! # let spki = ak.subject_public_key_info_der()?;
+//! # let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None)?;
+//! # builder.add_signer(AkSigner::from_spki(spki.clone()).with_key(&ak))?;
+//! # let received = builder.sign()?.to_der()?;
+//! let ek = SigningKey::generate(SigningAlg::Ecdsa(256))?;
+//! let mut evidence = PkixEvidence::from_der(&received, None, None)?;
+//! evidence.countersign(&ek, None, None, None, &[])?;
+//! let countersigned = evidence.to_der()?;
+//!
+//! // The Verifier pins both keys.
+//! let pinned = |spki_der: Vec<u8>| {
+//!     PublicKey::from_spki_der(&spki_der).map(|public_key| [SubjectPublicKey { spki_der, public_key }])
+//! };
+//! let ak_keys = pinned(spki)?;
+//! let ek_keys = pinned(ek.subject_public_key_info_der()?)?;
+//! let trust = TrustedKeysAndCerts { ak_keys: &ak_keys, ak_certificates: &[], trust_anchors: &[] };
+//! let ek_trust = EkTrust { ek_keys: &ek_keys, ek_certificates: &[], trust_anchors: &[] };
+//! # let time = 0;
+//! let verified = PkixEvidence::from_der(&countersigned, None, None)?
+//!     .verify(&trust, None, Some(&ek_trust), time)
+//!     .map_err(|failed| format!("{:?}", failed.report))?;
+//! assert_eq!(verified.report().countersignatures[0].status, Some(SignatureStatus::Ok));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! ## Security Considerations
+//!
+//! - **A countersignature never affects the verification result.** LibAttest checks it cryptographically and
+//!   reports it. Which countersignatures are required, which Endorsers are acceptable and what an Endorsement's
+//!   attributes mean is the caller's policy, to be applied to [`VerificationReport`]. Removing a countersignature
+//!   can't be detected, since `unsignedAttrs` are not signed, so failing on a bad one would protect nothing that
+//!   stripping it wouldn't get past.
+//! - **A countersignature covers the AK's signature value,** and through it the `eContent` and the AK's
+//!   `signedAttrs`. It covers no `unsignedAttrs`, other countersignatures included, and not `certificates`, so it
+//!   does not bind the AK certificate chain that the Endorser saw (`draft-ambiguities.md`, question 10).
+//! - **Only countersignatures on the `SignerInfo` are verified,** not countersignatures of countersignatures.
 //!
 //! ## The signer
 //!
@@ -159,6 +216,8 @@ pub(crate) mod parser;
 pub use parser::UnrecognizedItem;
 mod profile;
 mod signed_attrs;
+mod countersign;
+pub use countersign::{CountersignatureReport, EkTrust};
 mod verify;
 pub use verify::{SignatureReport, SignatureStatus, VerificationReport};
 pub use verify::{Unverified, VerificationFailed, VerificationState, Verified};

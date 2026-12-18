@@ -64,6 +64,14 @@ pub fn uncertified_rsa_ak(bits: u16) -> (SigningKey, Vec<u8>) {
     (key, spki)
 }
 
+/// The countersigner's key and its certificate, issued by [`int_ca`], without an attestation EKU.
+pub fn countersigner() -> (SigningKey, Certificate) {
+    (
+        key(SigningAlg::Ecdsa(256), include_str!("fixtures/countersigner.key")),
+        certificate(include_str!("fixtures/countersigner.crt")),
+    )
+}
+
 pub fn uncertified_ak() -> (SigningKey, Vec<u8>) {
     let key = key(SigningAlg::Ecdsa(256), include_str!("fixtures/uncertified-ak.key"));
     let spki = pem_der(include_str!("fixtures/uncertified-ak.spki"));

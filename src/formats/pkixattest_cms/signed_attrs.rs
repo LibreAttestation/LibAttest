@@ -9,10 +9,10 @@ use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::crypto::{digest, DigestAlgorithm};
 use crate::formats::pkixattest_cms::{asn1, oids, EvidenceValidationError as Invalid, PkixAttestError};
 
-/// The digest algorithm of the signer with this AK. [`PkixAttestError::Signer`] for a key type that has none.
+/// The digest algorithm of the signer with this key: the Attester's, or a countersigner's. [`PkixAttestError::Signer`] for a key type that has none.
 pub(super) fn signer_digest(ak: &Ak) -> Result<DigestAlgorithm, PkixAttestError> {
     digest_algorithm_for(&ak.spki_der()?).ok_or_else(|| {
-        PkixAttestError::Signer("No CMS digest algorithm is known for the AK's key type.".to_string())
+        PkixAttestError::Signer("No CMS digest algorithm is known for the signer's key type.".to_string())
     })
 }
 
@@ -36,18 +36,41 @@ pub(super) fn build(
         attribute(&oids::ID_MESSAGE_DIGEST, value(&message_digest)?),
     ];
     if let Some(certificate) = certificate {
-        let signing_certificate = asn1::SigningCertificateV2 {
-            certs: vec![asn1::EssCertIdV2 {
-                // The DEFAULT, which the encoder therefore omits.
-                hash_algorithm: asn1::sha256_algorithm_identifier(),
-                cert_hash: OctetString::from(digest(DigestAlgorithm::Sha256, certificate.der())),
-                issuer_serial: None,
-            }],
-            policies: None,
-        };
-        attributes.push(attribute(&oids::ID_AA_SIGNING_CERTIFICATE_V2, value(&signing_certificate)?));
+        attributes.push(signing_certificate_attribute(certificate)?);
     }
     Ok(SetOf::from_vec(attributes))
+}
+
+/// The signed attributes of a countersignature over `signature`, the contents octets of the countersigned
+/// `SignerInfo.signature`: `message-digest`, `signing-certificate-v2` for a countersigner with a certificate, and
+/// `extra`. There is no `content-type` (RFC 5652 section 11.4).
+pub(super) fn build_countersignature(
+    digest_algorithm: DigestAlgorithm,
+    signature: &[u8],
+    certificate: Option<&CryptoCertificate>,
+    extra: &[asn1::Attribute],
+) -> Result<SetOf<asn1::Attribute>, PkixAttestError> {
+    let message_digest = OctetString::from(digest(digest_algorithm, signature));
+    let mut attributes = vec![attribute(&oids::ID_MESSAGE_DIGEST, value(&message_digest)?)];
+    if let Some(certificate) = certificate {
+        attributes.push(signing_certificate_attribute(certificate)?);
+    }
+    attributes.extend_from_slice(extra);
+    Ok(SetOf::from_vec(attributes))
+}
+
+/// `signing-certificate-v2` naming `certificate` alone.
+fn signing_certificate_attribute(certificate: &CryptoCertificate) -> Result<asn1::Attribute, PkixAttestError> {
+    let signing_certificate = asn1::SigningCertificateV2 {
+        certs: vec![asn1::EssCertIdV2 {
+            // The DEFAULT, which the encoder therefore omits.
+            hash_algorithm: asn1::sha256_algorithm_identifier(),
+            cert_hash: OctetString::from(digest(DigestAlgorithm::Sha256, certificate.der())),
+            issuer_serial: None,
+        }],
+        policies: None,
+    };
+    Ok(attribute(&oids::ID_AA_SIGNING_CERTIFICATE_V2, value(&signing_certificate)?))
 }
 
 /// The message that a signature of `signer_info` is made over: its signed attributes, DER-encoded.

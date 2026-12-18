@@ -66,6 +66,25 @@ openssl pkey -in uncertified-ak.key -pubout -out uncertified-ak.spki
 rm -r "$work"
 ```
 
+Three self-signed certificates for `countersigner.key` were added for the countersignature tests:
+
+```
+countersigner-selfsigned.crt   a second certificate with countersigner.crt's Subject Key Identifier
+countersigner-no-ds.crt        the same, without the digitalSignature key usage
+countersigner-no-ski.crt       with digitalSignature, without a Subject Key Identifier
+```
+
+```sh
+endorser() {                             # endorser FILE KEY-USAGE EXTENSION...
+    openssl req -new -x509 -key countersigner.key -subj "/CN=Test Endorser" -days 36500 -sha256 -out "$1" \
+        -addext "basicConstraints=critical,CA:FALSE" -addext "keyUsage=critical,$2" "${@:3}"
+}
+endorser countersigner-selfsigned.crt digitalSignature -addext "subjectKeyIdentifier=hash"
+endorser countersigner-no-ds.crt keyAgreement -addext "subjectKeyIdentifier=hash"
+endorser countersigner-no-ski.crt digitalSignature -addext "subjectKeyIdentifier=none" \
+    -addext "authorityKeyIdentifier=none"
+```
+
 `ak-ecdsa-selfsigned.crt` was added later, from the existing `ak-ecdsa.key`:
 
 ```sh

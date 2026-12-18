@@ -355,10 +355,7 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
                 }
                 // The draft says that the `sid` identifies the AK certificate.
                 if let Some(key_id) = &key_id {
-                    let identifier = certificate.subject_key_identifier().ok().flatten();
-                    if !identifier.is_some_and(|identifier| ct::ct_eq_bytes(identifier.0.as_bytes(), key_id)) {
-                        return Err(Invalid::SignerKeyIdMismatch.into());
-                    }
+                    check_certificate_key_id(certificate, key_id)?;
                 }
             }
             Ak::Spki(spki) => {
@@ -569,7 +566,7 @@ pub struct PkixEvidence<'reg, S: VerificationState> {
     //   having `payload_der()` read `eContent` from `signed_data`.
     pub(super) payload_der: Vec<u8>,
     /// The certificates of `SignedData.certificates`, in the order they were read; for built Evidence, the AK
-    /// certificate and then its intermediates.
+    /// certificate and then its intermediates, until it is countersigned, which puts them in their DER order.
     pub(super) certificates: Vec<CryptoCertificate>,
     /// The signer's AK while its signature is still to be attached; `None` once signed, and for decoded Evidence.
     pub(super) pending: Option<Ak>,
@@ -638,7 +635,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     /// Everything that every decoding mode requires of received Evidence: canonical DER with no trailing data,
     /// and every rule of the CMS profile (see `profile.rs`).
     /// Anything skipped is listed in `unrecognized`, for the caller to decide on; `strictness` is `Strict`.
-    fn decode_checked(
+    pub(super) fn decode_checked(
         der: &[u8],
         known_element_types: &'reg KnownElementTypes,
         known_claim_types: &'reg KnownClaimTypes,
@@ -824,7 +821,7 @@ impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
     }
 
     /// Always an error for now: the JSON form of signed CMS Evidence comes with the format's integration.
-    // TODO: Phase 6 of the implementation plan gives signed CMS Evidence a JSON form.
+    // TODO: Phase 5 of the implementation plan gives signed CMS Evidence a JSON form.
     fn to_json(&self) -> Result<String, FormatError> {
         Err(FormatError::InvalidEncoding("signed PkixAttestCms Evidence has no JSON form yet".to_string()))
     }
@@ -955,8 +952,18 @@ impl PartialEq<Self> for Element<'_> {
 
 /*** Helper Functions ***/
 
+/// A key ID for a certified signer must be its certificate's Subject Key Identifier, so that the `sid` identifies
+/// the certificate.
+pub(super) fn check_certificate_key_id(certificate: &CryptoCertificate, key_id: &[u8]) -> Result<(), PkixAttestError> {
+    let identifier = certificate.subject_key_identifier().ok().flatten();
+    if !identifier.is_some_and(|identifier| ct::ct_eq_bytes(identifier.0.as_bytes(), key_id)) {
+        return Err(Invalid::SignerKeyIdMismatch.into());
+    }
+    Ok(())
+}
+
 /// The `sid` that names `ak`; see [`PkixEvidenceBuilder::sign`].
-fn signer_identifier(ak: &Ak, key_id: Option<&[u8]>) -> Result<asn1::SignerIdentifier, PkixAttestError> {
+pub(super) fn signer_identifier(ak: &Ak, key_id: Option<&[u8]>) -> Result<asn1::SignerIdentifier, PkixAttestError> {
     let subject_key_identifier = match (key_id, ak) {
         (Some(key_id), _) => key_id.to_vec(),
         (None, Ak::Spki(spki)) => rfc5280_key_identifier(spki)?,
@@ -987,7 +994,7 @@ fn distinct_certificates(leaf: &CryptoCertificate, chain: &[CryptoCertificate]) 
 }
 
 /// The signature `AlgorithmIdentifier` in `der`, or `None` if it is not DER: LibAttest never emits anything else.
-fn signature_algorithm(der: &[u8]) -> Option<AlgorithmIdentifier> {
+pub(super) fn signature_algorithm(der: &[u8]) -> Option<AlgorithmIdentifier> {
     // The parameters are opaque to the type, so comparing a re-encoding alone does not see inside them.
     check_tlv(der).ok()?;
     if !is_canonical_der::<AlgorithmIdentifier>(der) {
@@ -1100,8 +1107,9 @@ mod lenient {
     //! | `StrictIgnoreUnrecognized` | rejected | accepted, reported |
     //! | `Lenient` | accepted, reported | accepted, reported |
     //!
-    //! An unused `digestAlgorithms` entry is ignored, and not reported, in every mode. Every other rule is the same in
-    //! every mode.
+    //! An unused `digestAlgorithms` entry is ignored, and not reported, in every mode. A countersignature without
+    //! `signedAttrs` is verified only after `Lenient` decoding (`countersign.rs`); it never affects the Evidence. Every
+    //! other rule is the same in every mode.
 
     use crate::formats;
     use crate::formats::EvidenceFormat;
@@ -1134,7 +1142,9 @@ mod lenient {
         ///
         /// `Strict` is exactly [`Self::from_der`]. `StrictIgnoreUnrecognized` accepts elements and claims that are not
         /// in the registries, and [`Self::unrecognized`] lists them. `Lenient` also accepts the attributes that the
-        /// profile does not list, including `signing-time`. Every other check is the same in every mode.
+        /// profile does not list, including `signing-time`, and [`PkixEvidence::verify`] then accepts a
+        /// countersignature without `signedAttrs`, which it otherwise reports as `Malformed`. Every other check is the
+        /// same in every mode.
         ///
         /// Only available with the `allow_lenient_parsing` feature.
         pub fn from_der_with(

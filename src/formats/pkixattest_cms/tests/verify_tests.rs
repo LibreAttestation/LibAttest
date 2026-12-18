@@ -85,7 +85,7 @@ fn evidence(certificates: &[Certificate], edit: impl FnOnce(&mut asn1::SignerInf
 fn report_with(evidence: PkixEvidence<'static, Unverified>, resolver: Option<&KeyIdResolver>) -> SignatureReport {
     let root = [certificate(include_bytes!("fixtures/root.crt"))];
     let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &root };
-    match evidence.verify(&trust, resolver, TIME) {
+    match evidence.verify(&trust, resolver, None, TIME) {
         Ok(verified) => verified.report().signature.clone(),
         Err(failed) => failed.report.signature,
     }
@@ -158,11 +158,11 @@ fn a_provided_ak_certificate_takes_the_place_of_the_included_one() {
     let certificates = [self_signed(), intermediate()];
 
     let unnamed = evidence(&certificates, |info| set_signing_certificate(info, None, None));
-    let verified = unnamed.verify(&trust, None, TIME).unwrap();
+    let verified = unnamed.verify(&trust, None, None, TIME).unwrap();
     assert_eq!(verified.report().signature.trust_anchor.as_deref(), Some("CN=Test Root CA"));
 
     let named = evidence(&certificates, |info| set_signing_certificate(info, Some(vec![cert_id(&self_signed())]), None));
-    let failed = named.verify(&trust, None, TIME).unwrap_err();
+    let failed = named.verify(&trust, None, None, TIME).unwrap_err();
     assert_eq!(failed.report.signature.status, SignatureStatus::ValidButUntrusted);
 }
 
@@ -173,11 +173,11 @@ fn a_provided_ak_certificate_serves_when_none_is_included() {
     let root = [certificate(include_bytes!("fixtures/root.crt"))];
     let provided = [ak()];
     let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &provided, trust_anchors: &root };
-    let verified = evidence(&[intermediate()], |_| {}).verify(&trust, None, TIME).unwrap();
+    let verified = evidence(&[intermediate()], |_| {}).verify(&trust, None, None, TIME).unwrap();
     assert_eq!(verified.report().signature.signer.as_deref(), Some("CN=Test Attester"));
 
     let no_anchor = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &provided, trust_anchors: &[] };
-    let failed = evidence(&[intermediate()], |_| {}).verify(&no_anchor, None, TIME).unwrap_err();
+    let failed = evidence(&[intermediate()], |_| {}).verify(&no_anchor, None, None, TIME).unwrap_err();
     assert_eq!(failed.report.signature.status, SignatureStatus::ValidButUntrusted);
 }
 

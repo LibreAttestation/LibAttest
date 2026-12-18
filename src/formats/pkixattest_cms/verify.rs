@@ -15,7 +15,9 @@ use crate::crypto::key_resolver::{KeyIdResolver, PinnedKeyResolver, ResolvedKey}
 use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate as CryptoCertificate, TrustedKeysAndCerts};
 use crate::crypto::{digest, signature_algorithm_name, CryptoError, DigestAlgorithm, PublicKey};
-use crate::formats::pkixattest_cms::{asn1, oids, profile, signed_attrs, validate_ak_certificate, PkixEvidence};
+use crate::formats::pkixattest_cms::{
+    asn1, oids, profile, signed_attrs, validate_ak_certificate, CountersignatureReport, EkTrust, PkixEvidence,
+};
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::pkixattest_cms::UnrecognizedItem;
 #[cfg(feature = "allow_lenient_parsing")]
@@ -23,7 +25,7 @@ use crate::formats::Strictness;
 
 /// The most included certificates that may match a `sid`. `SignedData.certificates` is not signed, so anyone can
 /// append certificates to it, and each candidate costs a signature verification and a path validation.
-const MAX_SKID_CANDIDATES: usize = 8;
+pub(super) const MAX_SKID_CANDIDATES: usize = 8;
 
 mod sealed {
     pub trait Sealed {}
@@ -100,6 +102,9 @@ pub struct VerificationReport {
     pub time: u64,
     /// The report on the one `SignerInfo`.
     pub signature: SignatureReport,
+    /// Every countersignature on the `SignerInfo`, in order of appearance. They never affect whether the Evidence
+    /// passes: see [`CountersignatureReport`].
+    pub countersignatures: Vec<CountersignatureReport>,
 
     /// The mode the Evidence was decoded with.
     ///
@@ -123,19 +128,19 @@ pub struct VerificationFailed<'reg, S: VerificationState> {
 }
 
 /// What the checks on the signer concluded.
-struct Outcome {
-    status: SignatureStatus,
-    status_msg: Option<String>,
-    signer: Option<String>,
-    trust_anchor: Option<String>,
+pub(super) struct Outcome {
+    pub(super) status: SignatureStatus,
+    pub(super) status_msg: Option<String>,
+    pub(super) signer: Option<String>,
+    pub(super) trust_anchor: Option<String>,
 }
 
 impl Outcome {
-    fn failed(status: SignatureStatus, status_msg: impl Into<String>) -> Self {
+    pub(super) fn failed(status: SignatureStatus, status_msg: impl Into<String>) -> Self {
         Self { status, status_msg: Some(status_msg.into()), signer: None, trust_anchor: None }
     }
 
-    fn malformed(status_msg: impl Into<String>) -> Self {
+    pub(super) fn malformed(status_msg: impl Into<String>) -> Self {
         Self::failed(SignatureStatus::Malformed, status_msg)
     }
 
@@ -158,6 +163,11 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
     /// [`report`](PkixEvidence::report). On failure [`VerificationFailed`] gives the Evidence back, in the state it
     /// was in, with the report of this attempt. Verified Evidence can be verified again, for example against other
     /// trust anchors.
+    ///
+    /// Countersignatures are listed in the report, and verified if `ek_trust` holds an EK key, EK certificate or EK
+    /// trust anchor; see [`EkTrust`]. **They never affect the result**, and neither does `ek_trust`.
+    ///
+    /// The `SignerInfo` of the Attester is checked as follows.
     ///
     /// 1. The signed `message-digest` must be the digest of `eContent`, by the `SignerInfo`'s `digestAlgorithm`.
     /// 2. The signer is found from the `sid`, in the included certificates.
@@ -190,11 +200,13 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         self,
         trust: &TrustedKeysAndCerts<'_>,
         resolver: Option<&KeyIdResolver>,
+        ek_trust: Option<&EkTrust<'_>>,
         time: u64,
     ) -> Result<PkixEvidence<'reg, Verified>, VerificationFailed<'reg, S>> {
         let report = VerificationReport {
             time,
             signature: self.signature_report(trust, resolver, time),
+            countersignatures: self.countersignature_reports(ek_trust, time),
             #[cfg(feature = "allow_lenient_parsing")]
             strictness: self.strictness,
             #[cfg(feature = "allow_lenient_parsing")]
@@ -422,7 +434,7 @@ impl<'reg> PkixEvidence<'reg, Verified> {
 
 /// Those of `certificates` that `sid` names, in their order. Every certificate is compared, rather than stopping at
 /// the first match.
-fn matching_certificates<'c>(
+pub(super) fn matching_certificates<'c>(
     certificates: &'c [CryptoCertificate],
     sid: &asn1::SignerIdentifier,
 ) -> Vec<&'c CryptoCertificate> {
@@ -532,7 +544,7 @@ fn check_uncarried_signer(
 }
 
 /// The `signing-certificate-v2` attribute, if present.
-fn signing_certificate_v2(signer_info: &asn1::SignerInfo) -> Result<Option<asn1::SigningCertificateV2>, Outcome> {
+pub(super) fn signing_certificate_v2(signer_info: &asn1::SignerInfo) -> Result<Option<asn1::SigningCertificateV2>, Outcome> {
     let attributes = signer_info.signed_attrs.iter().flat_map(|attributes| attributes.to_vec());
     let mut matching = attributes.filter(|attribute| attribute.attr_type == *oids::ID_AA_SIGNING_CERTIFICATE_V2);
     let Some(attribute) = matching.next() else {
@@ -548,7 +560,7 @@ fn signing_certificate_v2(signer_info: &asn1::SignerInfo) -> Result<Option<asn1:
 
 /// The one of `certificates` that the first `ESSCertIDv2` identifies. RFC 5035 section 3: "The first certificate
 /// identified in the sequence of certificate identifiers MUST be the certificate used to verify the signature".
-fn identified_certificate<'c>(
+pub(super) fn identified_certificate<'c>(
     signing_certificate: &asn1::SigningCertificateV2,
     certificates: &[&'c CryptoCertificate],
 ) -> Result<&'c CryptoCertificate, Outcome> {
@@ -567,13 +579,13 @@ fn identified_certificate<'c>(
 }
 
 /// The digest algorithm with this OID. The parameters are not consulted: the OID alone identifies it.
-fn supported_digest(oid: &str) -> Result<DigestAlgorithm, Outcome> {
+pub(super) fn supported_digest(oid: &str) -> Result<DigestAlgorithm, Outcome> {
     DigestAlgorithm::from_oid(oid).ok_or_else(|| {
         Outcome::failed(SignatureStatus::Unsupported, format!("Digest algorithm {oid} is not supported"))
     })
 }
 
-fn certificate_key(certificate: &CryptoCertificate, what: &str) -> Result<PublicKey, Outcome> {
+pub(super) fn certificate_key(certificate: &CryptoCertificate, what: &str) -> Result<PublicKey, Outcome> {
     certificate
         .subject_public_key_info_der()
         .and_then(|spki_der| PublicKey::from_spki_der(&spki_der))
@@ -584,10 +596,19 @@ fn certificate_key(certificate: &CryptoCertificate, what: &str) -> Result<Public
 fn check_signature(signer_info: &asn1::SignerInfo, key: &PublicKey) -> Result<(), Outcome> {
     let message = signed_attrs::signed_attrs_tbs(signer_info)
         .map_err(|error| Outcome::malformed(format!("The signed attributes cannot be encoded: {error}")))?;
+    check_signature_over(signer_info, key, &message)
+}
+
+/// Verifies the signature of `signer_info` over `message`.
+pub(super) fn check_signature_over(
+    signer_info: &asn1::SignerInfo,
+    key: &PublicKey,
+    message: &[u8],
+) -> Result<(), Outcome> {
     let algorithm = codecs::der::encode(&signer_info.signature_algorithm)
         .map_err(|error| Outcome::malformed(format!("The signature algorithm cannot be encoded: {error}")))?;
     // A signature that cannot be checked is not the same as one that is wrong.
-    key.verify(&algorithm, &message, &signer_info.signature).map_err(|error| {
+    key.verify(&algorithm, message, &signer_info.signature).map_err(|error| {
         if error.is_unsupported() {
             Outcome::failed(
                 SignatureStatus::Unsupported,
@@ -599,7 +620,7 @@ fn check_signature(signer_info: &asn1::SignerInfo, key: &PublicKey) -> Result<()
     })
 }
 
-fn algorithm_name(signer_info: &asn1::SignerInfo) -> String {
+pub(super) fn algorithm_name(signer_info: &asn1::SignerInfo) -> String {
     let oid = signer_info.signature_algorithm.algorithm.to_string();
     match signature_algorithm_name(&oid) {
         Some(name) => format!("{name} ({oid})"),

@@ -224,7 +224,7 @@ fn evidence_is_signed_and_re_parsed_with_a_registry_started_empty() {
     let pinned = PinnedKeyResolver::new(&[PublicKey::from_spki_der(&key.subject_public_key_info_der().unwrap()).unwrap()]);
     let resolver = move |key_id: &[u8]| pinned.resolve(key_id);
     let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &[] };
-    let verified = parsed.verify(&trust, Some(&resolver), 0).unwrap();
+    let verified = parsed.verify(&trust, Some(&resolver), None, 0).unwrap();
     assert_eq!(verified.elements(), builder_elements(&elements, &claims));
 
     // Under the built-in registries nothing in it is recognized, so Strict decoding rejects it.

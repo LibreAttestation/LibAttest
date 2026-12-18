@@ -8,7 +8,7 @@ Section names refer to the draft. "Lenient" and "Strict" are LibAttest's two par
 `implementation_plan.md` §3.
 
 Question numbers are stable, because the plan refers to them. Questions 15 to 17 were added in Phase 1 (the model and
-profile checks). Questions 5, 7 and 8 are withdrawn: they concerned
+profile checks). Questions 18 and 19 were added in Phase 4 (countersignatures). Questions 5, 7 and 8 are withdrawn: they concerned
 multiple `SignerInfo`s and the `ak-spki` claim, which the draft dropped in `35c8941` (2026-12-10).
 
 ## Conformance and the profile
@@ -60,7 +60,10 @@ unsigned attributes, or may it ignore them as it may ignore unrecognized signed 
 generic parser ignore them. It doesn't say whether any other profile rule applies to a countersignature
 `SignerInfo`, such as no `signing-time`, the version/`sid` pairing, or SCv2.
 
-**LibAttest:** applies only RFC 5652 §11.4 to countersignatures. Their extra attributes are ignored in both modes.
+**LibAttest:** applies RFC 5652 §11.4 to countersignatures, and checks `signing-certificate-v2`, when present, by the
+rules it applies to the AK's; `countersign()` adds it when the countersigner has a certificate. There is no
+version/`sid` or `signing-time` rule. Extra attributes are ignored in every mode and returned to the caller. For
+`signedAttrs`, see question 18.
 
 ## Signers
 
@@ -144,6 +147,34 @@ sentences disagree about whether Evidence with a BER countersignature is non-con
 **LibAttest:** the value of every attribute, the `countersignature` ones included, must be exactly one well-formed DER
 TLV (definite, minimal lengths), or the Evidence is rejected (`InvalidEncoding`) in every mode. The contents are not
 decoded: a countersignature that is DER but is not a `SignerInfo` is accepted, and is not an unrecognized item.
+
+### 18. Does a countersignature need `signedAttrs`?
+
+This is a minor gap. RFC 5652 lets a countersignature omit `signedAttrs`; its signature is then over the contents
+octets of the countersigned `signature` value. The draft's MUST for `signedAttrs` is about the AK's `SignerInfo` only.
+For countersignatures it says that they SHOULD include a signed attribute naming their type, and it does not specify
+how they are processed. So the direct-signed form appears to be allowed, although such a countersignature can carry no
+type attribute.
+
+**Suggestion:** say whether the profile's countersignatures require `signedAttrs`. Suggested wording for
+*Countersignatures*: A countersignature's SignerInfo MUST include signedAttrs, containing exactly one message-digest
+attribute and no content-type attribute (RFC 5652, Section 11.4).
+
+**LibAttest:** takes the profile to require `signedAttrs`, and `countersign()` always makes them. Lenient mode accepts
+the direct-signed form and verifies it. The other modes report that countersignature as `Malformed`, which is tighter
+than the draft text. Neither changes the result for the Evidence.
+
+### 19. Countersignatures of countersignatures
+
+RFC 5652 §11.4 lets a countersignature's `SignerInfo` carry a `countersignature` attribute itself, to any depth. The
+draft doesn't say whether the profile allows that, what such a countersignature would mean, or whether a Verifier
+should process it.
+
+**Suggestion:** the draft should address nested countersignatures: either forbid them, or say what they cover and how
+they are processed.
+
+**LibAttest:** verifies only the countersignatures on the AK's `SignerInfo`. A nested one is returned, unprocessed and
+unauthenticated, among its parent's unsigned attributes in the report. `countersign()` never creates one.
 
 ## Algorithms and attributes
 

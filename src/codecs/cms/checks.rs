@@ -17,6 +17,7 @@ const ID_SIGNED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.1
 const ID_CT_PKIX_EVIDENCE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.4.1.32473.100.9998");
 const ID_CONTENT_TYPE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.3");
 const ID_MESSAGE_DIGEST: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
+const ID_COUNTERSIGNATURE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.6");
 const ID_SIGNING_TIME: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.5");
 
 const ID_SHA256: &str = "2.16.840.1.101.3.4.2.1";
@@ -119,6 +120,50 @@ pub fn assert_parses_as_cms(der: &[u8], expected: &ExpectedShape) {
 
     // 7. The input is DER as a third-party encoder understands it.
     assert_eq!(content_info.to_der().expect("step 7: re-encoding"), der, "step 7: re-encoding");
+}
+
+/// Panics, naming the step, unless each countersignature of the one `SignerInfo` in `der` is a CMS `SignerInfo` over
+/// that signature (RFC 5652 section 11.4), signed with ECDSA P-256 by the key in `ek_spki_der`. Returns how many
+/// there are.
+pub fn assert_countersignatures_parse_as_cms(der: &[u8], ek_spki_der: &[u8]) -> usize {
+    let content_info = ContentInfo::from_der(der).expect("ContentInfo");
+    let signed_data: SignedData = content_info.content.decode_as().expect("SignedData");
+    let signer = signed_data.signer_infos.0.get(0).expect("SignerInfo");
+
+    let mut count = 0;
+    let unsigned = signer.unsigned_attrs.iter().flat_map(|attributes| attributes.iter());
+    for attribute in unsigned.filter(|attribute| attribute.oid == ID_COUNTERSIGNATURE) {
+        for value in attribute.values.iter() {
+            let countersignature: SignerInfo = value.decode_as().expect("countersignature: SignerInfo");
+            let attributes = countersignature.signed_attrs.as_ref().expect("countersignature: signedAttrs");
+            assert!(
+                attributes.iter().all(|attribute| attribute.oid != ID_CONTENT_TYPE),
+                "countersignature: content-type"
+            );
+            let message_digest = attributes
+                .iter()
+                .find(|attribute| attribute.oid == ID_MESSAGE_DIGEST)
+                .and_then(|attribute| attribute.values.get(0))
+                .expect("countersignature: message-digest");
+            let message_digest: OctetString = message_digest.decode_as().expect("countersignature: message-digest");
+            assert_eq!(countersignature.digest_alg.oid.to_string(), ID_SHA256, "countersignature: digestAlgorithm");
+            assert_eq!(
+                message_digest.as_bytes(),
+                &Sha256::digest(signer.signature.as_bytes())[..],
+                "countersignature: message-digest"
+            );
+            verify_signature(
+                &countersignature.signature_algorithm.oid.to_string(),
+                ID_SHA256,
+                ek_spki_der,
+                &attributes.to_der().expect("countersignature: signedAttrs encoding"),
+                countersignature.signature.as_bytes(),
+            );
+            count += 1;
+        }
+    }
+    assert_eq!(content_info.to_der().expect("re-encoding"), der, "re-encoding");
+    count
 }
 
 fn check_sid(signer: &SignerInfo, expected: &ExpectedSid) {

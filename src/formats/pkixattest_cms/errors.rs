@@ -33,7 +33,7 @@ pub enum PkixAttestError {
     /// signature. Attach the missing signature made elsewhere, for example in an offboard HSM.
     Incomplete(String),
 
-    /// Signature generation failed -- due to an error with the signer's key, certificate, or from
+    /// Signature generation failed -- due to an error with the signer's or countersigner's key, certificate, or from
     /// the underlying cryptographic module. This includes an AK of a key type with no known CMS digest algorithm,
     /// and asking for, or attaching, an external signature when no signer is pending.
     Signer(String),
@@ -71,7 +71,8 @@ pub enum EvidenceValidationError {
     /// `SignerInfo.signedAttrs` is absent.
     SignedAttrsAbsent,
     /// `signedAttrs` has other than exactly one `content-type` or `message-digest` attribute, or more than one
-    /// `signing-certificate-v2`.
+    /// `signing-certificate-v2`. `countersign()` raises it for an extra signed attribute of a type that it sets
+    /// itself or that a countersignature's `signedAttrs` must not have.
     SignedAttributeCount,
     /// A `content-type`, `message-digest` or `signing-certificate-v2` attribute has other than exactly one value.
     AttributeValueCount,

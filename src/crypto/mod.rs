@@ -31,6 +31,8 @@ pub enum SigningAlg {
     MlDsa44,
     MlDsa65,
     MlDsa87,
+    /// RSA-PSS with a modulus of this many bits. Signing hashes with SHA-256 for 2048 bits, SHA-384 for 3072 and
+    /// SHA-512 for 4096; verification accepts any of the three for any size.
     RsaPss(u16),
     Ecdsa(u16),
 }

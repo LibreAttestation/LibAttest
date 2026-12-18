@@ -109,7 +109,13 @@ pub fn assert_parses_as_cms(der: &[u8], expected: &ExpectedShape) {
     // 6. The signature, over the signed attributes as `der` encodes them: a universal SET OF.
     let message = attributes.to_der().expect("step 6: signedAttrs encoding");
     assert_eq!(message[0], 0x31, "step 6: SET OF tag");
-    verify_signature(&signer.signature_algorithm.oid.to_string(), &expected.ak_spki_der, &message, signer.signature.as_bytes());
+    verify_signature(
+        &signer.signature_algorithm.oid.to_string(),
+        &digest_oid,
+        &expected.ak_spki_der,
+        &message,
+        signer.signature.as_bytes(),
+    );
 
     // 7. The input is DER as a third-party encoder understands it.
     assert_eq!(content_info.to_der().expect("step 7: re-encoding"), der, "step 7: re-encoding");
@@ -131,7 +137,7 @@ fn check_sid(signer: &SignerInfo, expected: &ExpectedSid) {
     }
 }
 
-fn verify_signature(algorithm: &str, spki_der: &[u8], message: &[u8], signature: &[u8]) {
+fn verify_signature(algorithm: &str, digest_oid: &str, spki_der: &[u8], message: &[u8], signature: &[u8]) {
     let spki = SubjectPublicKeyInfoRef::from_der(spki_der).expect("step 6: AK SPKI");
     let point = spki.subject_public_key.raw_bytes();
 
@@ -151,9 +157,20 @@ fn verify_signature(algorithm: &str, spki_der: &[u8], message: &[u8], signature:
             use rsa::pkcs8::DecodePublicKey;
             let key = rsa::RsaPublicKey::from_public_key_der(spki_der).expect("step 6: RSA key");
             let signature = rsa::pss::Signature::try_from(signature).expect("step 6: RSA-PSS signature");
-            rsa::pss::VerifyingKey::<Sha256>::new(key)
-                .verify(message, &signature)
-                .expect("step 6: RSA-PSS verification");
+            // LibAttest signs with the digest of `digestAlgorithm`, and a salt of its length.
+            macro_rules! pss {
+                ($hash:ty) => {
+                    rsa::pss::VerifyingKey::<$hash>::new(key)
+                        .verify(message, &signature)
+                        .expect("step 6: RSA-PSS verification")
+                };
+            }
+            match digest_oid {
+                ID_SHA256 => pss!(Sha256),
+                ID_SHA384 => pss!(Sha384),
+                ID_SHA512 => pss!(Sha512),
+                other => panic!("step 6: digestAlgorithm {other}"),
+            }
         }
         "2.16.840.1.101.3.4.3.17" | "2.16.840.1.101.3.4.3.18" | "2.16.840.1.101.3.4.3.19" => {}
         other => panic!("step 6: signatureAlgorithm {other}"),

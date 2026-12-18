@@ -107,6 +107,9 @@
 //! (`id-evidence-claim-key-identifier` is [`oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER`]).
 
 pub(crate) mod asn1;
+// TODO: review this re-export manually during code review. It makes public the `asn1` types that
+//   `PkixEvidence::signer_info` and `PkixEvidence::evidence` return, and those needed to name and match their fields.
+pub use asn1::{Attribute, ContentInfo, IssuerAndSerialNumber, SignerIdentifier, SignerInfo};
 pub mod errors;
 pub use errors::{EvidenceValidationError, PkixAttestError};
 mod json;

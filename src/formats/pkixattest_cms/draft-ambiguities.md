@@ -151,7 +151,8 @@ The profile doesn't say which `digestAlgorithm` goes with which signature algori
 **Suggestion:** reference RFC 9882 (ML-DSA in CMS), RFC 5753 / RFC 5754 (ECDSA, SHA-2) and RFC 4056 (RSA-PSS), or
 give a table.
 
-**LibAttest:** ECDSA P-256 → SHA-256, P-384 → SHA-384, P-521 → SHA-512; RSA-PSS → SHA-256; ML-DSA → SHA-512.
+**LibAttest:** ECDSA P-256 → SHA-256, P-384 → SHA-384, P-521 → SHA-512; ML-DSA → SHA-512; RSA-PSS → by modulus size
+when producing (below 3072 bits SHA-256, below 4096 SHA-384, otherwise SHA-512).
 
 ### 12. `cmsAlgorithmProtect`
 

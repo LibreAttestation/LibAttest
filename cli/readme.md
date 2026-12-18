@@ -9,8 +9,9 @@ library's `allow_lenient_parsing` feature and decodes with `Strictness::Lenient`
 
 `attesttool attest --sig-alg` accepts `mldsa44`, `mldsa65`, `mldsa87`,
 `rsa2048`, `rsa3072`, `rsa4096`, `p224`, `p256`, `p384`, and `p521`.
-RSA profiles use RSA-PSS with SHA-256; ECDSA profiles use the curve-specific
-SHA-2 digest.
+RSA profiles use RSA-PSS with a hash that follows the modulus size (`rsa2048`
+SHA-256, `rsa3072` SHA-384, `rsa4096` SHA-512); ECDSA profiles use the
+curve-specific SHA-2 digest.
 
 Signed Evidence is checked before it is written: `attest` decodes its own output with the library's Strict
 `SignedPkixEvidence::from_der` and fails, writing nothing, if that is rejected.

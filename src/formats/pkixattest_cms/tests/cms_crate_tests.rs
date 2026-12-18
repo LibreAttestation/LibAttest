@@ -74,6 +74,21 @@ fn rsa_pss() {
     certified(common::rsa_ak());
 }
 
+/// The digest, and so the signature's hash, follows the modulus size: SHA-384 for RSA-3072, SHA-512 for RSA-4096.
+#[test]
+fn rsa_pss_hash_follows_the_modulus_size() {
+    for (bits, digest_oid) in [(3072, "2.16.840.1.101.3.4.2.2"), (4096, "2.16.840.1.101.3.4.2.3")] {
+        let (key, spki) = common::uncertified_rsa_ak(bits);
+        let mut builder = builder();
+        let payload_der = builder.encode().unwrap();
+        builder.add_signer(AkSigner::from_spki(spki.clone()).with_key_id(b"kid".to_vec()).with_key(&key)).unwrap();
+        let der = builder.sign().unwrap().to_der().unwrap();
+        let evidence = PkixEvidence::from_der(&der, None, None).unwrap();
+        assert_eq!(evidence.signer_info().unwrap().digest_algorithm.algorithm.to_string(), digest_oid);
+        check(&der, ExpectedShape { sid: ExpectedSid::SubjectKeyIdentifier(b"kid".to_vec()), payload_der, ak_spki_der: spki });
+    }
+}
+
 /// The `subjectKeyIdentifier` of an AK given as an SPKI, without a key ID, is RFC 5280 method (1): SHA-1 of the
 /// BIT STRING's contents, which for a P-256 key is the 65-byte point at the end of the SPKI.
 #[test]

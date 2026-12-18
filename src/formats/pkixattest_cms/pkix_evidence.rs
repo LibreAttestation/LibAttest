@@ -655,7 +655,11 @@ impl<'reg> PkixEvidence<'reg> {
     }
 
     /// Attaches a signature made elsewhere, over [`Self::to_be_signed`], for the pending signer. The signature is
-    /// not verified: it is recorded as given.
+    /// not verified, and the algorithm is not checked against the AK: both are recorded as given.
+    ///
+    /// `digestAlgorithm` and `message-digest` are fixed by the AK's key (for RSA, by its modulus size) and don't
+    /// follow the signature: an RSA-PSS signature made with another hash is recorded with that mismatch. Signing
+    /// externally is the way to use such a pairing of key size and hash.
     ///
     /// `ak` must be the pending signer, compared by its SPKI (from the certificate for [`Ak::Certificate`]); the
     /// rest of the `Ak` is not compared. `signature_algorithm_der` is the DER `AlgorithmIdentifier` to record.

@@ -11,6 +11,7 @@ mod common;
 use attest::crypto::ak::{Ak, AkSigner};
 use attest::formats::pkixattest_cms::{
     EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence, PkixEvidenceBuilder,
+    SignerIdentifier,
 };
 use attest::formats::{EvidenceFormat, FormatError};
 use attest::Signer;
@@ -103,7 +104,8 @@ fn a_key_id_is_the_subject_key_identifier() {
         let der = builder.sign().unwrap().to_der().unwrap();
         let evidence = PkixEvidence::from_der(&der, None, None).unwrap();
         // `subjectKeyIdentifier [0] IMPLICIT OCTET STRING`, so a `SignerInfo` of version 3.
-        assert_eq!(rasn::der::encode(&evidence.signer_info().unwrap().sid).unwrap(), b"\x80\x03kid");
+        let sid = &evidence.signer_info().unwrap().sid;
+        assert!(matches!(sid, SignerIdentifier::SubjectKeyIdentifier(id) if id.as_ref() == b"kid"));
         assert_eq!(evidence.certificates().len(), certificates);
     }
 }

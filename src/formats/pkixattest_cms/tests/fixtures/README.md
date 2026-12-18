@@ -6,6 +6,7 @@ certificates. **Regenerating them is a deliberate act.** The private keys are fo
 ```
 root.crt -> int.crt -> ak-ecdsa, ak-mldsa44, ak-rsapss, ak-ed25519, ak-no-eku, countersigner
 uncertified-ak.key / uncertified-ak.spki     an AK with no certificate (ECDSA P-256)
+ak-rsa3072.key, ak-rsa4096.key               RSA AKs with no certificate, for the hash that follows the modulus size
 ```
 
 Certificates are PEM. Keys (PKCS#8) and the SPKI are PEM too. The CA private keys are not kept.
@@ -47,6 +48,8 @@ leaf() {
 ec ak-ecdsa.key
 openssl genpkey -algorithm ML-DSA-44 -out ak-mldsa44.key
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out ak-rsapss.key
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out ak-rsa3072.key
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out ak-rsa4096.key
 openssl genpkey -algorithm ED25519 -out ak-ed25519.key
 ec ak-no-eku.key
 ec countersigner.key

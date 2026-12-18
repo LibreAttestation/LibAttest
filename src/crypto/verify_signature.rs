@@ -38,16 +38,31 @@ impl DigestAlgorithm {
         }
     }
 
+    /// The digest of an RSA-PSS signature that LibAttest produces with a key of this modulus size: SHA-256 below
+    /// 3072 bits, SHA-384 from 3072 to below 4096, and SHA-512 from 4096. It only chooses what is produced:
+    /// verification accepts any of the three for any key size.
+    pub(crate) fn for_rsa_pss_signing(modulus_bits: usize) -> Self {
+        match modulus_bits {
+            ..3072 => Self::Sha256,
+            3072..4096 => Self::Sha384,
+            _ => Self::Sha512,
+        }
+    }
+
+    /// The last arc of the digest's object identifier, `2.16.840.1.101.3.4.2.n`.
+    pub(super) fn oid_last_arc(self) -> u8 {
+        match self {
+            Self::Sha256 => 1,
+            Self::Sha384 => 2,
+            Self::Sha512 => 3,
+        }
+    }
+
     /// The DER `AlgorithmIdentifier` of the digest, with absent parameters, as RFC 5754 section 2 requires of a
     /// generator.
     pub(crate) fn algorithm_identifier_der(self) -> Vec<u8> {
         // SEQUENCE { OBJECT IDENTIFIER 2.16.840.1.101.3.4.2.n }
-        let last_arc = match self {
-            Self::Sha256 => 1,
-            Self::Sha384 => 2,
-            Self::Sha512 => 3,
-        };
-        vec![0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, last_arc]
+        vec![0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, self.oid_last_arc()]
     }
 
     pub(super) fn output_len(self) -> usize {

@@ -85,7 +85,7 @@ remove the TODO, and update this plan and `draft-ambiguities.md`. List them with
 Questions 1 (a second `signing-certificate-v2` is rejected), 3 (no note for ESS v1) and 4 (`digestAlgorithms`
 matched by OID) are answered and in the code.
 
-**Decided 2026-12-18:**
+**Decided 2026-12-18** (the signing side is in the code; accepting any hash is Phase 3's):
 - **RSA-PSS hash when producing follows the modulus size:** below 3072 bits SHA-256, from 3072 to below 4096 SHA-384,
   4096 and above SHA-512. It applies to LibAttest's RSA signer (in `crypto`, so `pkix-attest` and the CLI follow it
   too) and to the CMS `digestAlgorithm`, taken from the AK's public key for local and external signers alike.
@@ -871,7 +871,8 @@ The check is one test helper, `assert_parses_as_cms(der: &[u8], expected: &Expec
 4. There is exactly one `SignerInfo`, and its `version` and `sid` choice match `expected`. `signed_attrs` is present
    and has exactly one `content-type` and one `message-digest`, and no `signing-time`.
 5. `message-digest` equals the digest of the `eContent` octets, computed with `sha2` directly.
-6. For ECDSA and RSA-PSS signers, the signature is verified with the RustCrypto `p256`/`p384`/`p521`/`rsa` crates,
+6. For ECDSA and RSA-PSS signers (RSA-PSS with the hash of `digestAlgorithm`, as LibAttest produces it), the
+   signature is verified with the RustCrypto `p256`/`p384`/`p521`/`rsa` crates,
    over the `signed_attrs` re-encoded by `der` as a universal `SET OF`. This checks the RFC 5652 §5.4 tag rule
    independently of `signed_attrs.rs`. ML-DSA signers are not checked here: there is no independent ML-DSA
    implementation among the dependencies, and OpenSSL covers them in Phase 7.
@@ -1407,6 +1408,8 @@ pub mod pkixattest_cms {
     pub use known_elements::{ElementConfig, KnownElementTypes};
     pub use errors::PkixAttestError;                    // §8.1
     pub use parser::UnrecognizedItem;
+    // What `signer_info()` and `evidence()` expose (§0.1); `mod asn1` stays crate-private. TODO: manual review.
+    pub use asn1::{Attribute, ContentInfo, IssuerAndSerialNumber, SignerIdentifier, SignerInfo};
     pub use pkix_evidence::{ClaimValueType, Element, PkixEvidenceBuilder, PkixEvidence};  // `Ak`, `AkSigner`: `crypto::ak`
     pub use verify::{VerificationState, Unverified, Verified, VerificationFailed};       // decision 14
     pub use verify::{VerificationReport, SignatureReport, SignatureStatus};
@@ -1420,7 +1423,7 @@ pub mod pkixattest_cms {
 
     impl<'a, S: VerificationState> PkixEvidence<'a, S> {                 // every state
         pub fn to_der(&self) -> Result<Vec<u8>, PkixAttestError>;            // Incomplete while a signer is pending
-        pub fn evidence(&self) -> Result<asn1::ContentInfo, PkixAttestError>;   // Incomplete while pending
+        pub fn evidence(&self) -> Result<ContentInfo, PkixAttestError>;   // Incomplete while pending
         pub fn to_pem(&self) -> Result<String, PkixAttestError>;             // "EVIDENCE"
         pub fn signer_info(&self) -> Option<&SignerInfo>;                  // None while the signer is pending
         pub fn certificates(&self) -> &[Certificate];

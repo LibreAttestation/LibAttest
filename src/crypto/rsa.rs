@@ -1,7 +1,8 @@
 //! RSA-PSS on RustCrypto's `rsa` crate: an implementation of [`Signer`], and signature verification.
 //!
-//! Signing uses SHA-256, MGF1 with SHA-256 and a 32-byte salt. Verification takes the digest and salt length from
-//! the signature's `AlgorithmIdentifier`.
+//! Signing takes the hash from the key's modulus size ([`DigestAlgorithm::for_rsa_pss_signing`]), with MGF1 over the
+//! same hash and a salt of the hash's length. Verification takes the digest and salt length from the signature's
+//! `AlgorithmIdentifier`, whatever the key size.
 
 use super::{CryptoError, Signer, SigningAlg, verify_signature::DigestAlgorithm};
 use pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
@@ -76,6 +77,10 @@ impl Key {
         Ok(Self { algorithm, key })
     }
 
+    fn digest(&self) -> DigestAlgorithm {
+        DigestAlgorithm::for_rsa_pss_signing(self.key.n().bits())
+    }
+
     pub(super) fn export_private_key(&self) -> Result<Vec<u8>, CryptoError> {
         self.key
             .to_pkcs8_der()
@@ -90,7 +95,7 @@ impl Signer for Key {
     }
 
     fn algorithm_identifier_der(&self) -> Vec<u8> {
-        RSA_PSS_SHA256_ALGORITHM_IDENTIFIER.to_vec()
+        pss_algorithm_identifier(self.digest())
     }
 
     fn subject_public_key_info_der(&self) -> Result<Vec<u8>, CryptoError> {
@@ -106,17 +111,29 @@ impl Signer for Key {
         let mut probe = [0u8; 1];
         rng.try_fill_bytes(&mut probe)
             .map_err(|e| CryptoError::Randomness(e.to_string()))?;
-        rsa::pss::SigningKey::<sha2::Sha256>::new_with_salt_len(self.key.clone(), 32)
-            .try_sign_with_rng(&mut rng, message)
-            .map(|signature| signature.to_vec())
-            .map_err(|e| CryptoError::Signing(e.to_string()))
+        let (key, digest) = (self.key.clone(), self.digest());
+        let salt_len = digest.output_len();
+        match digest {
+            DigestAlgorithm::Sha256 => rsa::pss::SigningKey::<sha2::Sha256>::new_with_salt_len(key, salt_len)
+                .try_sign_with_rng(&mut rng, message),
+            DigestAlgorithm::Sha384 => rsa::pss::SigningKey::<sha2::Sha384>::new_with_salt_len(key, salt_len)
+                .try_sign_with_rng(&mut rng, message),
+            DigestAlgorithm::Sha512 => rsa::pss::SigningKey::<sha2::Sha512>::new_with_salt_len(key, salt_len)
+                .try_sign_with_rng(&mut rng, message),
+        }
+        .map(|signature| signature.to_vec())
+        .map_err(|e| CryptoError::Signing(e.to_string()))
     }
 }
 
-/// RSA-PSS with SHA-256, MGF1 with SHA-256, and a 32-byte salt.
-const RSA_PSS_SHA256_ALGORITHM_IDENTIFIER: &[u8] = &[
-    0x30, 0x41, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a, 0x30, 0x34, 0xa0, 0x0f, 0x30, 0x0d,
-    0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0xa1, 0x1c, 0x30, 0x1a, 0x06, 0x09,
-    0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
-    0x04, 0x02, 0x01, 0x05, 0x00, 0xa2, 0x03, 0x02, 0x01, 0x20,
-];
+/// The DER `AlgorithmIdentifier` of RSA-PSS with `digest`, MGF1 with `digest`, and a salt as long as the digest.
+fn pss_algorithm_identifier(digest: DigestAlgorithm) -> Vec<u8> {
+    let arc = digest.oid_last_arc();
+    let salt_len = digest.output_len() as u8;
+    vec![
+        0x30, 0x41, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a, 0x30, 0x34, 0xa0, 0x0f, 0x30,
+        0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, arc, 0x05, 0x00, 0xa1, 0x1c, 0x30, 0x1a,
+        0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48,
+        0x01, 0x65, 0x03, 0x04, 0x02, arc, 0x05, 0x00, 0xa2, 0x03, 0x02, 0x01, salt_len,
+    ]
+}

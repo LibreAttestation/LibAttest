@@ -201,6 +201,41 @@ fn rustcrypto_profiles_map_to_oids_and_sign_and_verify() {
     }
 }
 
+/// The hash of an RSA-PSS signature follows the modulus size (RSA-2048 is covered above). The expected
+/// `AlgorithmIdentifier`s are OpenSSL's, from a certificate signed with `-sigopt rsa_padding_mode:pss
+/// -sigopt rsa_pss_saltlen:digest` and the hash.
+#[test]
+fn rsa_pss_hash_follows_the_modulus_size() {
+    fn check<D: sha2::Digest + sha2::digest::FixedOutputReset>(bits: u16, pem: &str, expected_algorithm: &str) {
+        let der = der::pem::decode_vec(pem.as_bytes()).unwrap().1;
+        let key = SigningKey::import(SigningAlg::RsaPss(bits), &der).unwrap();
+        let algorithm = key.algorithm_identifier_der();
+        assert_eq!(algorithm, codecs::hex::decode(expected_algorithm).unwrap());
+
+        let message = b"RSA-PSS by modulus size";
+        let signature = key.sign(message).unwrap();
+        let spki = key.subject_public_key_info_der().unwrap();
+        PublicKey::from_spki_der(&spki).unwrap().verify(&algorithm, message, &signature).unwrap();
+        // With an independent implementation, whose salt length is the hash's.
+        let public_key = ::rsa::RsaPublicKey::from_public_key_der(&spki).unwrap();
+        ::rsa::pss::VerifyingKey::<D>::new(public_key)
+            .verify(message, &::rsa::pss::Signature::try_from(signature.as_slice()).unwrap())
+            .unwrap();
+    }
+    check::<sha2::Sha384>(
+        3072,
+        include_str!("../../formats/pkixattest_cms/tests/fixtures/ak-rsa3072.key"),
+        "304106092a864886f70d01010a3034a00f300d06096086480165030402020500a11c301a06092a864886f70d010108300d0609\
+         6086480165030402020500a203020130",
+    );
+    check::<sha2::Sha512>(
+        4096,
+        include_str!("../../formats/pkixattest_cms/tests/fixtures/ak-rsa4096.key"),
+        "304106092a864886f70d01010a3034a00f300d06096086480165030402030500a11c301a06092a864886f70d010108300d0609\
+         6086480165030402030500a203020140",
+    );
+}
+
 #[test]
 fn public_key_verification_rejects_wrong_keys_and_reports_unsupported_algorithms() {
     let message = b"public-key verification error handling";

@@ -40,6 +40,18 @@ pub fn rsa_ak() -> (SigningKey, Certificate) {
     )
 }
 
+/// An RSA key of a size other than [`rsa_ak`]'s, used without a certificate.
+pub fn uncertified_rsa_ak(bits: u16) -> (SigningKey, Vec<u8>) {
+    let pem = match bits {
+        3072 => include_str!("fixtures/ak-rsa3072.key"),
+        4096 => include_str!("fixtures/ak-rsa4096.key"),
+        _ => panic!("no RSA-{bits} fixture"),
+    };
+    let key = key(SigningAlg::RsaPss(bits), pem);
+    let spki = key.subject_public_key_info_der().unwrap();
+    (key, spki)
+}
+
 pub fn uncertified_ak() -> (SigningKey, Vec<u8>) {
     let key = key(SigningAlg::Ecdsa(256), include_str!("fixtures/uncertified-ak.key"));
     let spki = pem_der(include_str!("fixtures/uncertified-ak.spki"));

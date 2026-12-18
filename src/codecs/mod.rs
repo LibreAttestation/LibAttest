@@ -16,6 +16,7 @@
 //      decoder carries a `TODO` at the site where that would go.
 
 pub mod base64;
+pub mod cms;
 pub mod der;
 pub mod hex;
 pub mod pem;

@@ -427,7 +427,7 @@ pub struct EssCertIdV2 {
 }
 
 /// The `DEFAULT` of `ESSCertIDv2.hashAlgorithm`: SHA-256 (`id-sha256`) with absent parameters.
-fn sha256_algorithm_identifier() -> AlgorithmIdentifier {
+pub(super) fn sha256_algorithm_identifier() -> AlgorithmIdentifier {
     AlgorithmIdentifier { algorithm: oids::ID_SHA256.clone(), parameters: None }
 }
 

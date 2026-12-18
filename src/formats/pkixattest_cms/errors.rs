@@ -29,14 +29,13 @@ pub enum PkixAttestError {
     /// [`KnownClaimTypes::add`](super::KnownClaimTypes::add) has a name or OID that already exists in the local registry.
     RegistryConflict(String),
 
-    // Phase 2: no code produces `Incomplete` until `sign()` exists.
-
     /// The Evidence cannot be encoded while a registered signer is still waiting for its externally-generated
     /// signature. Attach the missing signature made elsewhere, for example in an offboard HSM.
     Incomplete(String),
 
     /// Signature generation failed -- due to an error with the signer's key, certificate, or from
-    /// the underlying cryptographic module.
+    /// the underlying cryptographic module. This includes an AK of a key type with no known CMS digest algorithm,
+    /// and asking for, or attaching, an external signature when no signer is pending.
     Signer(String),
 }
 

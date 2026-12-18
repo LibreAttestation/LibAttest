@@ -19,6 +19,7 @@ mod rsa;
 mod verify_signature;
 pub mod x509;
 pub use verify_signature::PublicKey;
+pub(crate) use verify_signature::{digest, DigestAlgorithm};
 
 use std::fmt;
 

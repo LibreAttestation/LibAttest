@@ -1,0 +1,113 @@
+//! LibAttest's signed output, read by the independent `cms` crate (through `src/codecs/cms/checks.rs`): one round
+//! trip each for ML-DSA-44, ECDSA P-256 and RSA-PSS with a certified AK, one for an uncertified AK, and one for an
+//! external signature.
+
+#[path = "../../../codecs/cms/checks.rs"]
+mod cms_checks;
+mod common;
+
+use attest::crypto::ak::AkSigner;
+use attest::crypto::x509::Certificate;
+use attest::codecs;
+use attest::crypto::PublicKey;
+use attest::formats::pkixattest_cms::{PkixEvidence, PkixEvidenceBuilder};
+use attest::formats::EvidenceFormat;
+use attest::{Signer, SigningKey};
+use cms_checks::{assert_parses_as_cms, ExpectedShape, ExpectedSid};
+
+const JSON: &str = r#"{
+    "platform": { "vendor": "Acme" },
+    "transaction": { "nonce": "AAEC", "timestamp": 1763726400 },
+    "key": [ { "key_identifier": "k1", "key_purpose": ["sign"] } ] }"#;
+
+fn builder<'ak>() -> PkixEvidenceBuilder<'static, 'ak> {
+    PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap()
+}
+
+/// The `cms` crate's checks, plus what they don't cover: that LibAttest decodes its own output, and that the
+/// signature verifies for every algorithm, ML-DSA included.
+fn check(der: &[u8], expected: ExpectedShape) {
+    assert_parses_as_cms(der, &expected);
+    let evidence = PkixEvidence::from_der(der, None, None).unwrap();
+    assert_eq!(evidence.to_der().unwrap(), der);
+    assert_eq!(evidence.elements(), builder().elements().clone());
+    let signer_info = evidence.signer_info().unwrap();
+    PublicKey::from_spki_der(&expected.ak_spki_der)
+        .unwrap()
+        .verify(
+            &rasn::der::encode(&signer_info.signature_algorithm).unwrap(),
+            &rasn::der::encode(signer_info.signed_attrs.as_ref().unwrap()).unwrap(),
+            &signer_info.signature,
+        )
+        .unwrap();
+}
+
+fn certified((key, certificate): (SigningKey, Certificate)) {
+    let mut builder = builder();
+    let payload_der = builder.encode().unwrap();
+    builder
+        .add_signer(AkSigner::from_certificate(certificate.clone(), vec![common::int_ca()]).with_key(&key))
+        .unwrap();
+    let der = builder.sign().unwrap().to_der().unwrap();
+    check(
+        &der,
+        ExpectedShape {
+            sid: ExpectedSid::IssuerAndSerialNumber(certificate.der().to_vec()),
+            payload_der,
+            ak_spki_der: key.subject_public_key_info_der().unwrap(),
+        },
+    );
+}
+
+#[test]
+fn ecdsa_p256() {
+    certified(common::ecdsa_ak());
+}
+
+#[test]
+fn ml_dsa_44() {
+    certified(common::mldsa_ak());
+}
+
+#[test]
+fn rsa_pss() {
+    certified(common::rsa_ak());
+}
+
+/// The `subjectKeyIdentifier` of an AK given as an SPKI, without a key ID, is RFC 5280 method (1): SHA-1 of the
+/// BIT STRING's contents, which for a P-256 key is the 65-byte point at the end of the SPKI.
+#[test]
+fn uncertified_signer_with_a_derived_key_id() {
+    let (key, spki) = common::uncertified_ak();
+    let mut builder = builder();
+    let payload_der = builder.encode().unwrap();
+    builder.add_signer(AkSigner::from_spki(spki.clone()).with_key(&key)).unwrap();
+    let der = builder.sign().unwrap().to_der().unwrap();
+    // From OpenSSL, for the fixture:
+    // openssl pkey -pubin -in uncertified-ak.spki -outform DER | tail -c 65 | sha1sum
+    let key_id = codecs::hex::decode("a2c014cf59030387a88f6452edb9ec985c6a8e70").unwrap();
+    check(&der, ExpectedShape { sid: ExpectedSid::SubjectKeyIdentifier(key_id), payload_der, ak_spki_der: spki });
+}
+
+/// The external path: `to_be_signed()`, a separate signer, `add_external_signature`.
+#[test]
+fn external_signature() {
+    let (key, certificate) = common::ecdsa_ak();
+    let mut builder = builder();
+    let payload_der = builder.encode().unwrap();
+    builder.add_signer(AkSigner::from_certificate(certificate.clone(), Vec::new())).unwrap();
+    let mut evidence = builder.sign().unwrap();
+
+    let signature = key.sign(&evidence.to_be_signed().unwrap()).unwrap();
+    let ak = evidence.pending_signers().remove(0);
+    evidence.add_external_signature(&ak, &key.algorithm_identifier_der(), &signature).unwrap();
+
+    check(
+        &evidence.to_der().unwrap(),
+        ExpectedShape {
+            sid: ExpectedSid::IssuerAndSerialNumber(certificate.der().to_vec()),
+            payload_der,
+            ak_spki_der: key.subject_public_key_info_der().unwrap(),
+        },
+    );
+}

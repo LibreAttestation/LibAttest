@@ -11,6 +11,8 @@ rust-version = "1.88"
 
 [dependencies]
 bouncycastle-core = { path = "../../bouncycastle/bc-rust/crypto/core" }
+# SHA-1, for RFC 5280 key identifiers. Already in the build through bouncycastle-pqc and -rng.
+bouncycastle-digest = { path = "../../bouncycastle/bc-rust/crypto/digest" }
 bouncycastle-pkix = { path = "../../bouncycastle/bc-rust/pkix", default-features = false, features = ["alloc"] }
 bouncycastle-pqc = { path = "../../bouncycastle/bc-rust/crypto/pqc" }
 bouncycastle-rng = { path = "../../bouncycastle/bc-rust/crypto/rng" }
@@ -34,6 +36,10 @@ serde = { version = "1.0.228", features = ["derive"] }
 chrono = "0.4.42"
 indexmap = {version = "2.11.4", features = ["serde"]}
 
+[dev-dependencies]
+# An independent CMS implementation; imported only by src/codecs/cms/checks.rs.
+cms = "0.2"
+
 [lib]
 name = "attest"
 
@@ -52,6 +58,14 @@ path = "src/formats/pkixattest_cms/tests/builder_tests.rs"
 [[test]]
 name = "custom_claim_tests"
 path = "src/formats/pkixattest_cms/tests/custom_claim_tests.rs"
+
+[[test]]
+name = "sign_verify_tests"
+path = "src/formats/pkixattest_cms/tests/sign_verify_tests.rs"
+
+[[test]]
+name = "cms_crate_tests"
+path = "src/formats/pkixattest_cms/tests/cms_crate_tests.rs"
 
 [[test]]
 name = "plainjson_tests"

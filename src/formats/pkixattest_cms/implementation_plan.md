@@ -42,8 +42,8 @@ anything in the rest of the file that the phase made untrue.
 |---|---|---|
 | 0 Clone and scaffold | done | `b2b069b` |
 | 1 CMS ASN.1 model and profile validation | done | `8f85f54`, plus `b2c4783` (review questions as TODOs) and the review commits through `04e3673` |
-| 2 Generation (signing) | **next; partial, uncommitted** | |
-| 3 Verification | not started | |
+| 2 Generation (signing) | done | "Phase 2: Generation (signing)" |
+| 3 Verification | **next** | |
 | 4 Countersignatures | not started | |
 | 5 Sample corpus | deferred (§5.2) | |
 | 6 Format, CLI and JSON integration | not started (the CLI and format wiring covers `pkixattest` only) | |
@@ -51,11 +51,7 @@ anything in the rest of the file that the phase made untrue.
 | 8 Stock key resolver for `pkixattest` | withdrawn: `pkixattest` will be deleted (§0.6) | |
 
 **The maintainer's code review of Phases 0 and 1 is complete** (2026-12-17). It produced decision 14, the lessons in
-§0.7, and the changes recorded in §0.4. Phase 2 is next, but don't start it until the maintainer says so. Re-read
-§0.7 first.
-
-**Partial Phase 2 work** is in the working tree (2026-12-17): a sub-agent was stopped partway. It doesn't compile and
-hasn't been reviewed. Resume from it, reviewing it against this plan, rather than starting over.
+§0.7, and the changes recorded in §0.4. Re-read §0.7 before each phase.
 
 **`pkixattest` is frozen** (§0.6): no remaining phase changes it.
 
@@ -63,9 +59,9 @@ hasn't been reviewed. Resume from it, reviewing it against this plan, rather tha
 accessors; claims come only from the `PkixEvidence<'reg, Verified>` that `verify()` returns. It changes Phases 3, 4
 and 6.
 
-**What works today.** `pkixattest_cms` builds and encodes the unsigned payload, registers one signer, and decodes signed
-Evidence and checks it against the profile in all three modes. There is no `sign()`, `verify()` or countersignature
-support yet, and the format isn't in `SupportedFormat`, the sniffer, the `Verifier` or the CLI.
+**What works today.** `pkixattest_cms` builds, signs (locally or with an external signature) and encodes Evidence, and
+decodes it and checks it against the profile in all three modes. There is no `verify()` or countersignature support
+yet, and the format isn't in `SupportedFormat`, the sniffer, the `Verifier` or the CLI.
 
 ### 0.1 Open review questions
 
@@ -163,21 +159,11 @@ After Phase 1, during review:
 
 ### 0.5 Leftovers for later phases
 
-- **Phase 2:** port the `pkixattest` signing tests that the clone left out: `sign()` without a signer, external
-  signatures and pending signers, the `sid` forms, and a signed round trip with a custom registry. `sign()`'s debug
-  re-decode must check everything except registry membership (§3.1); `decode_checked` in `pkix_evidence.rs` does that.
-- **Phase 2:** remove the `#[allow(dead_code)]`s marked "Phase 2" (`SignerSlot`) and the
-  "Phase 2" comment in `errors.rs` about `Incomplete` and `Signer`. `asn1_tests.rs` hand-builds its input because there
-  is no `sign()` yet; switch it to LibAttest's own signed output, as Phase 1.6 asks.
 - **Phase 3:** port the verification tests that still apply, including intermediates in path building. Remove the
   `#[allow(dead_code)]`s marked "Phase 3" (`payload_der()`, the AK certificate check in `mod.rs`). SCv2 with an
   empty `certs` stays accepted by the profile check and is `Malformed` at verification (Phase 3 step 3). `PkixEvidence::from_der`'s doc says "The signature is not
   verified": make it point at `PkixEvidence::verify` (as a doc link, once it exists). Move `elements()` to
   `impl PkixEvidence<'reg, Verified>` (decision 14).
-- **Phase 2 or 6, before the format is wired in:** for an unsigned payload, this module's
-  `PkixEvidenceBuilder::decode` accepts unrecognized elements and claims, and `decode_with` ignores its `Strictness`. That
-  contradicts §3.2, and the doc comment still calls it a stand-in until Phase 1. Make both follow the modes, as
-  `pkixattest`'s builder does.
 - **Phase 6:** add a CLI test that `verify` prints the unrecognized items.
 - **Phase 6:** the sniffer test for CMS goes in this module's integration tests (Phase 6.2). Each format tests its own
   sniffing; `format_sniffer.rs` keeps only `sniffer_rejects_unrecognized_data`.
@@ -760,7 +746,7 @@ src/formats/pkixattest_cms/
                             TbsEvidence) + the light CMS model with opaque slots, transcribed from
                             pkix_key_attest_2026_self_contained.asn (decision 3)
   profile.rs                decode_and_validate_profile(): every rule in §1 that holds in all modes (§0.4)
-  signed_attrs.rs           (planned, Phase 2) build/inspect attributes; DER SET OF encoding for signing
+  signed_attrs.rs           build/inspect attributes; DER SET OF encoding for signing
   pkix_evidence.rs          PkixEvidenceBuilder (cloned) + PkixEvidence, the signed type
                             (decode / encode / accessors; sign is Phase 2); its gated `lenient` module has
                             from_der_with, from_pem_with, strictness(), unrecognized() (§3.4)
@@ -771,10 +757,10 @@ src/formats/pkixattest_cms/
     builder_tests.rs        [[test]]; cloned + adapted from pkixattest's test_pkix_evidence.rs
     custom_claim_tests.rs   [[test]]; caller-defined elements and claims
     draft09_tests.rs        unit test; cloned payload tests
-    sign_verify_tests.rs    (planned, Phase 2) [[test]]; round trips across algorithms and signer modes (from test_verify.rs)
-    cms_crate_tests.rs      (planned, Phase 2) [[test]]; LibAttest output through src/codecs/cms/checks.rs (§6.2)
+    sign_verify_tests.rs    [[test]]; round trips across algorithms and signer modes (from test_verify.rs)
+    cms_crate_tests.rs      [[test]]; LibAttest output through src/codecs/cms/checks.rs (§6.2)
     asn1_tests.rs           unit test (#[path] from asn1.rs): opaque slots and re-encoding (Phase 1.6)
-    fixtures/               (planned, Phase 2) the checked-in test PKI (§5.1)
+    fixtures/               the checked-in test PKI (§5.1)
 
   Tests marked `[[test]]` are integration tests with an entry in `Cargo.toml`, written against the public API
   only, as on `main`. Only tests that need crate-private items are unit tests.

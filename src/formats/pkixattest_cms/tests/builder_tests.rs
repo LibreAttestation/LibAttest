@@ -1,8 +1,8 @@
 //! Building the CMS Evidence payload and registering its signer, through the public API only.
 //!
 //! Cloned and adapted from `pkixattest`'s `test_pkix_evidence.rs`: an integration test, so that it
-//! shows an outside caller (such as an HSM integration) needs no crate-private access. Signing and
-//! verification tests come with those features (Phases 2 and 3).
+//! shows an outside caller (such as an HSM integration) needs no crate-private access. Signing is tested
+//! in `sign_verify_tests.rs`.
 
 use attest::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate};
 use attest::crypto::ak::AkSigner;

@@ -5,8 +5,8 @@
 //!
 //! - [`pkixattest`]: PKIX Key Attestation Evidence (draft-ietf-rats-pkix-key-attestation), in the
 //!   draft's earlier envelope with its own signature blocks.
-//! - [`pkixattest_cms`]: PKIX Key Attestation Evidence in the draft's CMS envelope. So far it has the payload and
-//!   its builder; it is not yet an [`EvidenceFormat`].
+//! - [`pkixattest_cms`]: PKIX Key Attestation Evidence in the draft's CMS envelope. So far it builds, signs and
+//!   decodes Evidence; it doesn't verify it yet, and isn't a [`SupportedFormat`].
 //! - [`plainjson`]: a format proprietary to this library, for debugging and testing.
 //!
 //! `format_sniffer` decodes input whose format isn't known in advance. Only available with the

@@ -23,6 +23,36 @@
 //! # }
 //! ```
 //!
+//! ## Signing
+//!
+//! ```
+//! use attest::crypto::ak::AkSigner;
+//! use attest::formats::pkixattest_cms::{PkixEvidence, PkixEvidenceBuilder};
+//! use attest::{Signer, SigningAlg, SigningKey};
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
+//! let spki = ak.subject_public_key_info_der()?;
+//! let json = r#"{"key":[{"key_identifier":"k1"}]}"#;
+//!
+//! // With the private key at hand, `sign()` makes the signature.
+//! let mut builder = PkixEvidenceBuilder::from_json_with_types(json, None, None)?;
+//! builder.add_signer(AkSigner::from_spki(spki.clone()).with_key(&ak))?;
+//! let der = builder.sign()?.to_der()?;
+//! PkixEvidence::from_der(&der, None, None)?;
+//!
+//! // With the private key elsewhere, such as in an HSM, sign `to_be_signed()` there.
+//! let mut builder = PkixEvidenceBuilder::from_json_with_types(json, None, None)?;
+//! let signer: AkSigner<'static> = AkSigner::from_spki(spki);
+//! builder.add_signer(signer)?;
+//! let mut evidence = builder.sign()?;
+//! let signature = ak.sign(&evidence.to_be_signed()?)?;
+//! let pending = evidence.pending_signers();
+//! evidence.add_external_signature(&pending[0], &ak.algorithm_identifier_der(), &signature)?;
+//! PkixEvidence::from_der(&evidence.to_der()?, None, None)?;
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! ## Decoding received Evidence
 //!
 //! [`PkixEvidence::from_der`] and [`PkixEvidence::from_pem`] (one block labelled `EVIDENCE`) decode a `ContentInfo`
@@ -90,6 +120,7 @@ pub use pkix_evidence::{ClaimValueType, Element, PkixEvidence, PkixEvidenceBuild
 pub(crate) mod parser;
 pub use parser::UnrecognizedItem;
 mod profile;
+mod signed_attrs;
 
 use asn1::*;
 use crate::crypto::KeyUsageBit;

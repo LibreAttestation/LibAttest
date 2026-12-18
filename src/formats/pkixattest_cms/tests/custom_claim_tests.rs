@@ -1,15 +1,15 @@
 //! Evidence built with non-builtin registries of element and claim types.
 //!
-//! Cloned from `pkixattest`'s `test_custom_claim_types.rs`, without the signing and verification
-//! tests, which come with those features (Phases 2 and 3). This is an integration test, so it only uses what `attest` exports: it is also the check that
-//! the registry API is complete enough to be used from outside the crate.
+//! Cloned from `pkixattest`'s `test_custom_claim_types.rs`, without the verification tests, which come with that
+//! feature. This is an integration test, so it only uses what `attest` exports: it is also the check that the
+//! registry API is complete enough to be used from outside the crate.
 
 use attest::crypto::{SigningAlg, SigningKey};
 use attest::formats::pkixattest_cms::known_claims::ClaimConfig;
 use attest::formats::pkixattest_cms::oids;
 use attest::formats::pkixattest_cms::{
     ClaimValueType, ElementConfig, EvidenceValidationError as Invalid, KnownClaimTypes, KnownElementTypes, PkixAttestError,
-    PkixEvidenceBuilder,
+    PkixEvidence, PkixEvidenceBuilder,
 };
 use attest::crypto::ak::AkSigner;
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
@@ -190,11 +190,72 @@ fn evidence_is_built_and_encoded_with_a_registry_started_empty() {
         .unwrap();
     assert_eq!(EvidenceFormat::encode(&builder).unwrap(), der);
 
-    // Decoding uses the built-in types, under which nothing in the payload is recognized, so it
-    // can't be rendered as structured JSON.
-    let plain = PkixEvidenceBuilder::decode(&der).unwrap();
-    assert_eq!(plain.elements().len(), 1);
-    assert!(matches!(EvidenceFormat::to_json(&plain), Err(FormatError::InvalidEncoding(_))));
+    // Decoding uses the built-in types, under which nothing in the payload is recognized, so Strict
+    // decoding rejects it.
+    assert!(matches!(
+        PkixEvidenceBuilder::decode(&der),
+        Err(FormatError::PkixAttestCmsError(PkixAttestError::Unrecognized(_)))
+    ));
+    // A decoder that keeps it can't render it as structured JSON.
+    #[cfg(feature = "allow_lenient_parsing")]
+    {
+        use attest::formats::Strictness;
+        let plain = PkixEvidenceBuilder::decode_with(&der, Strictness::StrictIgnoreUnrecognized).unwrap();
+        assert_eq!(plain.elements().len(), 1);
+        assert!(matches!(EvidenceFormat::to_json(&plain), Err(FormatError::InvalidEncoding(_))));
+    }
+}
+
+// ---- signing it ----------------------------------------------------------------------------
+
+#[test]
+fn evidence_is_signed_and_re_parsed_with_a_registry_started_empty() {
+    let (elements, claims) = from_scratch();
+    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    builder.add_claim_by_name("serial".into(), Some(s("A1-77"))).unwrap();
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)).unwrap();
+    let der = builder.sign().unwrap().to_der().unwrap();
+
+    let parsed = PkixEvidence::from_der(&der, Some(&elements), Some(&claims)).unwrap();
+    assert_eq!(parsed.elements(), builder_elements(&elements, &claims));
+
+    // Under the built-in registries nothing in it is recognized, so Strict decoding rejects it.
+    assert!(matches!(PkixEvidence::from_der(&der, None, None), Err(PkixAttestError::Unrecognized(_))));
+    #[cfg(feature = "allow_lenient_parsing")]
+    {
+        use attest::formats::Strictness;
+        let lenient = PkixEvidence::from_der_with(&der, Strictness::Lenient, None, None).unwrap();
+        assert_eq!(lenient.unrecognized().len(), 1);
+    }
+}
+
+/// The elements that the test above signs, built again.
+fn builder_elements<'reg>(
+    elements: &'reg KnownElementTypes,
+    claims: &'reg KnownClaimTypes,
+) -> Vec<attest::formats::pkixattest_cms::Element<'reg>> {
+    let mut builder = PkixEvidenceBuilder::new_with_types(Some(elements), Some(claims));
+    builder.add_claim_by_name("serial".into(), Some(s("A1-77"))).unwrap();
+    builder.elements().clone()
+}
+
+/// A claim needs a config, not a place in the builder's registry: it signs, and a receiver that has the config
+/// recognizes it when decoding Strict.
+#[test]
+fn a_claim_added_by_config_alone_is_signed_and_recognized_by_a_receiver_that_has_the_config() {
+    let config =
+        ClaimConfig::new("serial", device_claim(1), oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(), ClaimValueType::Utf8String, false);
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    let mut builder = PkixEvidenceBuilder::new();
+    builder.add_claim_by_config(&config, Some(s("SN-1")), false).unwrap();
+    builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)).unwrap();
+    let der = builder.sign().unwrap().to_der().unwrap();
+
+    assert!(matches!(PkixEvidence::from_der(&der, None, None), Err(PkixAttestError::Unrecognized(_))));
+    let mut claims = KnownClaimTypes::default();
+    claims.add(config).unwrap();
+    assert!(PkixEvidence::from_der(&der, None, Some(&claims)).is_ok());
 }
 
 #[test]

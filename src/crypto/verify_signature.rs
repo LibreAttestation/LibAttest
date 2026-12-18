@@ -4,6 +4,7 @@
 
 use rasn::prelude::{Any as RasnAny, Integer, ObjectIdentifier};
 use rasn::{AsnType, Decode as RasnDecode, Decoder, Encode as RasnEncode, Encoder};
+use sha2::{Digest, Sha256, Sha384, Sha512};
 use spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned};
 
 use bouncycastle_utils::ct;
@@ -18,20 +19,52 @@ const SHA256_OID: &str = "2.16.840.1.101.3.4.2.1";
 const SHA384_OID: &str = "2.16.840.1.101.3.4.2.2";
 const SHA512_OID: &str = "2.16.840.1.101.3.4.2.3";
 
+/// A SHA-2 digest algorithm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DigestAlgorithm {
+pub(crate) enum DigestAlgorithm {
     Sha256,
     Sha384,
     Sha512,
 }
 
 impl DigestAlgorithm {
+    /// The algorithm with the given dotted-notation object identifier, if supported.
+    pub(crate) fn from_oid(oid: &str) -> Option<Self> {
+        match oid {
+            SHA256_OID => Some(Self::Sha256),
+            SHA384_OID => Some(Self::Sha384),
+            SHA512_OID => Some(Self::Sha512),
+            _ => None,
+        }
+    }
+
+    /// The DER `AlgorithmIdentifier` of the digest, with absent parameters, as RFC 5754 section 2 requires of a
+    /// generator.
+    pub(crate) fn algorithm_identifier_der(self) -> Vec<u8> {
+        // SEQUENCE { OBJECT IDENTIFIER 2.16.840.1.101.3.4.2.n }
+        let last_arc = match self {
+            Self::Sha256 => 1,
+            Self::Sha384 => 2,
+            Self::Sha512 => 3,
+        };
+        vec![0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, last_arc]
+    }
+
     pub(super) fn output_len(self) -> usize {
         match self {
             Self::Sha256 => 32,
             Self::Sha384 => 48,
             Self::Sha512 => 64,
         }
+    }
+}
+
+/// The digest of `data`.
+pub(crate) fn digest(algorithm: DigestAlgorithm, data: &[u8]) -> Vec<u8> {
+    match algorithm {
+        DigestAlgorithm::Sha256 => Sha256::digest(data).to_vec(),
+        DigestAlgorithm::Sha384 => Sha384::digest(data).to_vec(),
+        DigestAlgorithm::Sha512 => Sha512::digest(data).to_vec(),
     }
 }
 
@@ -71,6 +104,11 @@ impl PublicKey {
     /// The canonical DER `SubjectPublicKeyInfo` this key was parsed from.
     pub fn spki_der(&self) -> &[u8] {
         &self.spki_der
+    }
+
+    /// The signing profile of the key.
+    pub(crate) fn algorithm(&self) -> SigningAlg {
+        self.algorithm
     }
 
     /// Parse exactly one canonical DER SubjectPublicKeyInfo.
@@ -301,11 +339,9 @@ fn parse_hash_algorithm(algorithm: &AlgorithmIdentifier) -> Result<DigestAlgorit
             )));
         }
     }
-    match oid.as_str() {
-        SHA256_OID => Ok(DigestAlgorithm::Sha256),
-        SHA384_OID => Ok(DigestAlgorithm::Sha384),
-        SHA512_OID => Ok(DigestAlgorithm::Sha512),
-        SHA1_OID => Err(CryptoError::UnsupportedSignatureAlgorithm("SHA-1".into())),
-        _ => Err(CryptoError::UnsupportedSignatureAlgorithm(oid)),
+    match DigestAlgorithm::from_oid(&oid) {
+        Some(digest) => Ok(digest),
+        None if oid == SHA1_OID => Err(CryptoError::UnsupportedSignatureAlgorithm("SHA-1".into())),
+        None => Err(CryptoError::UnsupportedSignatureAlgorithm(oid)),
     }
 }

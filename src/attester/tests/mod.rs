@@ -32,6 +32,26 @@ fn decode_pkix_tbs(result: Result<Vec<u8>, FormatError>) -> asn1::TbsEvidence {
 }
 
 #[test]
+fn the_cms_builder_holds_the_structured_input_the_added_claims_and_a_timestamp() {
+    use crate::formats::pkixattest_cms::oids;
+
+    let input = r#"{ "platform": { "vendor": "Acme" }, "key": [ { "key_identifier": "k1" } ] }"#;
+    let mut attester = Attester::try_from_json(input.to_string()).unwrap();
+    attester.add_claim(string_claim("hwmodel", ClaimValue::Bytes(b"x".to_vec())));
+    let builder = attester.pkix_cms_builder().unwrap();
+
+    assert_eq!(builder.elements().len(), 3); // platform, key, transaction
+    for claim in [
+        &oids::ID_EVIDENCE_CLAIM_PLATFORM_VENDOR,
+        &oids::ID_EVIDENCE_CLAIM_PLATFORM_HWMODEL,
+        &oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER,
+        &oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP,
+    ] {
+        assert!(builder.has_claim(claim), "{:?}", **claim);
+    }
+}
+
+#[test]
 fn automatic_timestamp_is_added_only_once_across_encodes() {
     let mut attester = Attester::new();
     attester.encode_unsigned(&SupportedFormat::PlainJSON).unwrap();

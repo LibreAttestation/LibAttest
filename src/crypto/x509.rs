@@ -4,7 +4,8 @@
 
 use super::{CryptoError, ExtensionRequests, KeyUsageBit, PublicKey, Signer, SigningAlg};
 use bouncycastle_utils::ct;
-use bouncycastle_core::traits::RNGExt;
+use bouncycastle_core::traits::{HashOneShot, RNGExt};
+use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_pqc::mldsa::{MLDSA44_PK_LEN, MLDSA65_PK_LEN, MLDSA87_PK_LEN};
 use der::asn1::{BitString, ObjectIdentifier, OctetString, SetOfVec, UtcTime};
 use der::flagset::FlagSet;
@@ -795,6 +796,14 @@ fn test_validity(lifetime: Duration, ca_not_before: u64, ca_not_after: u64) -> R
         return Err(CryptoError::InvalidCertificate("the CA certificate is not currently valid".into()));
     }
     Ok(Validity { not_before: time(not_before)?, not_after: time(not_after)? })
+}
+
+/// The key identifier of a DER `SubjectPublicKeyInfo` by RFC 5280 section 4.2.1.2 method (1): "the 160-bit SHA-1
+/// hash of the value of the BIT STRING subjectPublicKey (excluding the tag, length, and number of unused bits)".
+pub(crate) fn rfc5280_key_identifier(spki_der: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    let spki = SubjectPublicKeyInfoOwned::from_der(spki_der)
+        .map_err(|error| CryptoError::InvalidPublicKey(error.to_string()))?;
+    Ok(SHA1::hash(spki.subject_public_key.raw_bytes()))
 }
 
 /// RFC 7093 section 2 method 1: the leftmost 160 bits of the SHA-256 of the subjectPublicKey BIT STRING value.

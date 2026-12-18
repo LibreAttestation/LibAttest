@@ -61,6 +61,7 @@ pub(super) fn decode_and_validate_profile<'reg>(
         payload,
         payload_der,
         certificates,
+        pending: None,
         known_element_types,
         known_claim_types,
         #[cfg(feature = "allow_lenient_parsing")]
@@ -327,7 +328,9 @@ fn one_value<'a>(attribute: &'a asn1::Attribute) -> Result<&'a rasn::prelude::An
 ///
 /// Also returns the elements and claims that the registries do not know, in document order, to be listed as
 /// unrecognized. The claims of an unrecognized element are not listed separately.
-fn check_payload(
+///
+/// This is also every check on a bare payload, which the builder's decoders use.
+pub(super) fn check_payload(
     payload_der: &[u8],
     known_element_types: &KnownElementTypes,
     known_claim_types: &KnownClaimTypes,

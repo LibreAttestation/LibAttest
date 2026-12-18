@@ -119,7 +119,7 @@ Phase 0:
 - The CLI's `--key-id` no longer accepts stray `+` characters.
 
 Phase 1:
-- `validate_profile(&ContentInfo, &'reg KnownElementTypes, &'reg KnownClaimTypes) -> Result<PkixEvidence<'reg>,
+- `decode_and_validate_profile(&ContentInfo, &'reg KnownElementTypes, &'reg KnownClaimTypes) -> Result<PkixEvidence<'reg>,
   PkixAttestError>` takes no `Strictness`, and builds the `PkixEvidence` itself (its fields are `pub(super)`; there
   is no intermediate struct). It holds the rules that are the same in every mode. What a mode may skip, each check
   lists as it reads it, in `PkixEvidence::unrecognized` (document order; compiled in every build, since Strict
@@ -713,7 +713,7 @@ src/formats/pkixattest_cms/
   asn1.rs                   PkixEvidence + ReportedElement/ReportedClaim (cloned, renamed from
                             TbsEvidence) + the light CMS model with opaque slots, transcribed from
                             pkix_key_attest_2026_self_contained.asn (decision 3)
-  profile.rs                validate_profile(): every rule in §1 that holds in all modes (§0.4)
+  profile.rs                decode_and_validate_profile(): every rule in §1 that holds in all modes (§0.4)
   signed_attrs.rs           (planned, Phase 2) build/inspect attributes; DER SET OF encoding for signing
   pkix_evidence.rs          PkixEvidenceBuilder (cloned) + PkixEvidence, the signed type
                             (decode / encode / accessors; sign is Phase 2); its gated `lenient` module has
@@ -882,11 +882,11 @@ Summary; the detailed steps are in this file at `8f85f54`, and §0.4 records whe
 1. **`asn1.rs`:** the light model, transcribed from the `.asn` file, with opaque slots for what the profile excludes
    (decision 3). `eContent` and `signedAttrs` are `OPTIONAL`, so their absence is a rule's variant
    (`EContentAbsent`, `SignedAttrsAbsent`), not `InvalidEncoding`.
-2. **`profile.rs`:** `validate_profile` checks every rule that is the same in every mode, each function quoting the
+2. **`profile.rs`:** `decode_and_validate_profile` checks every rule that is the same in every mode, each function quoting the
    draft, including exactly one `SignerInfo`. What a mode may skip is listed in `PkixEvidence::unrecognized` as it is
    read, and decided by the decoders.
 3. **Decoding:** `PkixEvidence::from_der` / `from_pem` (Strict) and the gated `from_der_with` / `from_pem_with`. They
-   require canonical DER, run `check_tlv` over `ContentInfo.content`, run `validate_profile`, and parse every included
+   require canonical DER, run `check_tlv` over `ContentInfo.content`, run `decode_and_validate_profile`, and parse every included
    certificate.
 4. **Accessors:** `elements()`, `evidence()`, `signer_info()`, `certificates()`, `to_der()`, and the gated
    `unrecognized()` and `strictness()`. (`elements()` moves to `PkixEvidence<'reg, Verified>` in Phase 3, decision 14.) **Phase 2 must keep this rule:** `signer_info()` returns `None` while the signer

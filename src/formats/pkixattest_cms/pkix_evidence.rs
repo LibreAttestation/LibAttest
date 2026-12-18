@@ -550,7 +550,7 @@ impl<'reg> PkixEvidence<'reg> {
             return Err(Invalid::InvalidEncoding.into());
         }
 
-        profile::validate_profile(&content_info, known_element_types, known_claim_types)
+        profile::decode_and_validate_profile(&content_info, known_element_types, known_claim_types)
     }
 
     /// The Evidence as PEM: one block labelled `EVIDENCE`, with [`Self::to_der`]'s DER inside.

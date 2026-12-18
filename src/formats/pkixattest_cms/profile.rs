@@ -34,7 +34,7 @@ use crate::formats::Strictness;
 /// Items that a less strict decoding mode may skip are accepted here, and listed; see the module documentation.
 /// The registries decide which elements and claims are recognized. The Evidence is returned as decoded `Strict`; the
 /// decoders reject what their mode does not accept, and set `strictness`.
-pub(super) fn validate_profile<'reg>(
+pub(super) fn decode_and_validate_profile<'reg>(
     content_info: &asn1::ContentInfo,
     known_element_types: &'reg KnownElementTypes,
     known_claim_types: &'reg KnownClaimTypes,
@@ -69,7 +69,7 @@ pub(super) fn validate_profile<'reg>(
     })
 }
 
-/// The one `SignerInfo` of Evidence that passed [`validate_profile`].
+/// The one `SignerInfo` of Evidence that passed [`decode_and_validate_profile`].
 pub(super) fn only_signer_info(signed_data: &asn1::SignedData) -> Option<&asn1::SignerInfo> {
     match signed_data.signer_infos.to_vec()[..] {
         [signer_info] => Some(signer_info),

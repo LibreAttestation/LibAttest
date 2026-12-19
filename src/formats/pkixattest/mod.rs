@@ -193,7 +193,7 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //!
 //! - **Decoding does not verify.** Anyone can make Evidence that decodes, with any claims. So decoded Evidence has
 //!   no claim accessors: claims come only from the `PkixEvidence<'reg, Verified>` that [`PkixEvidence::verify`]
-//!   returns (the [`Verifier`](crate::verifier::Verifier) hands out the same). "Verified" means that the AK was
+//!   returns. "Verified" means that the AK was
 //!   trusted by the trust inputs given, at the time given; it says nothing about nonces or claim values.
 //! - **JSON and encodings show unverified claims.** `to_json` of unverified Evidence includes the claims, under
 //!   `"verified": false`, for display, and the DER holds them in the clear. An application that acts on claims must

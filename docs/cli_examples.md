@@ -145,7 +145,7 @@ PKIX Evidence is accepted, and it is shown with `"verified": true` only if it pa
 
 ```bash
 attesttool verify --display --ca-certs ca.crt -i evidence.der
-#   { "evidence": { "verified": true, ... }, "format": {...}, "verification": { "success": true, "signatures": [...] } }
+#   { "evidence": { "verified": true, ... }, "format": {...}, "verification": { "time": ..., "signature": { "status": "ok", ... }, ... } }
 ```
 
 ## Key purposes

@@ -27,7 +27,7 @@ Error type enums should be marked `#[non_exhaustive]`.
 
 **Every gated public item says so.** Its doc comment ends with "Only available with the `allow_lenient_parsing` feature." (rustdoc on stable has no automatic feature badges). Docs of ungated items don't use intra-doc links to gated items, since `cargo doc --no-default-features` would break on them; write the name in plain backticks.
 
-**`from_x` and `from_x_with` come in pairs.** A decoder `from_x(…)` is always Strict. If the caller can choose, `from_x_with(…, strictness, …)` takes the shared `Strictness` as its argument after the input, and exists only with `allow_lenient_parsing`. `from_pem` / `from_pem_with`, `EvidenceFormat::decode` / `decode_with`, `decode_as` / `decode_as_with` and `Verifier::new` / `new_with` follow the same pattern, so every caller gets the same choice in the same shape.
+**`from_x` and `from_x_with` come in pairs.** A decoder `from_x(…)` is always Strict. If the caller can choose, `from_x_with(…, strictness, …)` takes the shared `Strictness` as its argument after the input, and exists only with `allow_lenient_parsing`. `from_pem` / `from_pem_with`, `EvidenceFormat::decode` / `decode_with` and `decode_as` / `decode_as_with` follow the same pattern, so every caller gets the same choice in the same shape.
 
 # Tests
 

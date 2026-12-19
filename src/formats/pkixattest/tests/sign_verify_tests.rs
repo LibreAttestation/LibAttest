@@ -214,6 +214,16 @@ fn without_its_intermediate_an_ak_does_not_chain_to_the_root() {
 }
 
 #[test]
+fn an_expired_ak_certificate_is_untrusted() {
+    let trust_anchors = [common::root_ca()];
+    let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &trust_anchors };
+    let evidence = certified_evidence(vec![common::int_ca()]);
+    let (_, not_after) = common::ecdsa_ak().1.validity_unix_seconds();
+    let report = evidence.verify(&trust, None, None, not_after + 1).unwrap_err().report;
+    assert_status(&report, SignatureStatus::ValidButUntrusted, "Path validation failed");
+}
+
+#[test]
 fn an_ak_certificate_without_the_attestation_eku_is_unacceptable() {
     let key = common::key(attest::SigningAlg::Ecdsa(256), include_str!("fixtures/ak-no-eku.key"));
     let certificate = common::certificate(include_str!("fixtures/ak-no-eku.crt"));
@@ -764,7 +774,6 @@ fn the_sniffer_recognizes_signed_evidence_as_der_and_pem_and_a_payload_as_der() 
 
     let evidence = certified_evidence(Vec::new());
     for input in [evidence.to_der().unwrap(), evidence.to_pem().unwrap().into_bytes()] {
-        assert!(attest::verifier::Verifier::new(input.clone(), None).is_ok());
         assert!(matches!(decode_with_sniffer(input), Some(AttestationData::SignedPkixEvidence(_))));
     }
 
@@ -772,8 +781,7 @@ fn the_sniffer_recognizes_signed_evidence_as_der_and_pem_and_a_payload_as_der() 
     assert!(matches!(decode_with_sniffer(payload.clone()), Some(AttestationData::PkixEvidence(_))));
     // A payload has no PEM form. The library won't write one, so bc-rust does.
     let bare = bouncycastle_pkix::pem::encode("EVIDENCE", &payload).unwrap().into_bytes();
-    assert!(decode_with_sniffer(bare.clone()).is_none());
-    assert!(attest::verifier::Verifier::new(bare, None).is_err());
+    assert!(decode_with_sniffer(bare).is_none());
 }
 
 #[test]

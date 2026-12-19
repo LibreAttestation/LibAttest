@@ -12,7 +12,7 @@
 //!   Features change the API, not behaviour. An item that exists in both builds behaves identically in both. Code
 //!   that wants Lenient parsing fails to compile without the feature, instead of silently behaving differently.
 //!   Every item that needs the feature says so in its documentation. They are `Strictness` and what takes or returns
-//!   it (the `*_with` decoders such as `EvidenceFormat::decode_with`, `decode_as_with` and `Verifier::new_with`, and
+//!   it (the `*_with` decoders such as `EvidenceFormat::decode_with`, `decode_as_with`, and
 //!   the `strictness()` accessors), `unrecognized()` on decoded Evidence, the format sniffer
 //!   (`formats::format_sniffer`), and the fields `strictness` and `ignored` of the verification reports.
 

@@ -1,14 +1,18 @@
 use std::fs;
 use std::io::{self, Read, Write};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
 
 use attest::codecs;
 use attest::crypto;
+use attest::crypto::x509::{SubjectPublicKey, TrustedKeysAndCerts};
 use attest::formats::format_sniffer::decode_with_sniffer;
 use attest::formats::{decode_as_with, AttestationData, FormatError, Strictness, SupportedFormat};
-use attest::formats::pkixattest::{Attribute, CountersignatureReport, SignerIdentifier};
-use attest::verifier::{ResultEncoding, SignatureStatus, VerificationReport, VerifiedAttestationData, Verifier};
+use attest::formats::pkixattest::{
+    Attribute, CountersignatureReport, EkTrust, SignatureStatus, SignerIdentifier, VerificationReport,
+};
+use attest::verifier;
 
 /// Files that configure trust. AK and EK trust are separate.
 pub(super) struct TrustedKeyFiles<'a> {
@@ -95,48 +99,45 @@ fn run_inner(
     if let (true, Some(signer_info)) = (verbose, evidence.signer_info()) {
         eprintln!("Signer: {}", describe_sid(&signer_info.sid));
     }
-    // The Evidence decoded above is what is verified. `data` is kept for display.
-    let mut verifier = Verifier::from_evidence(evidence.clone());
-
-    // Read bare ak key files
-    for path in trust_files.ak_keys {
-        let key = fs::read(path).map_err(|error| format!("cannot read AK public key {path}: {error}"))?;
-        verifier
-            .add_ak_key(key)
-            .map_err(|error| format!("--ak-key {path}: {error}"))?;
-    }
-    // Read AK certificate files
-    let ak_certs = read_certificates(trust_files.ak_certs, "AK certificates")?;
-    let ak_cert_count = ak_certs.len();
-    verifier.add_ak_certificates(ak_certs);
-    // Read CA certificate files
-    let ca_certs = read_certificates(trust_files.ca_certs, "CA certificates")?;
-    let ca_count = ca_certs.len();
-    verifier.add_trust_anchors(ca_certs);
+    let ak_keys = read_pinned_keys(trust_files.ak_keys, "AK", "--ak-key")?;
+    let ak_certificates = read_certificates(trust_files.ak_certs, "AK certificates")?;
+    let trust_anchors = read_certificates(trust_files.ca_certs, "CA certificates")?;
+    let trust = TrustedKeysAndCerts {
+        ak_keys: &ak_keys,
+        ak_certificates: &ak_certificates,
+        trust_anchors: &trust_anchors,
+    };
     // EK trust, for countersignatures
-    for path in trust_files.ek_keys {
-        let key = fs::read(path).map_err(|error| format!("cannot read EK public key {path}: {error}"))?;
-        verifier
-            .add_ek_key(key)
-            .map_err(|error| format!("--ek-key {path}: {error}"))?;
-    }
-    verifier.add_ek_certificates(read_certificates(trust_files.ek_certs, "EK certificates")?);
-    verifier.add_ek_trust_anchors(read_certificates(trust_files.ek_ca_certs, "EK CA certificates")?);
+    let ek_keys = read_pinned_keys(trust_files.ek_keys, "EK", "--ek-key")?;
+    let ek_certificates = read_certificates(trust_files.ek_certs, "EK certificates")?;
+    let ek_trust_anchors = read_certificates(trust_files.ek_ca_certs, "EK CA certificates")?;
+    let ek_trust = EkTrust {
+        ek_keys: &ek_keys,
+        ek_certificates: &ek_certificates,
+        trust_anchors: &ek_trust_anchors,
+    };
 
-    // Parse the verification at time
-    if let Some(time) = verification_time {
-        verifier.set_verification_time(time);
-    }
+    let time = verification_time.unwrap_or_else(|| {
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |duration| duration.as_secs())
+    });
     if verbose {
         eprintln!(
-            "Parsed {} Evidence; loaded  {ak_cert_count} AK \
-             certificates, and {ca_count} CA certificates",
+            "Parsed {} Evidence; loaded  {} AK certificates, and {} CA certificates",
             data.format_metadata().name,
+            ak_certificates.len(),
+            trust_anchors.len(),
         );
     }
 
-    let (report, verified) = verifier.verify_with_data();
-    let passed = report.success;
+    // The Evidence decoded above is what is verified. `data` is kept for display.
+    let (verified, report) = match evidence.clone().verify(&trust, None, Some(&ek_trust), time) {
+        Ok(verified) => {
+            let report = verified.report().clone();
+            (Some(verified), report)
+        }
+        Err(failed) => (None, failed.report),
+    };
+    let passed = verified.is_some();
     // The Evidence was decoded Lenient, so say what it contained that this tool does not recognize. The same
     // items are in the JSON report, under "ignored".
     for item in &report.ignored {
@@ -152,16 +153,12 @@ fn run_inner(
         );
     }
     if mode == Mode::Display {
-        // Verified Evidence says so itself; take it from the Verifier, which checked it.
-        let verified_json = match verified {
-            Some(VerifiedAttestationData::PkixEvidence(evidence)) => Some(evidence.to_json()),
-            _ => None,
-        };
+        // Verified Evidence says so itself; take it from what `verify` returned.
+        let verified_json = verified.map(|evidence| evidence.to_json());
         println!("{}", display_json(&data, verified_json, Some(&report), None)?);
         return Ok(if passed { 0 } else { 1 });
     }
-    let output = report
-        .encode(ResultEncoding::Json)
+    let output = serde_json::to_vec_pretty(&report)
         .map_err(|error| format!("cannot serialize verification report: {error}"))?;
     let mut stdout = io::stdout().lock();
     stdout
@@ -249,10 +246,12 @@ fn display_json(
     let evidence = evidence
         .unwrap_or_else(|| data.to_json())
         .map_err(|e| format!("cannot render the Evidence as JSON: {e}"))?;
-    document.insert(
-        "evidence".into(),
-        serde_json::from_str(&evidence).map_err(|e| e.to_string())?,
-    );
+    let mut evidence: serde_json::Value = serde_json::from_str(&evidence).map_err(|e| e.to_string())?;
+    // Verified Evidence holds its report. It is shown once, under "verification", whether or not it passed.
+    if let Some(object) = evidence.as_object_mut() {
+        object.remove("report");
+    }
+    document.insert("evidence".into(), evidence);
     if let Some(verified) = verified {
         document.insert("verified".into(), verified.into());
     }
@@ -265,6 +264,18 @@ fn display_json(
     serde_json::to_string_pretty(&serde_json::Value::Object(document)).map_err(|e| e.to_string())
 }
 
+/// Reads public keys to pin, one per file. `who` and `option` name them in errors.
+fn read_pinned_keys(paths: &[String], who: &str, option: &str) -> Result<Vec<SubjectPublicKey>, String> {
+    paths
+        .iter()
+        .map(|path| {
+            let key = fs::read(path).map_err(|error| format!("cannot read {who} public key {path}: {error}"))?;
+            verifier::pinned_key(&key)
+                .map_err(|error| format!("{option} {path}: invalid {who} public key: {error}"))
+        })
+        .collect()
+}
+
 /// Read all the provided certificate files.
 fn read_certificates(paths: &[String], what: &str) -> Result<Vec<crypto::x509::Certificate>, String> {
     let mut certificates = Vec::new();
@@ -274,7 +285,7 @@ fn read_certificates(paths: &[String], what: &str) -> Result<Vec<crypto::x509::C
         if parsed.is_empty() {
             return Err(format!("{path}: no certificates found"));
         }
-        certificates.extend(parsed);
+        verifier::add_distinct(&mut certificates, parsed);
     }
     Ok(certificates)
 }

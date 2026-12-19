@@ -271,8 +271,13 @@ fn verify_reads_stdin_and_outputs_json() {
     let json = tool_with_stdin(&dir, &["verify", "--ca-certs", "ca.crt"], &signed);
     assert!(json.status.success(), "{}", String::from_utf8_lossy(&json.stderr));
     let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(report["success"], true);
-    assert!(report["signatures"].is_array());
+    assert_eq!(report["signature"]["status"], "ok");
+    assert!(report["time"].is_u64());
+    // The report is printed for Evidence that fails, too.
+    let failed = tool_with_stdin(&dir, &["verify"], &signed);
+    assert_eq!(failed.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(report["signature"]["status"], "valid_but_untrusted");
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -321,7 +326,7 @@ fn verify_ak_key_and_ak_cert_inputs() {
     for key_file in ["ak.spki", "ak.pub.pem"] {
         let output = verify(&["--ak-key", key_file]);
         assert!(output.status.success(), "{key_file}: {}", String::from_utf8_lossy(&output.stderr));
-        assert_eq!(report(&output)["signatures"][0]["status"], "ok", "{key_file}");
+        assert_eq!(report(&output)["signature"]["status"], "ok", "{key_file}");
     }
     // --ak-key does not accept certificates or anything ambiguous.
     std::fs::write(dir.join("two.pem"), pem("PUBLIC KEY", &spki_der) + &pem("PUBLIC KEY", &spki_der)).unwrap();
@@ -335,13 +340,13 @@ fn verify_ak_key_and_ak_cert_inputs() {
         let output = verify(&["--ak-cert", cert_file, "--ca-certs", "ca.crt"]);
         assert!(output.status.success(), "{cert_file}: {}", String::from_utf8_lossy(&output.stderr));
         let report = report(&output);
-        assert_eq!(report["signatures"][0]["status"], "ok", "{cert_file}");
-        assert!(report["signatures"][0]["trust_anchor"].is_string());
+        assert_eq!(report["signature"]["status"], "ok", "{cert_file}");
+        assert!(report["signature"]["trust_anchor"].is_string());
     }
     // Without CA certificates it is validated but untrusted: --ak-cert alone trusts nothing.
     let output = verify(&["--ak-cert", "ak.crt"]);
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(report(&output)["signatures"][0]["status"], "valid_but_untrusted");
+    assert_eq!(report(&output)["signature"]["status"], "valid_but_untrusted");
 
     // --ak-key combines with --ak-cert and --ca-certs.
     succeed(verify(&["--ak-key", "ak.spki", "--ak-cert", "ak.crt", "--ca-certs", "ca.crt"]));
@@ -354,7 +359,7 @@ fn verify_ak_key_and_ak_cert_inputs() {
     // With nothing to trust, there is no key for the signer at all.
     let untrusted = verify(&[]);
     assert_eq!(untrusted.status.code(), Some(1));
-    assert_eq!(report(&untrusted)["signatures"][0]["status"], "malformed");
+    assert_eq!(report(&untrusted)["signature"]["status"], "malformed");
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -540,12 +545,14 @@ fn verify_display_verifies_and_shows_the_evidence() {
     assert_eq!(document["format"]["name"], "PkixAttest");
     assert!(document["evidence"]["PkixEvidence"].is_object());
     assert!(document["evidence"]["signerInfo"].is_object());
-    assert_eq!(document["verification"]["success"], true);
+    assert_eq!(document["verification"]["signature"]["status"], "ok");
+    assert_eq!(document["evidence"]["verified"], true);
+    assert!(document["evidence"].get("report").is_none());
 
     // Without the CA the signer is untrusted: the document is still printed, but the exit code is 1.
     let output = tool_with_stdin(&dir, &["verify", "--display"], &signed);
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(json(&output)["verification"]["success"], false);
+    assert_eq!(json(&output)["verification"]["signature"]["status"], "valid_but_untrusted");
 
     // Formats that cannot be verified are refused.
     let output = tool_with_stdin(&dir, &["verify", "--display"], &plain_json_evidence(&dir));
@@ -643,6 +650,19 @@ fn api_encoded_payload_round_trips_through_the_cli() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[test]
+fn flat_claims_are_written_as_plain_json_with_a_timestamp() {
+    let claims = |input: &str| json(&run_with_input(&["attest"], input.as_bytes()));
+    let input = r#"{"claims":{"hwmodel":"m","flag":true,"list":[1],"iat":42},"signature":"x"}"#;
+    assert_eq!(claims(input), serde_json::json!({"claims":{"hwmodel":"m","flag":true,"iat":42},"signature":null}));
+    assert!(claims(r#"{"claims":{}}"#)["claims"]["iat"].is_u64());
+
+    let output = run_with_input(&["attest"], br#"{"platform":{"vendor":"Acme"}}"#);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot be encoded as plain JSON"));
+}
+
 /// A claims file with a fixed timestamp, so that `attest` adds none and the payload is deterministic.
 const PKIX_CLAIMS: &str = r#"{
     "platform": { "swname": "cli pkix test" },
@@ -693,7 +713,7 @@ fn pkix_attest_and_verify_round_trip() {
         let mut args = vec!["verify", "--ca-certs", "ca.crt"];
         args.extend_from_slice(format);
         let report = json(&succeed(tool_with_stdin(&dir, &args, &pem)));
-        assert_eq!(report["signatures"][0]["status"], "ok");
+        assert_eq!(report["signature"]["status"], "ok");
     }
 
     // Displayed claims say whether they were verified.
@@ -750,7 +770,7 @@ fn pkix_countersign_and_verify() {
     };
     let output = verify(&once, &["--ek-key", "ek.spki"]);
     let report = json(&output);
-    assert_eq!(report["signatures"][0]["status"], "ok");
+    assert_eq!(report["signature"]["status"], "ok");
     assert_eq!(report["countersignatures"][0]["status"], "ok");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Countersignature 1: ok"), "{stderr}");
@@ -816,6 +836,7 @@ fn pkix_verify_prints_unrecognized_items() {
     let dir = temp_dir("pkix_unrecognized");
     std::fs::write(dir.join("ak.spki"), key.subject_public_key_info_der().unwrap()).unwrap();
     let output = succeed(tool_with_stdin(&dir, &["verify", "--ak-key", "ak.spki"], &der));
+    assert_eq!(json(&output)["strictness"], "Lenient");
     assert_eq!(json(&output)["ignored"][0]["claim_type"], "1.3.6.1.4.1.32473.1");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("ignored unrecognized claim 1.3.6.1.4.1.32473.1"), "{stderr}");

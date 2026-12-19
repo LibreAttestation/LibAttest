@@ -87,8 +87,11 @@ attesttool verify [-f pkix-attest] [-i FILE]
 - Evidence is decoded Lenient (there is no strictness option). Elements and claims that this tool does not
   recognize (and attributes) are accepted, and reported twice: as `Warning: ignored unrecognized ...`
   lines on stderr, and in the JSON report under `ignored`, with dotted OIDs. The report's `strictness` says how the Evidence was decoded.
-- The JSON report always goes to stdout; diagnostics and optional progress go
-  to stderr.
+- The JSON report always goes to stdout, whether or not verification passes;
+  diagnostics and optional progress go to stderr. It holds the verification
+  `time` (Unix seconds), `signature` (the AK's: `status`, `status_msg`, `signer`,
+  `trust_anchor`, ...), `countersignatures`, `strictness` and `ignored`.
+  `--display` prints it under `verification`, beside `format` and `evidence`.
 - Exit code `0` means verified, `1` means verification failed, and `2` means
   usage or input error.
 - What `--display-no-verify` shows has not been verified, and must not be relied

@@ -1,9 +1,10 @@
 use crate::{AvailableSims, OutputEncoding, hsm_sim};
-use attest::attester::Attester;
-use attest::formats;
+use attest::attester;
+use attest::formats::{self, EvidenceFormat};
+use attest::formats::pkixattest::{PkixEvidence, PkixEvidenceBuilder};
+use attest::formats::plainjson::PlainJsonBlob;
 use attest::crypto::ak;
 use attest::crypto::x509::Certificate;
-use attest::formats::pkixattest::PkixEvidence;
 use attest::codecs;
 use std::{
     fs,
@@ -22,9 +23,10 @@ pub fn perform_sim(
             if verbose {
                 eprintln!("Generating simulated output with hsm_sim with format: {:?}", format);
             }
-            let fmt = format.unwrap_or(formats::SupportedFormat::PlainJSON);
-            let mut attester = hsm_sim::basic_attester();
-            emit(&mut attester, fmt, output_encoding, signing);
+            match format.unwrap_or(formats::SupportedFormat::PlainJSON) {
+                formats::SupportedFormat::PlainJSON => emit_plain_json(hsm_sim::plain_json(), output_encoding, signing),
+                formats::SupportedFormat::PkixAttest => emit_pkix(hsm_sim::pkix_builder(), output_encoding, signing),
+            }
         }
     }
 }
@@ -219,13 +221,14 @@ fn spki_of(key: &attest::SigningKey) -> Result<Vec<u8>, String> {
 
 /// Signs with the signer. Nothing is returned (and so nothing is written) unless signing succeeds. The result is
 /// DER, or with `pem` the PEM text of the Evidence's `to_pem`.
-fn sign_pkix(attester: &mut Attester, opts: &SigningOptions, pem: bool) -> Result<Vec<u8>, String> {
+fn sign_pkix(builder: PkixEvidenceBuilder<'static, '_>, opts: &SigningOptions, pem: bool) -> Result<Vec<u8>, String> {
     let specs = build_signers(&opts.opts)?;
     let [spec] = specs.as_slice() else {
         return Err("pkix-attest Evidence has exactly one signer: give --signer at most once".into());
     };
-    let mut builder = attester.pkix_builder().map_err(|e| e.to_string())?;
     let LoadedSigner { key, cert, chain, key_id } = load_signer(spec)?;
+    // Declared after `key`, which it borrows.
+    let mut builder = builder;
     let mut ak_signer = match cert {
         Some(cert) => ak::AkSigner::from_certificate(cert, chain),
         None => ak::AkSigner::from_spki(spki_of(&key)?),
@@ -274,48 +277,90 @@ pub fn parse_input(
         }
     }
 
-    let mut attester: Attester = match Attester::try_from_json(buffer) {
-        Ok(attester) => attester,
-        Err(e) => {
-            eprintln!("Error parsing input JSON: {e}");
-            std::process::exit(1);
-        }
+    let fail = |e: formats::FormatError| -> ! {
+        eprintln!("Error parsing input JSON: {e}");
+        std::process::exit(1);
     };
-
-    let fmt = format.unwrap_or(formats::SupportedFormat::PlainJSON);
-    emit(&mut attester, fmt, output_encoding, signing);
+    match format.unwrap_or(formats::SupportedFormat::PlainJSON) {
+        formats::SupportedFormat::PlainJSON => {
+            let blob = plain_json_claims(&buffer).unwrap_or_else(|e| fail(e));
+            emit_plain_json(blob, output_encoding, signing);
+        }
+        formats::SupportedFormat::PkixAttest => {
+            let builder = attester::builder_from_json(&buffer).unwrap_or_else(|e| fail(e));
+            emit_pkix(builder, output_encoding, signing);
+        }
+    }
 }
 
-/// Encodes the attester's claims in `fmt`. PKIX output is signed unless `--tbs-only` was
-/// given; signing options are ignored for plain JSON.
-fn emit(attester: &mut Attester, fmt: formats::SupportedFormat, output_encoding: OutputEncoding, signing: SigningOptions) {
-    let is_pkix = matches!(fmt, formats::SupportedFormat::PkixAttest);
-    let pem = matches!(output_encoding, OutputEncoding::Pem);
-    if pem && (!is_pkix || signing.tbs_only) {
-        eprintln!("Error: --pem is only supported for signed Evidence: use --format pkix-attest, without --tbs-only.");
-        std::process::exit(1);
+/// Reads flat claims to be written back as plain JSON: arrays and objects are skipped, and so are any signature and
+/// certificates.
+fn plain_json_claims(json: &str) -> Result<PlainJsonBlob, formats::FormatError> {
+    let mut blob = PlainJsonBlob::from_json(json).or_else(|_| {
+        // Structured input is good input, which plain JSON cannot hold. For bad input, the library says what is wrong.
+        attester::builder_from_json(json)?;
+        Err(formats::FormatError::InvalidEncoding("Structured PKIX elements cannot be encoded as plain JSON".to_string()))
+    })?;
+    blob.claims.retain(|_, value| !value.is_array() && !value.is_object());
+    blob.signature = None;
+    blob.certs = None;
+    Ok(blob)
+}
+
+/// Writes the claims as plain JSON, adding the time as `iat` if there is none. Signing options are ignored.
+fn emit_plain_json(mut blob: PlainJsonBlob, output_encoding: OutputEncoding, signing: SigningOptions) {
+    if matches!(output_encoding, OutputEncoding::Pem) {
+        exit_pem_unsupported();
     }
-    if !is_pkix && signing.tbs_only {
+    if signing.tbs_only {
         eprintln!("Error: --tbs-only is only supported with --format pkix-attest.");
         std::process::exit(1);
     }
-    if is_pkix && !signing.tbs_only {
-        match sign_pkix(attester, &signing, pem) {
-            Ok(r) => output(r, &fmt, output_encoding),
-            Err(e) => {
-                eprintln!("Error: {e}");
-                std::process::exit(1);
-            }
-        }
-        return;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    blob.claims.entry("iat".to_string()).or_insert_with(|| now.into());
+    write_unsigned(EvidenceFormat::encode(&blob), formats::SupportedFormat::PlainJSON, output_encoding);
+}
+
+/// Adds the timestamp if there is none, and writes the Evidence: signed unless `--tbs-only` was given.
+fn emit_pkix(mut builder: PkixEvidenceBuilder<'static, '_>, output_encoding: OutputEncoding, signing: SigningOptions) {
+    let pem = matches!(output_encoding, OutputEncoding::Pem);
+    if pem && signing.tbs_only {
+        exit_pem_unsupported();
     }
-    match attester.encode_unsigned(&fmt) {
+    if let Err(e) = attester::add_timestamp(&mut builder) {
+        eprintln!("Error: {e}");
+        std::process::exit(1);
+    }
+    let fmt = formats::SupportedFormat::PkixAttest;
+    if signing.tbs_only {
+        return write_unsigned(EvidenceFormat::encode(&builder), fmt, output_encoding);
+    }
+    match sign_pkix(builder, &signing, pem) {
+        Ok(r) => output(r, &fmt, output_encoding),
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn exit_pem_unsupported() -> ! {
+    eprintln!("Error: --pem is only supported for signed Evidence: use --format pkix-attest, without --tbs-only.");
+    std::process::exit(1);
+}
+
+fn write_unsigned(
+    encoded: Result<Vec<u8>, formats::FormatError>,
+    fmt: formats::SupportedFormat,
+    output_encoding: OutputEncoding,
+) {
+    match encoded {
         Ok(r) => output(r, &fmt, output_encoding),
         Err(e) => {
             eprintln!("Error during encoding: {e}");
             std::process::exit(1);
         }
-    };
+    }
 }
 
 /// Writes `data` in `output_encoding`. For `Pem`, `data` already is the PEM text, which ends in a newline.

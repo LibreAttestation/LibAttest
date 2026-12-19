@@ -1,5 +1,6 @@
-use ::attest::attester;
-use ::attest::attester::Attester;
+use ::attest::attester::ClaimValue;
+use ::attest::formats::pkixattest::PkixEvidenceBuilder;
+use ::attest::formats::plainjson::PlainJsonBlob;
 
 mod hsm_sim_const_data {
     pub const HWMODEL_CLAIM: &str = "hwmodel";
@@ -8,17 +9,26 @@ mod hsm_sim_const_data {
     pub const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
 }
 
-pub fn basic_attester() -> Attester {
-    let mut attester: Attester = Attester::new();
-    attester.add_claim(attester::Claim {
-        t: attester::ClaimType::String(String::from(hsm_sim_const_data::HWMODEL_CLAIM)),
-        v: attester::ClaimValue::String(String::from(hsm_sim_const_data::HWMODEL_NAME)),
-    });
+/// The simulated measurements: names and values.
+const CLAIMS: [(&str, &str); 2] = [
+    (hsm_sim_const_data::HWMODEL_CLAIM, hsm_sim_const_data::HWMODEL_NAME),
+    (hsm_sim_const_data::SWNAME_CLAIM, hsm_sim_const_data::VERSION),
+];
 
-    attester.add_claim(attester::Claim {
-        t: attester::ClaimType::String(String::from(hsm_sim_const_data::SWNAME_CLAIM)),
-        v: attester::ClaimValue::String(String::from(hsm_sim_const_data::VERSION)),
-    });
+pub fn plain_json() -> PlainJsonBlob {
+    let mut blob = PlainJsonBlob::new();
+    for (name, value) in CLAIMS {
+        blob.add_key_value(name.to_string(), value.into());
+    }
+    blob
+}
 
-    attester
+pub fn pkix_builder<'ak>() -> PkixEvidenceBuilder<'static, 'ak> {
+    let mut builder = PkixEvidenceBuilder::new();
+    for (name, value) in CLAIMS {
+        builder
+            .add_claim_by_name(name.to_string(), Some(ClaimValue::String(value.to_string())))
+            .expect("the simulator's claims are built-in ones");
+    }
+    builder
 }

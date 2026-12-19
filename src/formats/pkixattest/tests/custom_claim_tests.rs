@@ -357,9 +357,11 @@ fn a_claim_for_an_unregistered_element_type_fails_only_when_used() {
 
 #[cfg(feature = "allow_lenient_parsing")]
 #[test]
-fn evidence_with_custom_claims_verifies_through_the_verifier() {
-    use attest::formats::{Strictness, SupportedFormat};
-    use attest::verifier::{SignatureStatus, Verifier};
+fn evidence_with_custom_claims_verifies_without_their_registries() {
+    use attest::crypto::x509::TrustedKeysAndCerts;
+    use attest::formats::pkixattest::{PkixEvidence, SignatureStatus};
+    use attest::formats::Strictness;
+    use attest::verifier::pinned_key;
 
     let (elements, claims) = from_scratch();
     let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
@@ -368,26 +370,24 @@ fn evidence_with_custom_claims_verifies_through_the_verifier() {
     builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)).unwrap();
     let der = builder.sign().unwrap().to_der().unwrap();
 
-    // A Strict Verifier rejects it, since it doesn't know the custom types.
-    assert!(Verifier::new(der.clone(), Some(SupportedFormat::PkixAttest)).is_err());
+    // Strict decoding rejects it, since it doesn't know the custom types.
+    assert!(PkixEvidence::from_der(&der, None, None).is_err());
 
-    let verify = |der: Vec<u8>| {
-        let mut verifier =
-            Verifier::new_with(der, Some(SupportedFormat::PkixAttest), Strictness::Lenient).unwrap();
-        verifier.add_ak_key(key.subject_public_key_info_der().unwrap()).unwrap();
-        verifier.verify()
+    let ak_keys = [pinned_key(&key.subject_public_key_info_der().unwrap()).unwrap()];
+    let trust = TrustedKeysAndCerts { ak_keys: &ak_keys, ak_certificates: &[], trust_anchors: &[] };
+    let verify = |der: &[u8]| {
+        let evidence = PkixEvidence::from_der_with(der, Strictness::Lenient, None, None).unwrap();
+        evidence.verify(&trust, None, None, 0).map(|verified| verified.report().clone()).map_err(|failed| failed.report)
     };
 
-    // The verifier knows only the built-in types, so to it the claim is unrecognized. That does not stop the
+    // The decoder knows only the built-in types, so to it the claim is unrecognized. That does not stop the
     // Evidence from verifying.
-    let (passed, report) = verify(der.clone());
-    assert!(passed && report.success, "{report:?}");
-    assert_eq!(report.signatures[0].status, SignatureStatus::Ok);
+    let report = verify(&der).unwrap();
+    assert_eq!(report.signature.status, SignatureStatus::Ok);
 
     // Unrecognized is not unsigned: the claim is covered by the signature, so changing it fails.
     let at = der.windows(5).position(|window| window == b"A1-77").expect("the claim value is in the DER");
     let mut tampered = der;
     tampered[at] ^= 1;
-    let (passed, report) = verify(tampered);
-    assert!(!passed && !report.success);
+    assert!(verify(&tampered).is_err());
 }

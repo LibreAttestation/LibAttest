@@ -12,8 +12,8 @@
 //!
 //! Signed Evidence also has a PEM form where its format defines one: a single block labelled
 //! [`EVIDENCE_PEM_LABEL`], written by the signed type's own `to_pem`. PEM is a transport encoding: the decoders
-//! that take input of any encoding ([`decode_as`], `format_sniffer::decode_with_sniffer` and
-//! [`Verifier::new`](crate::verifier::Verifier::new)) get it unwrapped by the format's own decoder, which tries PEM
+//! that take input of any encoding ([`decode_as`] and `format_sniffer::decode_with_sniffer`) get it unwrapped by the
+//! format's own decoder, which tries PEM
 //! first and decodes the input as DER if it isn't PEM.
 //!
 //! ## Strictness
@@ -22,7 +22,7 @@
 //! reject elements and claims that the decoder does not recognize, and for [`pkixattest`] also CMS attributes
 //! that the draft's profile does not list. With the `allow_lenient_parsing` feature, each of
 //! them has a `*_with` twin that takes a `Strictness` and can accept and report such items instead:
-//! `EvidenceFormat::decode_with`, `decode_as_with` and `Verifier::new_with`. See "Feature flags" in the crate
+//! `EvidenceFormat::decode_with` and `decode_as_with`. See "Feature flags" in the crate
 //! documentation. [`plainjson`] has no unrecognized items, so strictness doesn't affect it.
 // TODO: compile formats out with Cargo features (conditional compilation) rather than making each one
 // a separate crate. Probably wants a string-factory pattern, so that callers aren't hard-coded
@@ -211,18 +211,6 @@ impl<'a> AttestationData<'a> {
             Self::SignedPkixEvidence(data) => data.to_json(),
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Claim {
-    pub t: ClaimType,
-    pub v: ClaimValue,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClaimType {
-    String(String),
-    PkixClaim(rasn::types::ObjectIdentifier),
 }
 
 /// General abstract data types supported by attestation formats.

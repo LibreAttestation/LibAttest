@@ -10,9 +10,8 @@
 //! signature and the signer's key ID differ. The AK's public key is written to `ak.spki`, for verification.
 
 use std::error::Error;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use attest::attester::ClaimValue;
+use attest::attester::{add_timestamp, ClaimValue};
 use attest::crypto::ak::AkSigner;
 use attest::formats::pkixattest::PkixEvidenceBuilder;
 use attest::{Signer, SigningAlg, SigningKey};
@@ -41,7 +40,6 @@ const ATTESTED_KEY_SPKI: &str = "\
 
 fn main() -> Result<(), Box<dyn Error>> {
     let text = |value: &str| ClaimValue::String(value.to_string());
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
 
     // 1. The claims. Each goes into the element of its type ("platform", "key" or "transaction"), which is created
     //    when its first claim is added. This suits one attested key; for several, build each "key" element and add
@@ -52,13 +50,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("key_spki", text(ATTESTED_KEY_SPKI)),
         ("nonce", text("I27QLvhykyWuV8iO5W/vHfiip3xjHcs20jwX8VjE/7Y=")), // Base64
         ("vendor", text("attesttool samples")),
-        // Not in the JSON file: the CLI adds the time of signing.
-        ("timestamp", ClaimValue::Time(now)),
     ];
     let mut builder = PkixEvidenceBuilder::new();
     for (name, value) in claims {
         builder.add_claim_by_name(name.to_string(), Some(value))?;
     }
+    // Not in the JSON file: like the CLI, record the time of signing.
+    add_timestamp(&mut builder)?;
 
     // 2. The Attestation Key (AK). A real Attester would load its own, typically with its certificate
     //    (`AkSigner::from_certificate`). Here it is a new, uncertified key.

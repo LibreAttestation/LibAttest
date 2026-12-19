@@ -3,7 +3,7 @@
 The command-line wrapper, in its own crate (package and binary `attesttool`) in the workspace of the library. Build
 and run it with `cargo build -p attesttool` / `cargo run -p attesttool -- ...` (or `--workspace`): the workspace has
 no `default-members`, so a plain `cargo build` at the root builds only the library. The CLI always enables the
-library's `allow_lenient_parsing` feature and decodes with `Strictness::Lenient`.
+library's `allow_lenient_parsing` feature and decodes with `ParsingMode::Lenient`.
 
 ## Attester
 
@@ -84,13 +84,13 @@ attesttool verify [-f pkix-attest] [-i FILE]
 
   Ambiguous forms such as `11/14/2026`, and times before 1970, are rejected
   with exit code 2.
-- Evidence is decoded Lenient (there is no strictness option). Elements and claims that this tool does not
+- Evidence is decoded Lenient (there is no parsing mode option). Elements and claims that this tool does not
   recognize (and attributes) are accepted, and reported twice: as `Warning: ignored unrecognized ...`
-  lines on stderr, and in the JSON report under `ignored`, with dotted OIDs. The report's `strictness` says how the Evidence was decoded.
+  lines on stderr, and in the JSON report under `ignored`, with dotted OIDs. The report's `parsing_mode` says how the Evidence was decoded.
 - The JSON report always goes to stdout, whether or not verification passes;
   diagnostics and optional progress go to stderr. It holds the verification
   `time` (Unix seconds), `signature` (the AK's: `status`, `status_msg`, `signer`,
-  `trust_anchor`, ...), `countersignatures`, `strictness` and `ignored`.
+  `trust_anchor`, ...), `countersignatures`, `parsing_mode` and `ignored`.
   `--display` prints it under `verification`, beside `format` and `evidence`.
 - Exit code `0` means verified, `1` means verification failed, and `2` means
   usage or input error.

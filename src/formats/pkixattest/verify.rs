@@ -20,7 +20,7 @@ use crate::formats::pkixattest::{
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::pkixattest::UnrecognizedItem;
 #[cfg(feature = "allow_lenient_parsing")]
-use crate::formats::Strictness;
+use crate::formats::ParsingMode;
 
 /// The most included certificates that may match a `sid`. `SignedData.certificates` is not signed, so anyone can
 /// append certificates to it, and each candidate costs a signature verification and a path validation.
@@ -107,7 +107,7 @@ pub struct VerificationReport {
     ///
     /// Only available with the `allow_lenient_parsing` feature. Without it every report is Strict.
     #[cfg(feature = "allow_lenient_parsing")]
-    pub strictness: Strictness,
+    pub parsing_mode: ParsingMode,
 
     /// What decoding accepted although it was not recognized; see `PkixEvidence::unrecognized`. It does not stop
     /// verification: whether to accept Evidence that has such items is the caller's policy.
@@ -205,7 +205,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             signature: self.signature_report(trust, resolver, time),
             countersignatures: self.countersignature_reports(ek_trust, time),
             #[cfg(feature = "allow_lenient_parsing")]
-            strictness: self.strictness,
+            parsing_mode: self.parsing_mode,
             #[cfg(feature = "allow_lenient_parsing")]
             ignored: self.unrecognized.clone(),
         };
@@ -227,7 +227,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             known_element_types: self.known_element_types,
             known_claim_types: self.known_claim_types,
             #[cfg(feature = "allow_lenient_parsing")]
-            strictness: self.strictness,
+            parsing_mode: self.parsing_mode,
             unrecognized: self.unrecognized,
             state,
         }

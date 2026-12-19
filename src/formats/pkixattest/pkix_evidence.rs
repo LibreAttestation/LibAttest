@@ -5,7 +5,7 @@ use rasn_pkix::{AlgorithmIdentifier, SubjectPublicKeyInfo};
 use crate::attester::ClaimValue;
 use crate::formats::{FormatError, FormatMetadata};
 #[cfg(feature = "allow_lenient_parsing")]
-use crate::formats::Strictness;
+use crate::formats::ParsingMode;
 use crate::formats;
 use crate::formats::pkixattest::known_claims::{ClaimConfig, KnownClaimTypes, BUILTIN_CLAIM_TYPES};
 use crate::formats::pkixattest::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
@@ -455,7 +455,7 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
             known_element_types: self.known_element_types,
             known_claim_types: self.known_claim_types,
             #[cfg(feature = "allow_lenient_parsing")]
-            strictness: Strictness::Strict,
+            parsing_mode: ParsingMode::Strict,
             unrecognized: Vec::new(),
             state: Unverified,
         };
@@ -517,8 +517,8 @@ impl<'reg, 'ak> formats::EvidenceFormat for PkixEvidenceBuilder<'reg, 'ak> {
     /// Strict is `decode`. With `StrictIgnoreUnrecognized` or `Lenient`, elements and claims that are
     /// not in the built-in registries are kept as-is.
     #[cfg(feature = "allow_lenient_parsing")]
-    fn decode_with(data: &[u8], strictness: formats::Strictness) -> Result<Self, FormatError> {
-        PkixEvidenceBuilder::decode_payload_with(data, strictness)
+    fn decode_with(data: &[u8], parsing_mode: formats::ParsingMode) -> Result<Self, FormatError> {
+        PkixEvidenceBuilder::decode_payload_with(data, parsing_mode)
     }
 
     /// Certificate extensions that the draft's section "Attestation Key Certificate Chain" requires of
@@ -577,7 +577,7 @@ pub struct PkixEvidence<'reg, S: VerificationState> {
 
     /// The mode this Evidence was decoded with; Strict for Evidence that was built, not decoded.
     #[cfg(feature = "allow_lenient_parsing")]
-    pub(super) strictness: Strictness,
+    pub(super) parsing_mode: ParsingMode,
 
     /// What the profile does not list or the registries do not know, in document order: elements and claims, then
     /// signed and unsigned attributes. The claims of an unrecognized element are not listed separately. Empty for
@@ -635,7 +635,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     ///
     /// Everything that every decoding mode requires of received Evidence: canonical DER with no trailing data,
     /// and every rule of the CMS profile (see `profile.rs`).
-    /// Anything skipped is listed in `unrecognized`, for the caller to decide on; `strictness` is `Strict`.
+    /// Anything skipped is listed in `unrecognized`, for the caller to decide on; `parsing_mode` is `Strict`.
     pub(super) fn decode_checked(
         der: &[u8],
         known_element_types: &'reg KnownElementTypes,
@@ -871,13 +871,13 @@ impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
         }
     }
 
-    /// Like `decode`, DER or PEM, with the caller's choice of strictness; see `PkixEvidence::from_der_with`.
+    /// Like `decode`, DER or PEM, with the caller's choice of parsing mode; see `PkixEvidence::from_der_with`.
     #[cfg(feature = "allow_lenient_parsing")]
-    fn decode_with(data: &[u8], strictness: Strictness) -> Result<Self, FormatError> {
+    fn decode_with(data: &[u8], parsing_mode: ParsingMode) -> Result<Self, FormatError> {
         match codecs::pem::decode(data) {
-            Err(_) => Ok(PkixEvidence::from_der_with(data, strictness, None, None)?),
+            Err(_) => Ok(PkixEvidence::from_der_with(data, parsing_mode, None, None)?),
             Ok((label, der)) if label == formats::EVIDENCE_PEM_LABEL => {
-                Ok(PkixEvidence::from_der_with(&der, strictness, None, None)?)
+                Ok(PkixEvidence::from_der_with(&der, parsing_mode, None, None)?)
             }
             Ok((label, _)) => Err(FormatError::InvalidEncoding(format!(
                 "PEM: the block is labelled {label}, expected {}",
@@ -1121,7 +1121,7 @@ pub enum ClaimValueType {
 
 #[cfg(feature = "allow_lenient_parsing")]
 mod lenient {
-    //! The choice-of-[`Strictness`] decoders of `pkixattest`. This whole module exists only with the
+    //! The choice-of-[`ParsingMode`] decoders of `pkixattest`. This whole module exists only with the
     //! `allow_lenient_parsing` feature; the Strict decoders it parallels are in `pkix_evidence.rs`.
     //!
     //! What each mode does with what the draft lets a receiver skip:
@@ -1142,7 +1142,7 @@ mod lenient {
     use crate::formats::pkixattest::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
     use crate::formats::pkixattest::parser::UnrecognizedItem;
     use crate::formats::pkixattest::PkixAttestError;
-    use crate::formats::Strictness;
+    use crate::formats::ParsingMode;
 
     use super::{profile, PkixEvidence, PkixEvidenceBuilder, Unverified, VerificationState};
     use crate::formats::FormatError;
@@ -1150,10 +1150,10 @@ mod lenient {
     impl PkixEvidenceBuilder<'_, '_> {
         /// [`EvidenceFormat::decode_with`](crate::formats::EvidenceFormat::decode_with) for a builder: `Strict` is
         /// `decode`, and the other modes keep elements and claims that are not in the built-in registries as-is.
-        pub(super) fn decode_payload_with(data: &[u8], strictness: Strictness) -> Result<Self, FormatError> {
-            match strictness {
-                Strictness::Strict => Self::decode(data),
-                Strictness::StrictIgnoreUnrecognized | Strictness::Lenient => {
+        pub(super) fn decode_payload_with(data: &[u8], parsing_mode: ParsingMode) -> Result<Self, FormatError> {
+            match parsing_mode {
+                ParsingMode::Strict => Self::decode(data),
+                ParsingMode::StrictIgnoreUnrecognized | ParsingMode::Lenient => {
                     let (payload, _) = profile::check_payload(data, &BUILTIN_ELEMENT_TYPES, &BUILTIN_CLAIM_TYPES)?;
                     Self::from_checked_payload(payload)
                 }
@@ -1162,7 +1162,7 @@ mod lenient {
     }
 
     impl<'reg> PkixEvidence<'reg, Unverified> {
-        /// Like [`Self::from_der`], with the caller's choice of [`Strictness`]. The signature is not verified: see
+        /// Like [`Self::from_der`], with the caller's choice of [`ParsingMode`]. The signature is not verified: see
         /// [`PkixEvidence::verify`].
         ///
         /// `Strict` is exactly [`Self::from_der`]. `StrictIgnoreUnrecognized` accepts elements and claims that are not
@@ -1174,18 +1174,18 @@ mod lenient {
         /// Only available with the `allow_lenient_parsing` feature.
         pub fn from_der_with(
             der: &[u8],
-            strictness: Strictness,
+            parsing_mode: ParsingMode,
             known_element_types: Option<&'reg KnownElementTypes>,
             known_claim_types: Option<&'reg KnownClaimTypes>,
         ) -> Result<Self, PkixAttestError> {
-            if strictness == Strictness::Strict {
+            if parsing_mode == ParsingMode::Strict {
                 return Self::from_der(der, known_element_types, known_claim_types);
             }
             let known_element_types = known_element_types.unwrap_or(&BUILTIN_ELEMENT_TYPES);
             let known_claim_types = known_claim_types.unwrap_or(&BUILTIN_CLAIM_TYPES);
             let mut decoded = Self::decode_checked(der, known_element_types, known_claim_types)?;
             // StrictIgnoreUnrecognized accepts unrecognized elements and claims, but not attributes.
-            if strictness == Strictness::StrictIgnoreUnrecognized {
+            if parsing_mode == ParsingMode::StrictIgnoreUnrecognized {
                 let attribute = decoded.unrecognized.iter().find(|item| {
                     matches!(item, UnrecognizedItem::SignedAttribute(_) | UnrecognizedItem::UnsignedAttribute(_))
                 });
@@ -1193,22 +1193,22 @@ mod lenient {
                     return Err(item.clone().into());
                 }
             }
-            decoded.strictness = strictness;
+            decoded.parsing_mode = parsing_mode;
             Ok(decoded)
         }
 
-        /// Like [`Self::from_pem`], with the caller's choice of [`Strictness`]; see [`Self::from_der_with`].
+        /// Like [`Self::from_pem`], with the caller's choice of [`ParsingMode`]; see [`Self::from_der_with`].
         ///
         /// Only available with the `allow_lenient_parsing` feature.
         pub fn from_pem_with(
             pem: &str,
-            strictness: Strictness,
+            parsing_mode: ParsingMode,
             known_element_types: Option<&'reg KnownElementTypes>,
             known_claim_types: Option<&'reg KnownClaimTypes>,
         ) -> Result<Self, PkixAttestError> {
             let der = formats::unwrap_evidence_pem(pem.as_bytes())
                     .map_err(|_| formats::pkixattest::errors::EvidenceValidationError::InvalidEncoding)?;
-            Self::from_der_with(&der, strictness, known_element_types, known_claim_types)
+            Self::from_der_with(&der, parsing_mode, known_element_types, known_claim_types)
         }
     }
 
@@ -1216,8 +1216,8 @@ mod lenient {
         /// The mode this Evidence was decoded with. Evidence that was built, not decoded, is `Strict`.
         ///
         /// Only available with the `allow_lenient_parsing` feature.
-        pub fn strictness(&self) -> Strictness {
-            self.strictness
+        pub fn parsing_mode(&self) -> ParsingMode {
+            self.parsing_mode
         }
 
         /// What this Evidence has that the profile does not list or the registries do not know, and that its decoding

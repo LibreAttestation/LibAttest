@@ -71,13 +71,13 @@
 //! not decoded. An entry in `digestAlgorithms` beyond the `SignerInfo`'s is ignored: the set is not signed.
 //!
 //! With the `allow_lenient_parsing` feature, `PkixEvidence::from_der_with` and `from_pem_with` take a
-//! `Strictness`. `StrictIgnoreUnrecognized` accepts unrecognized elements and claims, and `Lenient` also accepts
+//! `ParsingMode`. `StrictIgnoreUnrecognized` accepts unrecognized elements and claims, and `Lenient` also accepts
 //! unrecognized attributes. `PkixEvidence::unrecognized` lists what was accepted. See `draft-ambiguities.md` for the places where the draft's prose is unclear.
 //!
 #![cfg_attr(feature = "allow_lenient_parsing", doc = r##"
 ```
 use attest::formats::pkixattest::{PkixEvidence, UnrecognizedItem};
-use attest::formats::Strictness;
+use attest::formats::ParsingMode;
 # use attest::crypto::ak::AkSigner;
 # use attest::formats::pkixattest::known_claims::ClaimConfig;
 # use attest::formats::pkixattest::{oids, ClaimValueType, PkixAttestError, PkixEvidenceBuilder};
@@ -102,7 +102,7 @@ let rejected = PkixEvidence::from_der(&received, None, None);
 assert!(matches!(rejected, Err(PkixAttestError::Unrecognized(_))));
 
 // Accepting such claims is the caller's choice, and what was accepted is listed.
-let evidence = PkixEvidence::from_der_with(&received, Strictness::StrictIgnoreUnrecognized, None, None)?;
+let evidence = PkixEvidence::from_der_with(&received, ParsingMode::StrictIgnoreUnrecognized, None, None)?;
 assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 # Ok(())
 # }

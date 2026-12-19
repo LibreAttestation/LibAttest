@@ -84,7 +84,7 @@ use crate::crypto::x509::{public_key_spki_der, Certificate, SubjectPublicKey};
 use crate::crypto::{CryptoError, PublicKey};
 pub use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
 #[cfg(feature = "allow_lenient_parsing")]
-pub use crate::formats::Strictness;
+pub use crate::formats::ParsingMode;
 
 /// Parses a bare public key to pin (DER `SubjectPublicKeyInfo` or PEM `PUBLIC KEY`; certificates are rejected), for
 /// [`TrustedKeysAndCerts::ak_keys`](crate::crypto::x509::TrustedKeysAndCerts) or

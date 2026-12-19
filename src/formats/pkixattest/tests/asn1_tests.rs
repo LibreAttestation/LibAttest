@@ -115,7 +115,7 @@ fn trailing_data_and_non_canonical_lengths_are_rejected_in_every_mode() {
         assert_eq!(PkixEvidence::from_der(&bad, None, None).unwrap_err(), invalid);
         #[cfg(feature = "allow_lenient_parsing")]
         assert_eq!(
-            PkixEvidence::from_der_with(&bad, crate::formats::Strictness::Lenient, None, None).unwrap_err(),
+            PkixEvidence::from_der_with(&bad, crate::formats::ParsingMode::Lenient, None, None).unwrap_err(),
             invalid
         );
     }
@@ -176,13 +176,13 @@ fn strict_decoding_rejects_an_unrecognized_item_with_the_item() {
 #[test]
 fn lenient_decoding_reports_the_item_that_strict_decoding_rejects() {
     use crate::formats::pkixattest::PkixAttestError;
-    use crate::formats::Strictness;
+    use crate::formats::ParsingMode;
     let (der, item) = evidence_with_unknown_unsigned_attribute();
     assert_eq!(
-        PkixEvidence::from_der_with(&der, Strictness::StrictIgnoreUnrecognized, None, None).unwrap_err(),
+        PkixEvidence::from_der_with(&der, ParsingMode::StrictIgnoreUnrecognized, None, None).unwrap_err(),
         PkixAttestError::Unrecognized(item.clone())
     );
-    let evidence = PkixEvidence::from_der_with(&der, Strictness::Lenient, None, None).unwrap();
+    let evidence = PkixEvidence::from_der_with(&der, ParsingMode::Lenient, None, None).unwrap();
     assert_eq!(evidence.unrecognized(), vec![item]);
 }
 
@@ -190,11 +190,11 @@ fn lenient_decoding_reports_the_item_that_strict_decoding_rejects() {
 #[cfg(feature = "allow_lenient_parsing")]
 #[test]
 fn in_profile_evidence_reports_nothing_in_any_mode() {
-    use crate::formats::Strictness;
+    use crate::formats::ParsingMode;
     let der = signed_evidence(false);
-    for strictness in [Strictness::Strict, Strictness::StrictIgnoreUnrecognized, Strictness::Lenient] {
-        let evidence = PkixEvidence::from_der_with(&der, strictness, None, None).unwrap();
-        assert_eq!(evidence.strictness(), strictness);
+    for parsing_mode in [ParsingMode::Strict, ParsingMode::StrictIgnoreUnrecognized, ParsingMode::Lenient] {
+        let evidence = PkixEvidence::from_der_with(&der, parsing_mode, None, None).unwrap();
+        assert_eq!(evidence.parsing_mode(), parsing_mode);
         assert!(evidence.unrecognized().is_empty());
     }
 }
@@ -228,9 +228,9 @@ fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
 #[cfg(feature = "allow_lenient_parsing")]
 #[test]
 fn evidence_format_decode_with_reads_pem_in_every_mode() {
-    use crate::formats::Strictness;
+    use crate::formats::ParsingMode;
     let pem = PkixEvidence::decode(&signed_evidence(false)).unwrap().to_pem().unwrap();
-    for strictness in [Strictness::Strict, Strictness::StrictIgnoreUnrecognized, Strictness::Lenient] {
-        assert_eq!(PkixEvidence::decode_with(pem.as_bytes(), strictness).unwrap().strictness(), strictness);
+    for parsing_mode in [ParsingMode::Strict, ParsingMode::StrictIgnoreUnrecognized, ParsingMode::Lenient] {
+        assert_eq!(PkixEvidence::decode_with(pem.as_bytes(), parsing_mode).unwrap().parsing_mode(), parsing_mode);
     }
 }

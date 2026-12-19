@@ -836,7 +836,7 @@ fn pkix_verify_prints_unrecognized_items() {
     let dir = temp_dir("pkix_unrecognized");
     std::fs::write(dir.join("ak.spki"), key.subject_public_key_info_der().unwrap()).unwrap();
     let output = succeed(tool_with_stdin(&dir, &["verify", "--ak-key", "ak.spki"], &der));
-    assert_eq!(json(&output)["strictness"], "Lenient");
+    assert_eq!(json(&output)["parsing_mode"], "Lenient");
     assert_eq!(json(&output)["ignored"][0]["claim_type"], "1.3.6.1.4.1.32473.1");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("ignored unrecognized claim 1.3.6.1.4.1.32473.1"), "{stderr}");

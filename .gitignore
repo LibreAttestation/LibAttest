@@ -26,6 +26,8 @@ target
 *.priv
 *.crt
 *.csr
+*.der
+*.pem
 
 # The checked-in test PKI (see the README.md there)
 !src/formats/pkixattest/tests/fixtures/*.crt

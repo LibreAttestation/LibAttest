@@ -32,7 +32,7 @@ use crate::formats::pkixattest::{
     SignatureStatus, Unverified, VerificationState,
 };
 #[cfg(feature = "allow_lenient_parsing")]
-use crate::formats::Strictness;
+use crate::formats::ParsingMode;
 
 /// The label of a pinned EK key in [`CountersignatureReport::ek_identity`]; `ek_spki` says which key it is.
 const PINNED_EK: &str = "explicitly-trusted EK key";
@@ -507,7 +507,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
 impl<S: VerificationState> PkixEvidence<'_, S> {
     /// Whether a countersignature without `signedAttrs` is accepted: only in Lenient mode.
     fn accepts_direct_countersignature(&self) -> bool {
-        self.strictness == Strictness::Lenient
+        self.parsing_mode == ParsingMode::Lenient
     }
 }
 

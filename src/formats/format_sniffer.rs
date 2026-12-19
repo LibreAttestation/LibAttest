@@ -1,10 +1,10 @@
 //! Format sniffing: decoding input whose format isn't known in advance.
 //! A sniffer is a lenient parser by definition, since it guesses by trying decoders,
-//! so it decodes with [`Strictness::Lenient`].
+//! so it decodes with [`ParsingMode::Lenient`].
 //!
 //! Only available with the `allow_lenient_parsing` feature.
 
-use crate::formats::{AttestationData, EvidenceFormat, Strictness};
+use crate::formats::{AttestationData, EvidenceFormat, ParsingMode};
 use crate::formats::plainjson::PlainJsonBlob;
 use crate::formats::pkixattest::{PkixEvidence, PkixEvidenceBuilder};
 
@@ -15,7 +15,7 @@ use crate::formats::pkixattest::{PkixEvidence, PkixEvidenceBuilder};
 /// decoder unwraps its own PEM. An unsigned payload ([`PkixEvidence`](AttestationData::PkixEvidence)) is DER
 /// only. Sniffing does not verify anything.
 ///
-/// Decodes with [`Strictness::Lenient`], so unrecognized elements and claims are accepted. To check strictness
+/// Decodes with [`ParsingMode::Lenient`], so unrecognized elements and claims are accepted. To check the parsing mode
 /// after sniffing, decode again with [`decode_as`](crate::formats::decode_as) or
 /// [`decode_as_with`](crate::formats::decode_as_with).
 ///
@@ -27,13 +27,13 @@ use crate::formats::pkixattest::{PkixEvidence, PkixEvidenceBuilder};
 ///
 /// Only available with the `allow_lenient_parsing` feature.
 pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<AttestationData<'static>> {
-    if let Ok(evidence) = PkixEvidence::decode_with(&bytes, Strictness::Lenient) {
+    if let Ok(evidence) = PkixEvidence::decode_with(&bytes, ParsingMode::Lenient) {
         return Some(AttestationData::SignedPkixEvidence(evidence));
     }
-    if let Ok(evidence) = PkixEvidenceBuilder::decode_with(&bytes, Strictness::Lenient) {
+    if let Ok(evidence) = PkixEvidenceBuilder::decode_with(&bytes, ParsingMode::Lenient) {
         return Some(AttestationData::PkixEvidence(evidence));
     }
-    if let Ok(blob) = PlainJsonBlob::decode_with(&bytes, Strictness::Lenient) {
+    if let Ok(blob) = PlainJsonBlob::decode_with(&bytes, ParsingMode::Lenient) {
         return Some(AttestationData::PlainJSON(blob));
     }
     None

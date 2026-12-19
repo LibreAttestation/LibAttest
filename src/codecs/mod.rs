@@ -12,7 +12,7 @@
 
 // TODO: `codecs` may inherit the library-wide `allow_lenient_parsing` feature to offer lenient modes of the
 //      underlying parsing libraries (BER instead of DER, unpadded Base64, ...). Those would follow the pattern of
-//      the format modules: the existing functions stay strict, and a gated `*_with(.., Strictness)` is added. Each
+//      the format modules: the existing functions stay strict, and a gated `*_with(.., ParsingMode)` is added. Each
 //      decoder carries a `TODO` at the site where that would go.
 
 pub mod base64;

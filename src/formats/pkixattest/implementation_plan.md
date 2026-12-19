@@ -122,7 +122,7 @@ whole build, so the Strict-only run must not include it.
 - `attester::builder_from_json` reads flat or structured claims into a builder, and `attester::add_timestamp` adds
   the time. The builder takes exactly one `AkSigner` (`crypto::ak`).
 - `VerificationReport` and `CountersignatureReport` are `Serialize`; `asn1::Attribute` serializes as `{oid, values}`.
-- The feature-gated parts are the inline `lenient` module of `pkix_evidence.rs`, and the report's `strictness` and
+- The feature-gated parts are the inline `lenient` module of `pkix_evidence.rs`, and the report's `parsing_mode` and
   `ignored` fields.
 - Errors of decoding are `FormatError`; `FormatError::PkixAttestError` holds this module's.
 
@@ -195,7 +195,7 @@ The maintainer's review of Phases 0 and 1 corrected the patterns below. Follow t
 - **Make the safe path the only one the types allow.** When misuse is the easiest code to write (decoding Evidence and
   reading its claims without verifying), put the rule in the types, not in the docs (decision 14). For every new
   public accessor, ask what a hurried caller would write with it.
-- **Report only what a caller can act on.** An item in a report is something a strictness mode decides on. Data that
+- **Report only what a caller can act on.** An item in a report is something a parsing mode decides on. Data that
   is unsigned and unused is ignored, not listed: extra `digestAlgorithms` entries were dropped from
   `UnrecognizedItem`.
 
@@ -363,7 +363,7 @@ Confirmed 2026-11-27 unless dated. The numbers are cited elsewhere.
 #[cfg(feature = "allow_lenient_parsing")]
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Strictness {
+pub enum ParsingMode {
     /// Reject data that is not in canonical form and fully parsable.
     /// Due to the inherent complexity of lenient parsing, this mode presents a much smaller code surface both within
     /// the library, and in the error handling code of calling applications.
@@ -378,20 +378,20 @@ pub enum Strictness {
 }
 ```
 
-- **Every decoder is a pair.** `from_der(der, …)` is always Strict. `from_der_with(der, strictness, …)` takes the mode
+- **Every decoder is a pair.** `from_der(der, …)` is always Strict. `from_der_with(der, parsing_mode, …)` takes the mode
   explicitly and exists only with `allow_lenient_parsing`. `from_pem` / `from_pem_with` follow the same pattern. The
   two modules' signatures are identical. This library-wide style point needs to be recorded in STYLE_AND_QUALITY.md.
-- **`Strictness` has no `Default`.** A caller who wants Lenient says so at the call site; there is no implicit mode to
+- **`ParsingMode` has no `Default`.** A caller who wants Lenient says so at the call site; there is no implicit mode to
   get wrong.
-- **In this plan, Strictness governs only items a format's rules allow a receiver to skip,** plus one forbidden but
+- **In this plan, the parsing mode governs only items a format's rules allow a receiver to skip,** plus one forbidden but
   harmless attribute. Unknown elements, claims and attributes are the skippable items. The exception is `signing-time`:
   the draft forbids it (MUST NOT), but LibAttest never reads it, because the Evidence's time is the
   `transaction.timestamp` claim. Lenient ignores and reports it, so stock CMS output (which adds it by default) can be
-  verified; Strict rejects it. Apart from that, Strictness never relaxes a MUST here: malformed, forbidden or
+  verified; Strict rejects it. Apart from that, the parsing mode never relaxes a MUST here: malformed, forbidden or
   non-canonical input is rejected in every mode, with the same error.
 - **Over time, the same flag will also cover input that is technically malformed but can still be parsed**, for
   example BER where DER is required, or an `AlgorithmIdentifier` with NULL parameters where they should be absent
-  (and the reverse; not digest algorithms, which every mode matches by OID alone). That is out of scope here; when it comes, it goes behind the same `Strictness::Lenient` and the
+  (and the reverse; not digest algorithms, which every mode matches by OID alone). That is out of scope here; when it comes, it goes behind the same `ParsingMode::Lenient` and the
   same `allow_lenient_parsing` feature (§3.4), with Strict unchanged. It may reach down into `codecs` (decision 12).
   Lenient tolerance of malformed input is reported the same way as skipped items, so a caller can always see what was
   accepted that Strict would have rejected.
@@ -400,7 +400,7 @@ pub enum Strictness {
   **StrictIgnoreUnrecognized** behaves like Strict, except that unrecognized elements and claims are accepted and
   listed by `unrecognized()`, as in Lenient. It is meant for Verifiers that want the strict envelope but follow the
   draft's SHOULD for claims, and treat unrecognized elements the same way. It needs the same skip-and-report code as Lenient, so it is gated behind
-  `allow_lenient_parsing` like the rest of `Strictness`. A Strict-only build therefore rejects unrecognized claims
+  `allow_lenient_parsing` like the rest of `ParsingMode`. A Strict-only build therefore rejects unrecognized claims
   and elements; for claims the draft permits this as local policy.
 - **Generation is always strict.** LibAttest never emits malformed, forbidden or non-canonical output. This is enforced
   by tests: every round-trip test decodes its own output with `from_der`, and also parses it with the `cms` crate (§6.2).
@@ -413,17 +413,17 @@ pub enum Strictness {
 
 | Place | Strict (always available) | Choice (with `allow_lenient_parsing`) |
 |---|---|---|
-| `pkixattest` | `PkixEvidence`: `from_der`, `from_pem` | `from_der_with`, `from_pem_with`, `strictness()`, `unrecognized()` |
-| `EvidenceFormat` trait | `decode(data)` | `decode_with(data, strictness)` |
-| `formats::decode_as` (moved out of the sniffer) | `decode_as(bytes, format)` | `decode_as_with(bytes, format, strictness)` |
+| `pkixattest` | `PkixEvidence`: `from_der`, `from_pem` | `from_der_with`, `from_pem_with`, `parsing_mode()`, `unrecognized()` |
+| `EvidenceFormat` trait | `decode(data)` | `decode_with(data, parsing_mode)` |
+| `formats::decode_as` (moved out of the sniffer) | `decode_as(bytes, format)` | `decode_as_with(bytes, format, parsing_mode)` |
 | `format_sniffer` | — (the module isn't compiled) | `decode_with_sniffer(bytes)`, unchanged; decodes Lenient |
-| CLI (own crate, Phase 0.8) | — | always `Strictness::Lenient`; `verify` prints the unrecognized items. No strictness option |
+| CLI (own crate, Phase 0.8) | — | always `ParsingMode::Lenient`; `verify` prints the unrecognized items. No parsing mode option |
 | Generation (`sign()`, `add_external_signature`, `encode()`) | once nothing is pending, the complete Evidence is re-decoded in debug builds (`cfg(debug_assertions)`), with every check of `from_der` except that its elements and claims are in the registries (§3.1). The check sits in the format module, which does the signing. CLI `attest`, the HSM simulation, also decodes its output with `from_der` before writing it, acting as the draft's Presenter check | — |
 | CLI `countersign` | decodes its input with `from_der` (Phase 5): out-of-profile input is refused | — |
 | `plainjson`, structured JSON input (`from_json`) | not affected | not affected |
 
 Custom claim and element registries (`PkixEvidenceBuilder::new_with_types`) are a separate axis: they decide what
-counts as *recognized*. Strictness decides what to do with the rest.
+counts as *recognized*. The parsing mode decides what to do with the rest.
 
 ### 3.3 Order of work
 
@@ -431,8 +431,8 @@ The shared parts were done in Phase 0. Every later phase follows the same patter
 
 ### 3.4 The `allow_lenient_parsing` Cargo feature
 
-Default on. Without it, `Strictness`, every `*_with` function, `strictness()`, `unrecognized()`, the format sniffer and
-the report fields `strictness` and `ignored` are not compiled. **Behaviour doesn't change with the feature, only the API
+Default on. Without it, `ParsingMode`, every `*_with` function, `parsing_mode()`, `unrecognized()`, the format sniffer and
+the report fields `parsing_mode` and `ignored` are not compiled. **Behaviour doesn't change with the feature, only the API
 does.** Lenient code stays in separate items (inline `mod lenient`), and every gated item's doc comment says that it
 needs the feature. The CLI always enables it. See `STYLE_AND_QUALITY.md`.
 
@@ -476,7 +476,7 @@ Decided for Phase 8:
 - **The generator's `main.rs`** is an `[[example]]` target, which can use dev-dependencies.
 
 **Still deferred, to a follow-up plan:** negative (out-of-profile or malformed) samples for every profile rule, and a
-data-driven test that runs a corpus in each `Strictness` mode. That test is where every profile rule gets a negative
+data-driven test that runs a corpus in each `ParsingMode`. That test is where every profile rule gets a negative
 test, and where the proof of concept measures how Lenient and Strict mode handle real-world CMS. The earlier design
 (layout, manifest, generator and initial sample set) is in this file's history at commit `d5bf361`.
 
@@ -507,7 +507,7 @@ Each phase ends with the checks of §0.3 and is a separate commit, its message n
 ### Phases 0 to 4 (done)
 
 - **0, clone and scaffold:** the module, one signer, CMS OIDs, `codecs` with PEM, the CLI as its own crate in `cli/`
-  (package `attesttool`), and `Strictness` with `allow_lenient_parsing`.
+  (package `attesttool`), and `ParsingMode` with `allow_lenient_parsing`.
 - **1, ASN.1 model and profile validation:** `asn1.rs`, `profile.rs`, decoding in all modes.
 - **2, signing:** signed attributes, `sign()`, external signatures, `Attester::pkix_cms_builder()`, test PKI.
 - **3, verification:** `PinnedKeyResolver`, `verify()`, the verification state (decision 14).
@@ -606,7 +606,7 @@ Each phase ends with the checks of §0.3 and is a separate commit, its message n
    - a Security Considerations section in `pkixattest_cms`'s `//!` docs for decision 14: decoding doesn't verify, and
      claims come only from `PkixEvidence<'reg, Verified>`;
    - list the format in `formats`' module docs (`src/formats/mod.rs`), and document `pkixattest_cms`'s
-     `Strictness` option in its own `//!` docs (`pkixattest`'s were done in Phase 0), with a doctest that decodes with `from_der_with`;
+     `ParsingMode` option in its own `//!` docs (`pkixattest`'s were done in Phase 0), with a doctest that decodes with `from_der_with`;
    - document `Verifier::new` (Strict) and `Verifier::new_with` in `verifier`'s module docs, and the
      `allow_lenient_parsing` feature in the crate docs: the "Feature flags" section and the note in every gated
      item's doc comment, as described in §3.4.
@@ -750,7 +750,7 @@ pub mod pkixattest {
         pub ek_certificates: &'ek [Certificate],   // also intermediates
         pub trust_anchors: &'ek [Certificate],
     }
-    pub struct VerificationReport;     // time, signature: SignatureReport, countersignatures, strictness, ignored
+    pub struct VerificationReport;     // time, signature: SignatureReport, countersignatures, parsing_mode, ignored
     pub struct CountersignatureReport; // status: Option<SignatureStatus> (None: not verified), and what it covers
 }
 ```
@@ -796,7 +796,7 @@ Still to do.
 | `cli/tests/` | CMS round trips; OpenSSL interop script (Phases 5 and 7) |
 | `cli/sample_claims/pkixattest/` | `generate_rfc_samples.sh`, which makes the in-profile samples (Phase 8) |
 | `src/formats/pkixattest/tests/` | the generator of out-of-profile samples and its `main.rs`, with an `[[example]]` target in `Cargo.toml` (Phase 8) |
-| `src/formats/mod.rs`, `src/verifier/mod.rs` (`//!` docs) | list the new format and document its `Strictness` option (Phase 5.6) |
+| `src/formats/mod.rs`, `src/verifier/mod.rs` (`//!` docs) | list the new format and document its `ParsingMode` option (Phase 5.6) |
 
 ## 10. Draft questions
 

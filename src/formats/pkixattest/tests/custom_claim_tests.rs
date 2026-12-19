@@ -202,8 +202,8 @@ fn evidence_is_built_and_encoded_with_a_registry_started_empty() {
     // A decoder that keeps it can't render it as structured JSON.
     #[cfg(feature = "allow_lenient_parsing")]
     {
-        use attest::formats::Strictness;
-        let plain = PkixEvidenceBuilder::decode_with(&der, Strictness::StrictIgnoreUnrecognized).unwrap();
+        use attest::formats::ParsingMode;
+        let plain = PkixEvidenceBuilder::decode_with(&der, ParsingMode::StrictIgnoreUnrecognized).unwrap();
         assert_eq!(plain.elements().len(), 1);
         assert!(matches!(EvidenceFormat::to_json(&plain), Err(FormatError::InvalidEncoding(_))));
     }
@@ -231,8 +231,8 @@ fn evidence_is_signed_and_re_parsed_with_a_registry_started_empty() {
     assert!(matches!(PkixEvidence::from_der(&der, None, None), Err(PkixAttestError::Unrecognized(_))));
     #[cfg(feature = "allow_lenient_parsing")]
     {
-        use attest::formats::Strictness;
-        let lenient = PkixEvidence::from_der_with(&der, Strictness::Lenient, None, None).unwrap();
+        use attest::formats::ParsingMode;
+        let lenient = PkixEvidence::from_der_with(&der, ParsingMode::Lenient, None, None).unwrap();
         assert_eq!(lenient.unrecognized().len(), 1);
     }
 }
@@ -360,7 +360,7 @@ fn a_claim_for_an_unregistered_element_type_fails_only_when_used() {
 fn evidence_with_custom_claims_verifies_without_their_registries() {
     use attest::crypto::x509::TrustedKeysAndCerts;
     use attest::formats::pkixattest::{PkixEvidence, SignatureStatus};
-    use attest::formats::Strictness;
+    use attest::formats::ParsingMode;
     use attest::verifier::pinned_key;
 
     let (elements, claims) = from_scratch();
@@ -376,7 +376,7 @@ fn evidence_with_custom_claims_verifies_without_their_registries() {
     let ak_keys = [pinned_key(&key.subject_public_key_info_der().unwrap()).unwrap()];
     let trust = TrustedKeysAndCerts { ak_keys: &ak_keys, ak_certificates: &[], trust_anchors: &[] };
     let verify = |der: &[u8]| {
-        let evidence = PkixEvidence::from_der_with(der, Strictness::Lenient, None, None).unwrap();
+        let evidence = PkixEvidence::from_der_with(der, ParsingMode::Lenient, None, None).unwrap();
         evidence.verify(&trust, None, None, 0).map(|verified| verified.report().clone()).map_err(|failed| failed.report)
     };
 

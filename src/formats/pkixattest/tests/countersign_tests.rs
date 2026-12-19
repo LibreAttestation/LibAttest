@@ -12,7 +12,7 @@ use crate::formats::pkixattest::{
     Unverified,
 };
 #[cfg(feature = "allow_lenient_parsing")]
-use crate::formats::Strictness;
+use crate::formats::ParsingMode;
 
 /// A verification time (2036) within the validity of the fixture certificates.
 const TIME: u64 = 2_100_000_000;
@@ -211,17 +211,17 @@ fn a_direct_signed_countersignature_is_malformed_in_strict_decoding() {
 #[test]
 fn a_direct_signed_countersignature_is_verified_after_lenient_decoding_only() {
     let der = edited(false, &[ek_certificate()], |info| info.signed_attrs = None).to_der().unwrap();
-    let decode = |strictness| PkixEvidence::from_der_with(&der, strictness, None, None).unwrap();
+    let decode = |parsing_mode| PkixEvidence::from_der_with(&der, parsing_mode, None, None).unwrap();
 
-    let found = reports(decode(Strictness::Lenient), &[], &[]);
+    let found = reports(decode(ParsingMode::Lenient), &[], &[]);
     assert_report(&found[0], SignatureStatus::Ok, "no signed attributes");
-    let found = reports(decode(Strictness::Lenient), &pinned_ek(), &[]);
+    let found = reports(decode(ParsingMode::Lenient), &pinned_ek(), &[]);
     assert_report(&found[0], SignatureStatus::Ok, "no signed attributes");
-    let found = reports(decode(Strictness::StrictIgnoreUnrecognized), &[], &[]);
+    let found = reports(decode(ParsingMode::StrictIgnoreUnrecognized), &[], &[]);
     assert_report(&found[0], SignatureStatus::Malformed, "only Lenient decoding accepts");
 
     // A signature over something else.
-    let mut evidence = decode(Strictness::Lenient);
+    let mut evidence = decode(ParsingMode::Lenient);
     let signer_info = evidence.signed_data.signer_infos.to_vec()[0].clone();
     let value = signer_info.unsigned_attrs.unwrap().to_vec()[0].attr_values.to_vec()[0].clone();
     let mut info: asn1::SignerInfo = decode_der_exact(value.as_bytes()).unwrap();

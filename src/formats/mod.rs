@@ -16,14 +16,14 @@
 //! format's own decoder, which tries PEM
 //! first and decodes the input as DER if it isn't PEM.
 //!
-//! ## Strictness
+//! ## Parsing mode
 //!
 //! Every decoder is Strict: [`EvidenceFormat::decode`], [`decode_as`] and the formats' `from_der` / `from_pem`
 //! reject elements and claims that the decoder does not recognize, and for [`pkixattest`] also CMS attributes
 //! that the draft's profile does not list. With the `allow_lenient_parsing` feature, each of
-//! them has a `*_with` twin that takes a `Strictness` and can accept and report such items instead:
+//! them has a `*_with` twin that takes a `ParsingMode` and can accept and report such items instead:
 //! `EvidenceFormat::decode_with` and `decode_as_with`. See "Feature flags" in the crate
-//! documentation. [`plainjson`] has no unrecognized items, so strictness doesn't affect it.
+//! documentation. [`plainjson`] has no unrecognized items, so the parsing mode doesn't affect it.
 // TODO: compile formats out with Cargo features (conditional compilation) rather than making each one
 // a separate crate. Probably wants a string-factory pattern, so that callers aren't hard-coded
 // against details of this library that might be compiled out.
@@ -58,7 +58,7 @@ pub use errors::FormatError;
 #[cfg(feature = "allow_lenient_parsing")]
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-pub enum Strictness {
+pub enum ParsingMode {
     /// Reject data that is not in canonical form and fully parsable.
     /// Due to the inherent complexity of lenient parsing, this mode presents a much smaller code surface both within
     /// the library, and in the error handling code of calling applications.
@@ -107,22 +107,22 @@ pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationDat
     }
 }
 
-/// Like [`decode_as`], with the caller's choice of [`Strictness`].
+/// Like [`decode_as`], with the caller's choice of [`ParsingMode`].
 ///
 /// Only available with the `allow_lenient_parsing` feature.
 #[cfg(feature = "allow_lenient_parsing")]
 pub fn decode_as_with(
     bytes: &[u8],
     format: SupportedFormat,
-    strictness: Strictness,
+    parsing_mode: ParsingMode,
 ) -> Result<AttestationData<'static>, FormatError> {
     match format {
         SupportedFormat::PlainJSON => {
-            PlainJsonBlob::decode_with(bytes, strictness).map(AttestationData::PlainJSON)
+            PlainJsonBlob::decode_with(bytes, parsing_mode).map(AttestationData::PlainJSON)
         }
-        SupportedFormat::PkixAttest => match PkixEvidence::decode_with(bytes, strictness) {
+        SupportedFormat::PkixAttest => match PkixEvidence::decode_with(bytes, parsing_mode) {
             Ok(evidence) => Ok(AttestationData::SignedPkixEvidence(evidence)),
-            Err(signed_error) => PkixEvidenceBuilder::decode_with(bytes, strictness)
+            Err(signed_error) => PkixEvidenceBuilder::decode_with(bytes, parsing_mode)
                 .map(AttestationData::PkixEvidence)
                 .map_err(|_| signed_error),
         },
@@ -155,12 +155,12 @@ pub trait EvidenceFormat: Sized {
     /// error. For finer control over parser leniency, see `decode_with` (only available with the `allow_lenient_parsing` feature).
     fn decode(data: &[u8]) -> Result<Self, FormatError>;
 
-    /// Like [`EvidenceFormat::decode`], with the caller's choice of [`Strictness`]. A format that has nothing to
+    /// Like [`EvidenceFormat::decode`], with the caller's choice of [`ParsingMode`]. A format that has nothing to
     /// skip (such as plain JSON) ignores it.
     ///
     /// Only available with the `allow_lenient_parsing` feature.
     #[cfg(feature = "allow_lenient_parsing")]
-    fn decode_with(data: &[u8], strictness: Strictness) -> Result<Self, FormatError>;
+    fn decode_with(data: &[u8], parsing_mode: ParsingMode) -> Result<Self, FormatError>;
 
     /// Returns any X.509 extensions that must be in a CSR for an AK certificate, if that certificate
     /// is to be allowed to sign this evidence format.

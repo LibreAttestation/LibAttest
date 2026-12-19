@@ -110,7 +110,7 @@ impl formats::EvidenceFormat for PlainJsonBlob {
 
     /// Plain JSON has no unrecognized items to skip, so this is `decode` in every mode.
     #[cfg(feature = "allow_lenient_parsing")]
-    fn decode_with(data: &[u8], _strictness: formats::Strictness) -> Result<Self, formats::FormatError> {
+    fn decode_with(data: &[u8], _parsing_mode: formats::ParsingMode) -> Result<Self, formats::FormatError> {
         Self::decode(data)
     }
 

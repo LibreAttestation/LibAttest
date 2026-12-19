@@ -392,7 +392,7 @@ fn an_rsa_pss_hash_other_than_the_digest_algorithm_is_malformed() {
 fn the_report_says_how_the_evidence_was_decoded() {
     use attest::formats::pkixattest::known_claims::ClaimConfig;
     use attest::formats::pkixattest::{oids, ClaimValueType};
-    use attest::formats::{ClaimValue, Strictness};
+    use attest::formats::{ClaimValue, ParsingMode};
 
     let unknown = rasn::prelude::Oid::new(&[1u32, 3, 6, 1, 4, 1, 32473, 1]).unwrap().to_owned();
     let element = oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone();
@@ -403,10 +403,10 @@ fn the_report_says_how_the_evidence_was_decoded() {
     builder.add_signer(AkSigner::from_certificate(certificate, vec![common::int_ca()]).with_key(&key)).unwrap();
     let der = builder.sign().unwrap().to_der().unwrap();
 
-    let evidence = PkixEvidence::from_der_with(&der, Strictness::Lenient, None, None).unwrap();
+    let evidence = PkixEvidence::from_der_with(&der, ParsingMode::Lenient, None, None).unwrap();
     let ignored = evidence.unrecognized().to_vec();
     let report = report_of(evidence, &[common::root_ca()], None);
-    assert_eq!(report.strictness, Strictness::Lenient);
+    assert_eq!(report.parsing_mode, ParsingMode::Lenient);
     assert_eq!(report.ignored, ignored);
     assert_eq!(report.ignored.len(), 1);
 }

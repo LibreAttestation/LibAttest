@@ -8,7 +8,7 @@ use attest::codecs;
 use attest::crypto;
 use attest::crypto::x509::{SubjectPublicKey, TrustedKeysAndCerts};
 use attest::formats::format_sniffer::decode_with_sniffer;
-use attest::formats::{decode_as_with, AttestationData, FormatError, Strictness, SupportedFormat};
+use attest::formats::{decode_as_with, AttestationData, FormatError, ParsingMode, SupportedFormat};
 use attest::formats::pkixattest::{
     Attribute, CountersignatureReport, EkTrust, SignatureStatus, SignerIdentifier, VerificationReport,
 };
@@ -68,7 +68,7 @@ fn run_inner(
 
     // With --format the data must be in exactly that format; otherwise the format is sniffed.
     let data = match format {
-        Some(format) => decode_as_with(&input, format, Strictness::Lenient)
+        Some(format) => decode_as_with(&input, format, ParsingMode::Lenient)
             .map_err(|error| format!("the input is not valid {format:?} evidence: {error}"))?,
         None => decode_with_sniffer(input)
             .ok_or_else(|| "the input is not in any recognized evidence format".to_string())?,

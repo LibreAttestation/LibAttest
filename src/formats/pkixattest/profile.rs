@@ -27,13 +27,13 @@ use crate::formats::pkixattest::known_elements::KnownElementTypes;
 use crate::formats::pkixattest::parser::UnrecognizedItem;
 use crate::formats::pkixattest::{asn1, oids, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence, Unverified};
 #[cfg(feature = "allow_lenient_parsing")]
-use crate::formats::Strictness;
+use crate::formats::ParsingMode;
 
 /// Checks the profile on `content_info`, which must already be canonical DER.
 ///
 /// Items that a less strict decoding mode may skip are accepted here, and listed; see the module documentation.
 /// The registries decide which elements and claims are recognized. The Evidence is returned as decoded `Strict`; the
-/// decoders reject what their mode does not accept, and set `strictness`.
+/// decoders reject what their mode does not accept, and set `parsing_mode`.
 pub(super) fn decode_and_validate_profile<'reg>(
     content_info: &asn1::ContentInfo,
     known_element_types: &'reg KnownElementTypes,
@@ -65,7 +65,7 @@ pub(super) fn decode_and_validate_profile<'reg>(
         known_element_types,
         known_claim_types,
         #[cfg(feature = "allow_lenient_parsing")]
-        strictness: Strictness::Strict,
+        parsing_mode: ParsingMode::Strict,
         unrecognized,
         state: Unverified,
     })

@@ -13,6 +13,7 @@ use crate::crypto::key_resolver::{KeyIdResolver, PinnedKeyResolver, ResolvedKey}
 use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate as CryptoCertificate, TrustedKeysAndCerts};
 use crate::crypto::{digest, signature_algorithm_name, CryptoError, DigestAlgorithm, PublicKey};
+use crate::crypto::signature_hash_algorithm;
 use crate::formats::pkixattest::{
     asn1, oids, profile, signed_attrs, validate_ak_certificate, CountersignatureReport, EkTrust, PkixEvidence,
 };
@@ -189,9 +190,9 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
     ///
     /// `trust.ak_certificates` are not trust anchors, and are not used as intermediates.
     ///
-    /// SHA-256, SHA-384 and SHA-512 are accepted as the `digestAlgorithm` and the `ESSCertIDv2.hashAlgorithm`, and
-    /// as the hash of an RSA-PSS signature, whatever the key size. The hash of an ECDSA signature is the one its
-    /// `signatureAlgorithm` names, which may also be SHA-224, whatever the curve.
+    /// SHA-256, SHA-384 and SHA-512 are accepted as the `digestAlgorithm` and the `ESSCertIDv2.hashAlgorithm`,
+    /// whatever the key. The hash of an ECDSA or RSA-PSS signature must be the `digestAlgorithm` (RFC 5753 section
+    /// 2.1.1, RFC 4056 section 3), else the signature is `Malformed`.
     pub fn verify(
         self,
         trust: &TrustedKeysAndCerts<'_>,
@@ -342,6 +343,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             .map_err(|_| Outcome::malformed("The message-digest attribute is not an OCTET STRING"))?;
 
         let algorithm = supported_digest(&signer_info.digest_algorithm.algorithm.to_string())?;
+        check_signature_digest(signer_info, algorithm)?;
         if !ct::ct_eq_bytes(&digest(algorithm, self.payload_der()), &message_digest) {
             return Err(Outcome::failed(
                 SignatureStatus::InvalidSignature,
@@ -595,6 +597,23 @@ pub(super) fn certificate_key(certificate: &CryptoCertificate, what: &str) -> Re
         .subject_public_key_info_der()
         .and_then(|spki_der| PublicKey::from_spki_der(&spki_der))
         .map_err(|error| Outcome::unusable_key(what, &error))
+}
+
+/// The hash that the signature algorithm names must be the `digestAlgorithm`. RFC 5753 section 2.1.1, for ECDSA:
+/// "The hash algorithm identified in the name of the signature algorithm MUST be the same as the digestAlgorithm".
+/// RFC 4056 section 3, for RSA-PSS: "The same one-way hash function MUST be used for computing the message digest on
+/// the signedAttributes and as the hashAlgorithm in the RSA-PSS-params structure." An algorithm that names no hash
+/// passes, and so does one that [`check_signature_over`] will report as unusable.
+pub(super) fn check_signature_digest(
+    signer_info: &asn1::SignerInfo,
+    digest_algorithm: DigestAlgorithm,
+) -> Result<(), Outcome> {
+    let algorithm = codecs::der::encode(&signer_info.signature_algorithm)
+        .map_err(|error| Outcome::malformed(format!("The signature algorithm cannot be encoded: {error}")))?;
+    if signature_hash_algorithm(&algorithm).is_some_and(|named| named != digest_algorithm) {
+        return Err(Outcome::malformed("The hash of the signature algorithm is not the digestAlgorithm"));
+    }
+    Ok(())
 }
 
 /// Verifies the signature over the signed attributes, as an external signer signed them.

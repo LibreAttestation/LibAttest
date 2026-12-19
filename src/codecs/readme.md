@@ -1,0 +1,3 @@
+# Codecs module
+
+The Codecs module exists to provide endoder / decoder utility functions common to different attestation formats, and to provide an abstraction layer to the underlying 3rd party codec libraries. The idea being that the rest of the LibAttest exclusively uses common codecs via this module, so if an application already ships with a certain dependency, then this module can be wrapped around that instead in order to reduce the number of dependencies of the application.

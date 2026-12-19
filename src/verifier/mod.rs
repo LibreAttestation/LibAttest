@@ -162,8 +162,9 @@ impl Verifier {
         Ok(Self::from_evidence(evidence))
     }
 
-    /// A Verifier for decoded Evidence, with no trust configured.
-    fn from_evidence(evidence: PkixEvidence<'static, Unverified>) -> Self {
+    /// A Verifier for Evidence that is already decoded, with no trust configured. For a caller that decoded it to
+    /// look at it first: the Evidence is not decoded again, and the report gives the mode it was decoded with.
+    pub fn from_evidence(evidence: PkixEvidence<'static, Unverified>) -> Self {
         Self {
             evidence,
             ak_keys: Vec::new(),

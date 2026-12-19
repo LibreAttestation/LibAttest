@@ -1,4 +1,4 @@
-## Generate and verify PKIX Evidence
+# PKIX Evidence
 
 `--format pkix-attest` is PKIX Key Attestation Evidence: a CMS `SignedData` with exactly one signature by an
 Attestation Key (AK), which Endorsers may [countersign](#countersignatures) with an Endorsement Key (EK).
@@ -7,32 +7,39 @@ Create a local test CA and attestation-key certificate, then sign simulator
 Evidence and verify it against the CA:
 
 ```bash
-attesttool attest create-ak --create-test-ca --pkix-attest
+attesttool attest create-ak --create-test-ca --format pkix-attest
 attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt > evidence.der
-attesttool verify --format pkix-attest --ca-certs ca.crt -i evidence.der -v      # -v shows the signer's ID
+
+# Verify the cryptographic signature and return a verification report
+cat evidence.der| attesttool verify --format pkix-attest --ca-certs ca.crt
+
+# --display returns a full json representation of the decoded evidence
+cat evidence.der| attesttool verify --format pkix-attest --ca-certs ca.crt --display
 ```
 
-`attest create-ak --format pkix-attest` selects the same AK certificate profile as `--pkix-attest`.
-
-The verifier reads stdin by default, so the final command can also be piped:
+As with all `attesttool` commands, the verifier reads stdin by default, so the final command can also be piped:
 
 ```bash
 attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt \
   | attesttool verify --ca-certs ca.crt
 ```
 
+Or read from a file:
+
+```bash
+attesttool verify --ca-certs ca.crt -i evidence.der
+```
+
 `-p` writes PEM:
 
 ```bash
 attesttool attest --format pkix-attest -p --cert-chain-file ca.crt \
-  --in-file cli/sample_claims/pkixattest/single_key_attestation.json \
+  -i cli/sample_claims/pkixattest/single_key_attestation.json \
   | attesttool verify --ca-certs ca.crt
 ```
-
-The input encoding is detected: input that begins with `-----BEGIN ` (after any whitespace) is PEM,
-otherwise input that decodes as hexadecimal is hex, otherwise input that decodes as Base64 is Base64,
-otherwise it is raw DER, so the output of `attest -x`, `attest -b` or `attest -p` can be verified as is. The JSON report
-is always written to stdout; exit code `0` means verified and `1` means
+Notice that `attesttool verify` automatically detects and decodes the PEM wrapper.
+So the output of `attest -x`, `attest -b` or `attest -p` can be verified as is. The JSON report
+is always written to stdout; exit code `0` means signature verified and `1` means
 verification failed. Usage or input errors return `2`.
 
 ## Signers without a certificate in the Evidence
@@ -91,7 +98,7 @@ that format, and anything else is an error (exit `2`).
 
 ```bash
 # Setup: a test CA and AK certificate, and some signed Evidence
-attesttool attest create-ak --create-test-ca --pkix-attest --force
+attesttool attest create-ak --create-test-ca --format pkix-attest --force
 attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt > evidence.der
 
 # Sniffed: the format is detected from the data
@@ -175,7 +182,7 @@ An unknown name is an error rather than being guessed at, and PKCS#11 attribute 
 An Endorser countersigns with its EK. Here the Endorser has a test CA of its own:
 
 ```bash
-mkdir -p ek && (cd ek && attesttool attest create-ak --create-test-ca --pkix-attest --sig-alg p256 --ak-dn "CN=Endorser" --force)
+mkdir -p ek && (cd ek && attesttool attest create-ak --create-test-ca --format pkix-attest --sig-alg p256 --ak-dn "CN=Endorser" --force)
 
 # Verify first, then endorse: `countersign` itself verifies nothing.
 attesttool verify --ca-certs ca.crt -i evidence.der > /dev/null \
@@ -188,7 +195,7 @@ for each Endorser. The output has the input's encoding, unless `-x`, `-b` or `-p
 
 ```bash
 # A second Endorser, with a bare key, adds its countersignature; the output is PEM.
-mkdir -p ek2 && (cd ek2 && attesttool attest create-ak --create-test-ca --pkix-attest --sig-alg p256 --force)
+mkdir -p ek2 && (cd ek2 && attesttool attest create-ak --create-test-ca --format pkix-attest --sig-alg p256 --force)
 attesttool countersign -i endorsed.der --ek-key ek2/ak.priv --sig-alg p256 -p > endorsed-twice.pem
 openssl x509 -inform DER -in ek2/ak.crt -pubkey -noout > ek2.pub.pem
 

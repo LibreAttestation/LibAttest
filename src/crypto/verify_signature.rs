@@ -1,6 +1,6 @@
 //! Signature verification: [`PublicKey`] parses a DER `SubjectPublicKeyInfo` and verifies a signature over a message,
 //! given the signature's DER `AlgorithmIdentifier` (ML-DSA, ECDSA or RSA-PSS). It checks that the algorithm matches
-//! the key, and dispatches to the backend that implements it. An ECDSA algorithm identifier names its hash (SHA-224, SHA-256, SHA-384 or SHA-512), which any supported curve may be used with.
+//! the key, and dispatches to the backend that implements it. An ECDSA algorithm identifier names its hash (SHA-256, SHA-384 or SHA-512), which any supported curve may be used with.
 
 use rasn::prelude::{Any as RasnAny, Integer, ObjectIdentifier};
 use rasn::{AsnType, Decode as RasnDecode, Decoder, Encode as RasnEncode, Encoder};
@@ -41,7 +41,7 @@ impl DigestAlgorithm {
 
     /// The digest of an RSA-PSS signature that LibAttest produces with a key of this modulus size: SHA-256 below
     /// 3072 bits, SHA-384 from 3072 to below 4096, and SHA-512 from 4096. It only chooses what is produced:
-    /// verification accepts any of the three for any key size.
+    /// verification accepts any of the three for any key size, if the signature and `digestAlgorithm` agree.
     pub(crate) fn for_rsa_pss_signing(modulus_bits: usize) -> Self {
         match modulus_bits {
             ..3072 => Self::Sha256,
@@ -184,7 +184,6 @@ impl PublicKey {
                 self.verify_mldsa(SigningAlg::MlDsa87, message, signature, &algorithm_identifier)
             }
             RSA_PSS_OID => self.verify_rsa_pss(&algorithm_identifier, message, signature),
-            "1.2.840.10045.4.3.1" => self.verify_ecdsa(SignatureHash::Sha224, message, signature, &algorithm_identifier),
             "1.2.840.10045.4.3.2" => self.verify_ecdsa(SignatureHash::Sha256, message, signature, &algorithm_identifier),
             "1.2.840.10045.4.3.3" => self.verify_ecdsa(SignatureHash::Sha384, message, signature, &algorithm_identifier),
             "1.2.840.10045.4.3.4" => self.verify_ecdsa(SignatureHash::Sha512, message, signature, &algorithm_identifier),
@@ -251,6 +250,23 @@ impl PublicKey {
             PublicKeyBackend::Ecdsa(key) => key.verify(hash, message, signature),
             PublicKeyBackend::MlDsa(_) | PublicKeyBackend::Rsa(_) => Err(CryptoError::SignatureAlgorithmKeyMismatch),
         }
+    }
+}
+
+/// The hash that a signature `AlgorithmIdentifier` names: that of an ECDSA algorithm, or the `hashAlgorithm` of
+/// RSA-PSS parameters. `None` for an algorithm that names none, such as ML-DSA, or that [`PublicKey::verify`] would
+/// not accept.
+pub(crate) fn signature_hash_algorithm(algorithm_identifier_der: &[u8]) -> Option<DigestAlgorithm> {
+    let identifier = <AlgorithmIdentifierOwned as der::Decode>::from_der(algorithm_identifier_der).ok()?;
+    match identifier.oid.to_string().as_str() {
+        "1.2.840.10045.4.3.2" => Some(DigestAlgorithm::Sha256),
+        "1.2.840.10045.4.3.3" => Some(DigestAlgorithm::Sha384),
+        "1.2.840.10045.4.3.4" => Some(DigestAlgorithm::Sha512),
+        RSA_PSS_OID => {
+            let parameters_der = <der::Any as der::Encode>::to_der(identifier.parameters.as_ref()?).ok()?;
+            parse_rsa_pss_parameters(&parameters_der).ok().map(|(digest, _)| digest)
+        }
+        _ => None,
     }
 }
 

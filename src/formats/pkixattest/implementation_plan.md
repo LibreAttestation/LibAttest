@@ -17,7 +17,7 @@ tests are the record of what was built.
 
 Last updated 2026-12-18. Update this section at the end of every phase, along with anything the phase made untrue.
 
-**Start here:** read all of §0, then §7 Phase 7. The maintainer is doing a full manual code review after Phase 6.
+**Start here:** read all of §0, then §7 Phases 7 and 8. The maintainer is doing a full manual code review after Phase 6.
 
 | Phase | State | Commit on `cms` |
 |---|---|---|
@@ -28,8 +28,9 @@ Last updated 2026-12-18. Update this section at the end of every phase, along wi
 | 4 Countersignatures | done, awaiting review | `fb3ac11` |
 | 5 Format, CLI and JSON integration | done, awaiting review | "Phase 5: Format, CLI and JSON integration" |
 | 6 Delete `pkixattest` and rename | done, awaiting review | "Phase 6: …", two commits: deletion, rename |
-| 7 Sample corpus | **next** | |
-| 8 to 11 | not started | |
+| 7 Remove the `Attester` and `Verifier` layers | **next** | |
+| 8 Sample corpus | **next, after 7** | |
+| 9 to 12 | not started | |
 
 **What works today.** `pkixattest` is the only PKIX Evidence format (`SupportedFormat::PkixAttest`, CLI
 `--format pkix-attest`): it is sniffed, built, signed, decoded, verified and countersigned through the library, the
@@ -37,7 +38,7 @@ Last updated 2026-12-18. Update this section at the end of every phase, along wi
 
 ### 0.1 Questions and decisions
 
-No question is open. Questions 5 to 7 and four on Phase 4 were answered on 2026-12-18, each as suggested:
+The only open questions are those in §7 Phase 7. Questions 5 to 7 and four on Phase 4 were answered on 2026-12-18, each as suggested:
 
 - **5:** `VerificationReport` uses this module's report types; the `pkix-attest` path converts into them
   (the conversion went with the old module in Phase 6).
@@ -74,9 +75,10 @@ No question is open. Questions 5 to 7 and four on Phase 4 were answered on 2026-
   reported as raw DER (`scv2_policies`, `scv2_issuer_serials`), not checked; no note for ESS v1; `digestAlgorithms` is
   matched by OID alone. LibAttest's own SCv2 omits `issuerSerial` and `policies`.
 - An RSA-PSS hash follows the modulus size when producing (below 3072 bits SHA-256, below 4096 SHA-384, else SHA-512);
-  verification accepts SHA-256/384/512 for any size. Input from an external signer is never checked.
-- ECDSA verification takes SHA-224/256/384/512 from the algorithm identifier, on any curve. **ecdsa-with-SHA1 is not
-  supported.**
+  verification accepts SHA-256/384/512 for any size. Input from an external signer is never checked when
+  attached, so it must use the hash that goes with the key size, or verification fails.
+- ECDSA verification takes SHA-256/384/512 from the algorithm identifier, on any curve, and it must be the
+  `digestAlgorithm` (RFC 5753 section 2.1.1), as must an RSA-PSS hash (RFC 4056 section 3). **ecdsa-with-SHA1 and ecdsa-with-SHA224 are not supported.**
 - `verify()` honors `trust.ak_keys` and `trust.ak_certificates`. No stock resolver is needed for pinned keys.
 - An `issuerAndSerialNumber` identifies one certificate: the first match is used. A SKID tries at most 8.
 - A key ID for a certified AK or EK must be its certificate's Subject Key Identifier (`SignerKeyIdMismatch`).
@@ -127,7 +129,7 @@ whole build, so the Strict-only run must not include it.
 ### 0.5 Leftovers for later phases
 
 - Each format tests its own sniffing; `format_sniffer.rs` keeps only `sniffer_rejects_unrecognized_data`.
-- **Phase 8:** `cargo-fuzz` isn't installed on the development machine, so the fuzz target is conditional on it.
+- **Phase 9:** `cargo-fuzz` isn't installed on the development machine, so the fuzz target is conditional on it.
   Countersignatures have not been checked against OpenSSL.
 
 ### 0.6 The pre-CMS module is gone
@@ -187,7 +189,7 @@ The maintainer's review of Phases 0 and 1 corrected the patterns below. Follow t
   `AkSigner` are in `crypto::ak`, and their docs name no format.
 - **Descriptive lifetime names** that say what is borrowed (`'reg`, `'ak`), not `'a` / `'k`.
 - **Rust API conventions:** getters have no `get_` prefix. Write `std::` paths for now; the `core::` / `alloc::`
-  conversion is Phase 10.
+  conversion is Phase 11.
 
 **Security and API shape**
 - **Make the safe path the only one the types allow.** When misuse is the easiest code to write (decoding Evidence and
@@ -340,10 +342,10 @@ Confirmed 2026-11-27 unless dated. The numbers are cited elsewhere.
 
 7. **`from_der` is always Strict; Lenient is opt-in and can be compiled out** (§3).
 8. **Independent CMS parser in tests:** RustCrypto's `cms` crate, a dev-dependency only. All Evidence LibAttest produces
-   must parse with it (§6.2). It is imported only in `src/codecs/cms/checks.rs`, and in Phase 7's sample generator.
+   must parse with it (§6.2). It is imported only in `src/test-framework/cms/cms_checks.rs`, and in Phase 8's sample generator.
 9. **PEM:** label `EVIDENCE`, through `codecs::pem` (bc-rust). Each signed type's decoder accepts PEM or DER.
 10. **Few error types:** a new variant only when the caller would act differently (§8.1).
-11. **Sample generators are Phase 7;** the corpus test is deferred (§5.2).
+11. **Sample generators are Phase 8;** the corpus test is deferred (§5.2).
 12. **`src/codecs/`** is the only place that calls encoding backends (DER, PEM, hex, Base64, CMS helpers). Its decoders
     are strict.
 13. **Byte-exact matches use `bouncycastle_utils::ct::ct_eq_bytes`,** comparing against every candidate.
@@ -461,13 +463,13 @@ OpenSSL commands.
 
 ### 5.2 Samples, and the deferred corpus
 
-**Phase 7** generates the samples that go into the draft: in-profile ones with the CLI, and out-of-profile ones with a
+**Phase 8** generates the samples that go into the draft: in-profile ones with the CLI, and out-of-profile ones with a
 generator that lives with the tests. Unlike the fixtures (§5.1), its keys and certificates are generated by running it,
 and are not test inputs.
 
-Decided for Phase 7:
+Decided for Phase 8:
 - **CMS library:** the `cms` crate that is already a dev-dependency (decision 8). The generator of out-of-profile
-  samples imports it as well as `codecs/cms/checks.rs`, and adds no new dependency.
+  samples imports it as well as `test-framework/cms/cms_checks.rs`, and adds no new dependency.
 - **PEM:** `generate_rfc_samples.sh` uses `openssl` for its keys and certificates, in PEM. The Rust generator uses
   existing dependencies.
 - **EK certificates:** how the CLI and library handle them is settled in Phases 4 and 5.
@@ -496,7 +498,7 @@ The rows for Phases 0 to 4 are done; their tests are in the code.
 
 ### 6.2 Parsing LibAttest output with the `cms` crate
 
-`assert_parses_as_cms(der, expected)` and `assert_countersignatures_parse_as_cms` in `src/codecs/cms/checks.rs`, which
+`assert_parses_as_cms(der, expected)` and `assert_countersignatures_parse_as_cms` in `src/test-framework/cms/cms_checks.rs`, which
 integration tests include with `#[path]`. Phase 5 calls it once on CLI output.
 
 ## 7. Phases
@@ -644,7 +646,31 @@ everything that uses the old module already has a CMS path.
 5. **Done when** `git grep -niE 'pkix.?attest.?cms|pkix_cms|pre.?cms'` finds only history in this plan, and the checks
    of §0.3 pass.
 
-### Phase 7: Sample corpus
+### Phase 7: Remove the `Attester` and `Verifier` layers
+
+Decided 2026-12-18. `Attester` and `Verifier` wrap one format in a second public API without abstracting it: signing
+goes to the PKIX builder anyway, and flat claims can't express several keys. The CLI uses `PkixEvidenceBuilder` and
+`PkixEvidence` directly. **The `attester` and `verifier` modules stay,** as the home of traits and utilities specific
+to producing and to verifying Evidence.
+
+1. **Attester:** remove the `Attester` struct. Move what the CLI still needs into utilities in `attester`: reading the
+   flat `claims` JSON (the sample claim files use it) and structured JSON into a `PkixEvidenceBuilder`, and adding the
+   timestamp. The HSM simulator builds its claims on the builder.
+2. **Verifier:** remove the `Verifier` struct and `VerifiedAttestationData`, including `from_evidence`. The CLI calls
+   `PkixEvidence::verify`, with its own `TrustedKeysAndCerts` and `EkTrust`. Keep in `verifier` whatever of its
+   helpers is still of use, such as pinning a public key and dropping duplicate certificates.
+3. **Fix the timestamp bug:** `{"claims":{"iat":1700000000}}` (or `timestamp`) fails with `InvalidClaimValue`, because
+   the integer is never read as a time. Add a test.
+4. Port the tests of both modules that cover behaviour that stays, and update the module docs, the crate docs,
+   `docs/` and `cli/readme.md`. List for the maintainer any behaviour that goes away. This supersedes the answers to
+   review questions 5 and 6 (§0.1) where they concern the `Verifier`.
+
+**Ask before writing the code:**
+- What JSON does `verify` print? Today it is `verifier::VerificationReport` (`success`, `signatures`,
+  `countersignatures`, `strictness`, `ignored`); the format's own report has `time` and a single `signature`. Suggested:
+  the format's report, and drop the other type. USER ANSWER: leave it the way it is; the VerificationReport stays.
+
+### Phase 8: Sample corpus
 
 This plan will create generators for the samples that will go into the RFC draft. Samples are split into in-profile samples that can be generated with the CLI, and out-of-profile samples that require a full CMS library, and are generated by a utility that lives with the unit tests.
 
@@ -666,7 +692,7 @@ All samples are based on the same claim set as `single_key_attestation.json`. Al
 2. Unregistered Claims inside both the Platform and Key elements.
 3. Unregistered SignerInfo signed attr.
 
-### Phase 8: Interop and hardening
+### Phase 9: Interop and hardening
 
 1. **Interop:**
    - verify LibAttest output with `openssl cms -verify -inform DER -binary -CAfile root.crt -purpose any`
@@ -687,20 +713,20 @@ All samples are based on the same claim set as `single_key_attestation.json`. Al
    - a fuzz target on `PkixEvidence::from_der` in every mode if `cargo-fuzz` is set up, and in the
      Strict-only build.
 
-### Phase 9: feature = "json"
+### Phase 10: feature = "json"
 
 Add a cargo feature that guards all json-based processing. Intended for embedded systems, this reduces the library down to bare accessor APIs.
 
-### Phase 10: no_std + alloc
+### Phase 11: no_std + alloc
 
 Have the entire library build in no_std. Since we make heavy use of vec for lists of claims, etc, we need an allocator. This phase involves doing some research to find a well-supported basic arena allocator crate that can be a library dependency only in no_std build mode. There should be a compile-time parameter for how much stack memory to assign to the arena allocator. Public documentation should clearly state how the allocator works and how to tune the amount of memory assigned to it in order to cover the necessary constructors.
 
-#### Phase 10a: Pass for memory efficiency
+#### Phase 11a: Pass for memory efficiency
 
 In this phase, we attempt to reduce the dynamic memory footprint of the library's core data structures.
 Builder interface objects inherently require dynamic memory usage and then an encoding phase at the end, but parsers could be done more cleverly either using the `zerocopy` crate, or a similar approach that attempts to leave large content in its enceded form and only keep a pointer structure to it and do just-in-time decoding. Exact design pattern to be sorted out as part of this phase.
 
-### Phase 11: Add evidence encryption to draft and implementation
+### Phase 12: Add evidence encryption to draft and implementation
 
 TODO
 
@@ -768,8 +794,8 @@ Still to do.
 | `src/verifier/mod.rs`, `lenient.rs`, `attestation_results.rs` | `ParsedEvidence::PkixAttest`; EK trust setters; report fields for unrecognized items and countersignatures (Phase 5.3, review question 5) |
 | `cli/` | `--format pkix-attest` across `attest`, `verify` and `create-ak`; one signer for CMS; `verify` trust options (`--ak-key` combinable with `--ak-cert` / `--ca-certs`) and EK options (`--ek-key`, `--ek-cert`, `--ek-ca-certs`); new `countersign` command (`countersign_cmd.rs`) (Phase 5.5) |
 | `cli/tests/` | CMS round trips; OpenSSL interop script (Phases 5 and 7) |
-| `cli/sample_claims/pkixattest/` | `generate_rfc_samples.sh`, which makes the in-profile samples (Phase 7) |
-| `src/formats/pkixattest/tests/` | the generator of out-of-profile samples and its `main.rs`, with an `[[example]]` target in `Cargo.toml` (Phase 7) |
+| `cli/sample_claims/pkixattest/` | `generate_rfc_samples.sh`, which makes the in-profile samples (Phase 8) |
+| `src/formats/pkixattest/tests/` | the generator of out-of-profile samples and its `main.rs`, with an `[[example]]` target in `Cargo.toml` (Phase 8) |
 | `src/formats/mod.rs`, `src/verifier/mod.rs` (`//!` docs) | list the new format and document its `Strictness` option (Phase 5.6) |
 
 ## 10. Draft questions

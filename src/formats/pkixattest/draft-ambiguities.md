@@ -193,7 +193,8 @@ The profile doesn't say which `digestAlgorithm` goes with which signature algori
 give a table.
 
 **LibAttest:** ECDSA P-256 → SHA-256, P-384 → SHA-384, P-521 → SHA-512; ML-DSA → SHA-512; RSA-PSS → by modulus size
-when producing (below 3072 bits SHA-256, below 4096 SHA-384, otherwise SHA-512).
+when producing (below 3072 bits SHA-256, below 4096 SHA-384, otherwise SHA-512). Verification requires the hash of an
+ECDSA or RSA-PSS signature to be the `digestAlgorithm` (RFC 5753 section 2.1.1, RFC 4056 section 3).
 
 ### 12. `cmsAlgorithmProtect`
 

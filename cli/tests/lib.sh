@@ -86,7 +86,7 @@ make_test_ca() {
     local dir=$1
     shift
     mkdir -p "$dir"
-    ( cd "$dir" && "$ATTESTTOOL" attest create-ak --create-test-ca --pkix-attest "$@" ) \
+    ( cd "$dir" && "$ATTESTTOOL" attest create-ak --create-test-ca --format pkix-attest "$@" ) \
         >/dev/null 2>"$LAST_STDERR" || fail "create-ak failed: $(cat "$LAST_STDERR")"
 }
 

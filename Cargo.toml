@@ -37,7 +37,7 @@ chrono = "0.4.42"
 indexmap = {version = "2.11.4", features = ["serde"]}
 
 [dev-dependencies]
-# An independent CMS implementation; imported only by src/codecs/cms/checks.rs.
+# An independent CMS implementation; imported only by src/test-framework/cms/cms_checks.rs.
 cms = "0.2"
 
 [lib]
@@ -62,6 +62,10 @@ path = "src/formats/pkixattest/tests/cms_crate_tests.rs"
 [[test]]
 name = "plainjson_tests"
 path = "src/formats/plainjson/tests/plainjson_tests.rs"
+
+[[example]]
+name = "pkixattest_sample"
+path = "docs/sample_code/pkixattest/main.rs"
 
 [features]
 default = ["allow_lenient_parsing"]

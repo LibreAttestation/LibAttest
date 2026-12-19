@@ -24,7 +24,7 @@ use crate::formats::pkixattest::pkix_evidence::{
     check_certificate_key_id, signature_algorithm, signer_identifier,
 };
 use crate::formats::pkixattest::verify::{
-    algorithm_name, certificate_key, check_signature_over, identified_certificate, matching_certificates,
+    algorithm_name, certificate_key, check_signature_digest, check_signature_over, identified_certificate, matching_certificates,
     scv2_issuer_serials, scv2_policies, signing_certificate_v2, supported_digest, Outcome, MAX_SKID_CANDIDATES,
 };
 use crate::formats::pkixattest::{
@@ -535,6 +535,7 @@ fn check_countersignature_attributes(
     let message_digest = decode_der_exact::<OctetString>(message_digest.as_bytes())
         .map_err(|_| Outcome::malformed("The message-digest attribute is not an OCTET STRING"))?;
     let algorithm = supported_digest(&countersignature.digest_algorithm.algorithm.to_string())?;
+    check_signature_digest(countersignature, algorithm)?;
     if !ct::ct_eq_bytes(&digest(algorithm, &countersigned.signature), &message_digest) {
         return Err(Outcome::failed(
             SignatureStatus::InvalidSignature,

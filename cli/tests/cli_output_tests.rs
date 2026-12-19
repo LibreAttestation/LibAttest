@@ -5,7 +5,7 @@ use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
 /// Checks of CMS output by the `cms` crate, shared with the library's tests.
-#[path = "../../src/codecs/cms/checks.rs"]
+#[path = "../../src/test-framework/cms/cms_checks.rs"]
 #[allow(dead_code)] // Not every expectation it offers is used here.
 mod cms_checks;
 
@@ -257,7 +257,7 @@ fn tool_with_stdin(dir: &std::path::Path, args: &[&str], input: &[u8]) -> Output
 }
 
 fn signed_test_evidence(dir: &std::path::Path) -> Vec<u8> {
-    create_test_ca(dir, &["--pkix-attest"]);
+    create_test_ca(dir, &["--format", "pkix-attest"]);
     let output = sim_sign(dir, &["--cert-chain-file", "ca.crt"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     output.stdout
@@ -279,7 +279,7 @@ fn verify_reads_stdin_and_outputs_json() {
 #[test]
 fn verify_ak_key_and_ak_cert_inputs() {
     let dir = temp_dir("verify_ak_inputs");
-    create_test_ca(&dir, &["--pkix-attest"]);
+    create_test_ca(&dir, &["--format", "pkix-attest"]);
     let certificate_der = std::fs::read(dir.join("ak.crt")).unwrap();
     let certificate = attest::crypto::x509::Certificate::from_der(&certificate_der).unwrap();
     // The signer carries no certificate. Its key ID is the certificate's Subject Key Identifier, so that both a
@@ -433,7 +433,7 @@ fn create_ak_outputs_csr_by_default_and_refuses_overwrite() {
 fn create_ak_ca_mode_outputs_certificates_and_keeps_imported_key() {
     let dir = temp_dir("ca");
     std::fs::write(dir.join("ak.csr"), b"unrelated").unwrap();
-    create_test_ca(&dir, &["--pkix-attest"]);
+    create_test_ca(&dir, &["--format", "pkix-attest"]);
     for f in ["ak.priv", "ca.priv", "ca.crt", "ak.crt"] {
         assert!(dir.join(f).exists(), "{f}");
     }
@@ -719,7 +719,7 @@ fn pkix_countersign_and_verify() {
     // Two Endorsers' keys and certificates; only the first one countersigns.
     for ek in ["ek", "other"] {
         std::fs::create_dir(dir.join(ek)).unwrap();
-        succeed(tool(&dir.join(ek), &["attest", "create-ak", "--create-test-ca", "--pkix-attest", "--sig-alg", "p256"]));
+        succeed(tool(&dir.join(ek), &["attest", "create-ak", "--create-test-ca", "--format", "pkix-attest", "--sig-alg", "p256"]));
         std::fs::write(dir.join(format!("{ek}.spki")), certificate_spki(&dir.join(ek).join("ak.crt"))).unwrap();
     }
     std::fs::write(dir.join("ak.spki"), certificate_spki(&dir.join("ak.crt"))).unwrap();

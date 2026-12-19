@@ -66,7 +66,7 @@ fn run_inner(
     let data = match format {
         Some(format) => decode_as_with(&input, format, Strictness::Lenient)
             .map_err(|error| format!("the input is not valid {format:?} evidence: {error}"))?,
-        None => decode_with_sniffer(input.clone())
+        None => decode_with_sniffer(input)
             .ok_or_else(|| "the input is not in any recognized evidence format".to_string())?,
     };
     if verbose {
@@ -95,8 +95,8 @@ fn run_inner(
     if let (true, Some(signer_info)) = (verbose, evidence.signer_info()) {
         eprintln!("Signer: {}", describe_sid(&signer_info.sid));
     }
-    let mut verifier =
-        Verifier::new_with(input, Some(SupportedFormat::PkixAttest), Strictness::Lenient).map_err(|error| error.to_string())?;
+    // The Evidence decoded above is what is verified. `data` is kept for display.
+    let mut verifier = Verifier::from_evidence(evidence.clone());
 
     // Read bare ak key files
     for path in trust_files.ak_keys {

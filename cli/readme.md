@@ -18,7 +18,7 @@ Signed Evidence is checked before it is written: `attest` decodes its own output
 
 `--format` is `plain-json` (the default) or `pkix-attest`, PKIX Key Attestation Evidence in the draft's CMS
 envelope. That Evidence has exactly one signer, so there is at most one `--signer`. `attest create-ak --format
-pkix-attest` selects its AK certificate profile, as `--pkix-attest` does.
+pkix-attest` selects its AK certificate profile.
 
 The output is raw DER by default. `-x` writes it as lowercase hex, `-b` as Base64, and
 `-p` / `--pem` as PEM: one block labelled `EVIDENCE` (RFC 7468: 64-column lines, LF
@@ -99,7 +99,7 @@ attesttool verify [-f pkix-attest] [-i FILE]
 ### Example
 
 ```bash
-attesttool attest create-ak --create-test-ca --pkix-attest
+attesttool attest create-ak --create-test-ca --format pkix-attest
 attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt > evidence.der
 attesttool verify --ca-certs ca.crt -i evidence.der
 ```

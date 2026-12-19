@@ -5,9 +5,9 @@ use rasn::prelude::{Any, OctetString, SetOf};
 
 use crate::codecs::der::{decode_der_exact, encode_any};
 use crate::crypto::ak::AkSigner;
-use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
+use crate::crypto::key_resolver::{KeyIdResolver, PinnedKeyResolver, ResolvedKey};
 use crate::crypto::x509::{parse_certificates, Certificate, TrustedKeysAndCerts};
-use crate::crypto::{digest, DigestAlgorithm, Signer, SigningAlg, SigningKey};
+use crate::crypto::{digest, DigestAlgorithm, PublicKey, Signer, SigningAlg, SigningKey};
 use crate::formats::pkixattest::{
     asn1, oids, PkixEvidence, PkixEvidenceBuilder, SignatureReport, SignatureStatus, Unverified,
 };
@@ -95,6 +95,52 @@ fn assert_status(evidence: PkixEvidence<'static, Unverified>, status: SignatureS
     let report = report_with(evidence, None);
     assert_eq!(report.status, status, "{report:?}");
     assert!(report.status_msg.as_deref().unwrap_or_default().contains(message), "{report:?}");
+}
+
+/// Verification takes the hash from the Evidence, not from the key size: here a 3072-bit key, for which LibAttest
+/// would produce SHA-384, signs with SHA-512 as both the `digestAlgorithm` and the RSA-PSS hash.
+#[test]
+fn an_rsa_pss_signature_with_another_hash_than_the_key_size_gives_verifies() {
+    use rsa::pkcs8::DecodePrivateKey;
+    use rsa::signature::{RandomizedSigner, SignatureEncoding};
+
+    let key_der = crate::codecs::pem::decode(include_bytes!("fixtures/ak-rsa3072.key")).unwrap().1;
+    let spki = SigningKey::import(SigningAlg::RsaPss(3072), &key_der).unwrap().subject_public_key_info_der().unwrap();
+    let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
+    builder.add_signer(AkSigner::from_spki(spki.clone())).unwrap();
+    let mut evidence = builder.sign().unwrap();
+
+    let message_digest = encode_any(&OctetString::from(digest(DigestAlgorithm::Sha512, evidence.payload_der()))).unwrap();
+    let mut signer_info = evidence.signed_data.signer_infos.to_vec()[0].clone();
+    signer_info.digest_algorithm =
+        decode_der_exact(&DigestAlgorithm::Sha512.algorithm_identifier_der()).unwrap();
+    let mut attributes: Vec<asn1::Attribute> =
+        signer_info.signed_attrs.as_ref().unwrap().to_vec().into_iter().cloned().collect();
+    for attribute in &mut attributes {
+        if attribute.attr_type == *oids::ID_MESSAGE_DIGEST {
+            attribute.attr_values = SetOf::from_vec(vec![message_digest.clone()]);
+        }
+    }
+    signer_info.signed_attrs = Some(SetOf::from_vec(attributes));
+    evidence.signed_data.digest_algorithms = SetOf::from_vec(vec![signer_info.digest_algorithm.clone()]);
+    evidence.signed_data.signer_infos = SetOf::from_vec(vec![signer_info]);
+
+    let signature = rsa::pss::SigningKey::<sha2::Sha512>::new(rsa::RsaPrivateKey::from_pkcs8_der(&key_der).unwrap())
+        .sign_with_rng(&mut rand_core::OsRng, &evidence.to_be_signed().unwrap())
+        .to_vec();
+    // RSASSA-PSS with SHA-512, MGF1 with SHA-512 and a salt of 64 bytes.
+    let algorithm = crate::codecs::hex::decode(
+        "304106092a864886f70d01010a3034a00f300d06096086480165030402030500a11c301a06092a864886f70d010108300d0609\
+         6086480165030402030500a203020140",
+    )
+    .unwrap();
+    let ak = evidence.pending_signers().remove(0);
+    evidence.add_external_signature(&ak, &algorithm, &signature).unwrap();
+
+    let pinned = PinnedKeyResolver::new(&[PublicKey::from_spki_der(&spki).unwrap()]);
+    let resolver = move |key_id: &[u8]| pinned.resolve(key_id);
+    let report = report_with(evidence, Some(&resolver));
+    assert_eq!(report.status, SignatureStatus::Ok, "{report:?}");
 }
 
 /// A re-certified AK: two included certificates match the `sid`.

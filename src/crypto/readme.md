@@ -1,0 +1,3 @@
+# Crypto module
+
+The Crypto module exists to provide cryptographic utility functions common to different attestation formats, and to provide an abstraction layer to the underlying 3rd party cryptography libraries. The idea being that the rest of the LibAttest exclusively uses cryptography via this module, so if an application already ships with a certain cryptography library, then this module can be wrapped around that instead in order to reduce the number of dependencies of the application.

@@ -668,8 +668,8 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     /// not verified, and the algorithm is not checked against the AK: both are recorded as given.
     ///
     /// `digestAlgorithm` and `message-digest` are fixed by the AK's key (for RSA, by its modulus size) and don't
-    /// follow the signature: an RSA-PSS signature made with another hash is recorded with that mismatch. Signing
-    /// externally is the way to use such a pairing of key size and hash.
+    /// follow the signature. **The signature must use that hash**: an ECDSA or RSA-PSS signature made with another is
+    /// recorded as given, and then fails verification as `Malformed`.
     ///
     /// `ak` must be the pending signer, compared by its SPKI (from the certificate for [`Ak::Certificate`]); the
     /// rest of the `Ak` is not compared. `signature_algorithm_der` is the DER `AlgorithmIdentifier` to record.

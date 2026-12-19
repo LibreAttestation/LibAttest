@@ -329,11 +329,25 @@ fn an_unsupported_signature_algorithm_is_unsupported_but_a_bad_signature_is_inva
     }
 }
 
-/// The hash of an RSA-PSS signature need not be the one that goes with the key size: an external signer may use
-/// another. Here `digestAlgorithm` and `message-digest` are SHA-384, for the 3072-bit key, and the signature's hash
-/// is SHA-512.
+/// ecdsa-with-SHA384, to go with a SHA-256 `digestAlgorithm`.
+const ECDSA_WITH_SHA384: [u8; 12] = [0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
+
 #[test]
-fn an_rsa_pss_signature_with_another_hash_than_the_key_size_gives_verifies() {
+fn an_ecdsa_hash_other_than_the_digest_algorithm_is_malformed() {
+    let (_, certificate) = common::ecdsa_ak();
+    let mut builder = builder();
+    builder.add_signer(AkSigner::from_certificate(certificate, vec![common::int_ca()])).unwrap();
+    let mut evidence = builder.sign().unwrap();
+    let ak = evidence.pending_signers().remove(0);
+    evidence.add_external_signature(&ak, &ECDSA_WITH_SHA384, &[0x5a; 8]).unwrap();
+    let report = report_of(evidence, &[common::root_ca()], None);
+    assert_status(&report, SignatureStatus::Malformed, "is not the digestAlgorithm");
+}
+
+/// Here `digestAlgorithm` and `message-digest` are SHA-384, for the 3072-bit key, and the signature's hash is
+/// SHA-512.
+#[test]
+fn an_rsa_pss_hash_other_than_the_digest_algorithm_is_malformed() {
     use rsa::pkcs8::DecodePrivateKey;
     use rsa::signature::{RandomizedSigner, SignatureEncoding};
 
@@ -358,7 +372,8 @@ fn an_rsa_pss_signature_with_another_hash_than_the_key_size_gives_verifies() {
 
     let pinned = PinnedKeyResolver::new(&[common::public_key(&spki)]);
     let resolver = move |key_id: &[u8]| pinned.resolve(key_id);
-    assert_eq!(report_of(evidence, &[], Some(&resolver)).signature.status, SignatureStatus::Ok);
+    let report = report_of(evidence, &[], Some(&resolver));
+    assert_status(&report, SignatureStatus::Malformed, "is not the digestAlgorithm");
 }
 
 /// What a lenient decode accepted is in the report.
@@ -563,6 +578,33 @@ fn a_bad_or_untrusted_countersignature_is_reported_and_the_evidence_still_passes
     let report = countersignature_of(countersigned(), &[], &[], &[other_anchor]);
     assert_countersignature(&report, SignatureStatus::ValidButUntrusted, "Path validation failed");
     assert_eq!(report.ek_certificate.as_deref(), Some(common::countersigner().1.der()));
+}
+
+/// An ECDSA P-256 key that names ecdsa-with-SHA384, while its `digestAlgorithm` is SHA-256.
+struct WrongHashSigner(SigningKey);
+
+impl Signer for WrongHashSigner {
+    fn algorithm(&self) -> SigningAlg {
+        self.0.algorithm()
+    }
+    fn algorithm_identifier_der(&self) -> Vec<u8> {
+        ECDSA_WITH_SHA384.to_vec()
+    }
+    fn subject_public_key_info_der(&self) -> Result<Vec<u8>, CryptoError> {
+        self.0.subject_public_key_info_der()
+    }
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        self.0.sign(message)
+    }
+}
+
+#[test]
+fn a_countersignature_whose_ecdsa_hash_is_not_its_digest_algorithm_is_malformed() {
+    let (ek, certificate) = common::countersigner();
+    let mut evidence = certified_evidence(vec![common::int_ca()]);
+    evidence.countersign(&WrongHashSigner(ek), Some(&certificate), None, None, &[]).unwrap();
+    let report = countersignature_of(evidence, &[], &[], &[common::root_ca()]);
+    assert_countersignature(&report, SignatureStatus::Malformed, "is not the digestAlgorithm");
 }
 
 #[test]

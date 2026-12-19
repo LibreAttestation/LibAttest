@@ -1,8 +1,8 @@
-//! LibAttest's signed output, read by the independent `cms` crate (through `src/codecs/cms/checks.rs`): one round
-//! trip each for ML-DSA-44, ECDSA P-256 and RSA-PSS with a certified AK, one for an uncertified AK, and one for an
-//! external signature.
+//! LibAttest's signed output, read by the independent `cms` crate (through
+//! `src/test-framework/cms/cms_checks.rs`): one round trip each for ML-DSA-44, ECDSA P-256 and RSA-PSS with a
+//! certified AK, one for an uncertified AK, and one for an external signature.
 
-#[path = "../../../codecs/cms/checks.rs"]
+#[path = "../../../test-framework/cms/cms_checks.rs"]
 mod cms_checks;
 mod common;
 

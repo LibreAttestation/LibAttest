@@ -310,14 +310,9 @@ enum AttestCommands {
         /// RFC 4514 distinguished name of the test CA (with --create-test-ca).
         ca_dn: String,
 
-        #[arg(long)]
-        /// Select the PKIX attestation AK certificate profile (KU/EKU extensions). May be combined
-        /// with future profile flags.
-        pkix_attest: bool,
-
         #[arg(short, long)]
-        /// Also select the AK certificate profile of this evidence format: pkix-attest (as --pkix-attest).
-        /// plain-json requires no extensions. May be repeated.
+        /// Select the AK certificate profile of this evidence format: pkix-attest adds the KU/EKU extensions of
+        /// an attestation key, and plain-json requires none. May be repeated.
         format: Vec<SupportedFormat>,
 
         #[arg(long)]
@@ -372,17 +367,12 @@ fn main() {
                     ak_dn,
                     create_test_ca,
                     ca_dn,
-                    pkix_attest,
                     format,
                     force,
                 }),
             ..
         }) => {
-            let mut profiles = Vec::new();
-            if *pkix_attest {
-                profiles.push(formats::SupportedFormat::PkixAttest);
-            }
-            profiles.extend(format.iter().filter_map(|format| map_format(&Some(format.clone()))));
+            let profiles = format.iter().filter_map(|format| map_format(&Some(format.clone()))).collect();
             let opts = create_ak_cmd::CreateAkOptions {
                 alg: (*sig_alg).into(),
                 priv_key_file: priv_key_file.clone(),

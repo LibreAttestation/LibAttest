@@ -1,3 +1,8 @@
+[workspace]
+members = ["cli"]
+# No `default-members`: building the whole workspace unifies features, so including the CLI (which enables
+# `allow_lenient_parsing`) would turn the feature on in `cargo test --no-default-features`.
+
 [package]
 name = "libattest"
 version = "0.1.0"
@@ -5,10 +10,11 @@ edition = "2024"
 rust-version = "1.88"
 
 [dependencies]
-bouncycastle-base64 = { path = "../../bouncycastle/bc-rust/crypto/base64" }
 bouncycastle-core = { path = "../../bouncycastle/bc-rust/crypto/core" }
-bouncycastle-hex = { path = "../../bouncycastle/bc-rust/crypto/hex" }
-bouncycastle-mldsa = { path = "../../bouncycastle/bc-rust/crypto/mldsa" }
+# SHA-1, for RFC 5280 key identifiers. Already in the build through bouncycastle-pqc and -rng.
+bouncycastle-digest = { path = "../../bouncycastle/bc-rust/crypto/digest" }
+bouncycastle-pkix = { path = "../../bouncycastle/bc-rust/pkix", default-features = false, features = ["alloc"] }
+bouncycastle-pqc = { path = "../../bouncycastle/bc-rust/crypto/pqc" }
 bouncycastle-rng = { path = "../../bouncycastle/bc-rust/crypto/rng" }
 bouncycastle-utils = { path = "../../bouncycastle/bc-rust/crypto/utils" }
 der = { version = "0.7.9", features = ["alloc", "pem"] }
@@ -23,25 +29,19 @@ rand_core = { version = "0.6.4", features = ["getrandom"] }
 sha2 = "0.10.9"
 signature = "2.2.0"
 x509-cert = { version = "0.2.5", default-features = false, features = ["std", "pem"] }
-clap = { version = "4.5.48", features = ["derive"] }
 rasn = { version = "0.27.3"}
-base64 = { version = "0.22.1"} #TODO: remove this and use exclusively bouncycastle-base64
 rasn-pkix = "0.27.3"
 serde_json = "1.0.145"
 serde = { version = "1.0.228", features = ["derive"] }
 chrono = "0.4.42"
 indexmap = {version = "2.11.4", features = ["serde"]}
 
+[dev-dependencies]
+# An independent CMS implementation; imported only by src/codecs/cms/checks.rs.
+cms = "0.2"
+
 [lib]
 name = "attest"
-
-[[bin]]
-name = "attesttool"
-path = "src/cli/main.rs"
-
-[[test]]
-name = "cli_output_tests"
-path = "src/cli/tests/cli_output_tests.rs"
 
 [[test]]
 name = "test_custom_claim_types"
@@ -52,11 +52,35 @@ name = "test_pkix_evidence"
 path = "src/formats/pkixattest/tests/test_pkix_evidence.rs"
 
 [[test]]
+name = "builder_tests"
+path = "src/formats/pkixattest_cms/tests/builder_tests.rs"
+
+[[test]]
+name = "custom_claim_tests"
+path = "src/formats/pkixattest_cms/tests/custom_claim_tests.rs"
+
+[[test]]
+name = "sign_verify_tests"
+path = "src/formats/pkixattest_cms/tests/sign_verify_tests.rs"
+
+[[test]]
+name = "cms_crate_tests"
+path = "src/formats/pkixattest_cms/tests/cms_crate_tests.rs"
+
+[[test]]
+name = "plainjson_tests"
+path = "src/formats/plainjson/tests/plainjson_tests.rs"
+
+[[test]]
 name = "test_verify"
 path = "src/formats/pkixattest/tests/test_verify.rs"
 
 [features]
-default = []
+default = ["allow_lenient_parsing"]
+# Lenient parsers are more complex and often hide vulnerabilities. Disabling this feature yields a build
+# with smaller compiled code, less complex internal logic, and fewer footguns in the public API.
+# See "Feature flags" in the crate documentation.
+allow_lenient_parsing = []
 # TODO: go tag the formats with features
 # TODO: a feature 'json' that removes the serde_json import and all code that uses it.
 # TODO: a feature 'alloc'

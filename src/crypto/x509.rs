@@ -3,10 +3,10 @@
 //! The local CA exists for testing only. It keeps no issuance database and is not a production CA.
 
 use super::{CryptoError, ExtensionRequests, KeyUsageBit, PublicKey, Signer, SigningAlg};
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
-use bouncycastle_core::traits::RNG;
-use bouncycastle_mldsa::{MLDSA44_PK_LEN, MLDSA65_PK_LEN, MLDSA87_PK_LEN};
+use bouncycastle_utils::ct;
+use bouncycastle_core::traits::{HashOneShot, RNGExt};
+use bouncycastle_digest::sha1::SHA1;
+use bouncycastle_pqc::mldsa::{MLDSA44_PK_LEN, MLDSA65_PK_LEN, MLDSA87_PK_LEN};
 use der::asn1::{BitString, ObjectIdentifier, OctetString, SetOfVec, UtcTime};
 use der::flagset::FlagSet;
 use der::{Any, Decode, Encode, Tag, Tagged};
@@ -26,7 +26,8 @@ use x509_cert::name::Name;
 use x509_cert::request::{CertReq, CertReqInfo, ExtensionReq};
 use x509_cert::serial_number::SerialNumber;
 use x509_cert::time::{Time, Validity};
-use super::der_util::{decode_der_exact, is_canonical_der};
+use crate::codecs;
+use crate::codecs::der::{decode_der_exact, is_canonical_der};
 
 // TODO: surely these exist in the X.509 library and don't need to be hard-coded here?
 const OID_BASIC_CONSTRAINTS: &str = "2.5.29.19";
@@ -78,7 +79,7 @@ impl Certificate {
             }
         }
         let reencoded = inner.to_der().map_err(|e| invalid(e.to_string()))?;
-        if reencoded != der {
+        if !ct::ct_eq_bytes(&reencoded, der) {
             return Err(invalid("non-canonical DER encoding".into()));
         }
         Ok(Self {
@@ -96,7 +97,7 @@ impl Certificate {
         if !is_canonical_der::<rasn_pkix::Certificate>(self.der()) {
             return Err(CryptoError::Encoding(err_msg));
         }
-        decode_der_exact::<rasn_pkix::Certificate>(self.der()).ok_or(CryptoError::Encoding(err_msg))
+        decode_der_exact::<rasn_pkix::Certificate>(self.der()).map_err(|_| CryptoError::Encoding(err_msg))
     }
 
     /// Complete DER `SubjectPublicKeyInfo` of the certified key.
@@ -258,18 +259,29 @@ impl Certificate {
         names_match(&self.inner.tbs_certificate.issuer, &self.inner.tbs_certificate.subject)
     }
 
+    /// The DER of the issuer `Name`, as it is in the certificate.
+    pub(crate) fn issuer_der(&self) -> Result<Vec<u8>, CryptoError> {
+        self.inner.tbs_certificate.issuer.to_der().map_err(encoding)
+    }
+
+    /// The DER `INTEGER` of the serial number, as it is in the certificate.
+    pub(crate) fn serial_number_der(&self) -> Result<Vec<u8>, CryptoError> {
+        self.inner.tbs_certificate.serial_number.to_der().map_err(encoding)
+    }
+
     pub(crate) fn serial_number_matches(&self, serial: &x509_cert::serial_number::SerialNumber) -> bool {
-        &self.inner.tbs_certificate.serial_number == serial
+        ct::ct_eq_bytes(self.inner.tbs_certificate.serial_number.as_bytes(), serial.as_bytes())
     }
 
     pub(crate) fn verify_signed_by(&self, issuer: &Certificate) -> Result<(), CryptoError> {
-        if self.inner.tbs_certificate.signature != self.inner.signature_algorithm {
+        let tbs_algorithm_der = self.inner.tbs_certificate.signature.to_der().map_err(encoding)?;
+        let algorithm_der = self.inner.signature_algorithm.to_der().map_err(encoding)?;
+        if !ct::ct_eq_bytes(&tbs_algorithm_der, &algorithm_der) {
             return Err(CryptoError::InvalidCertificate(
                 "TBSCertificate and Certificate signature algorithms differ".into(),
             ));
         }
         let tbs_der = self.inner.tbs_certificate.to_der().map_err(encoding)?;
-        let algorithm_der = self.inner.signature_algorithm.to_der().map_err(encoding)?;
         let signature = self.inner.signature.as_bytes().ok_or(CryptoError::InvalidSignature)?;
         let public_key = super::PublicKey::from_spki_der(&issuer.subject_public_key_info_der()?)?;
         public_key.verify(&algorithm_der, &tbs_der, signature)
@@ -385,7 +397,7 @@ pub(super) fn signing_alg_from_spki(spki: &SubjectPublicKeyInfoOwned) -> Result<
     match oid.as_str() {
         OID_RSA_ENCRYPTION => {
             if let Some(parameters) = &spki.algorithm.parameters {
-                if parameters.to_der().map_err(encoding)? != [0x05, 0x00] {
+                if !ct::ct_eq_bytes(&parameters.to_der().map_err(encoding)?, &[0x05, 0x00]) {
                     return Err(CryptoError::InvalidCertificate(
                         "unsupported RSA SPKI parameters".into(),
                     ));
@@ -467,14 +479,26 @@ fn public_keys_match(
             })?;
             let signer_key = rsa::RsaPublicKey::from_public_key_der(&signer_der)
                 .map_err(|e| CryptoError::CertificateKeyComparison(format!("invalid RSA signer public key: {e}")))?;
-            Ok(certificate_key.n() == signer_key.n() && certificate_key.e() == signer_key.e())
+            // `&`, not `&&`: both comparisons are always made.
+            Ok(ct::ct_eq_bytes(&certificate_key.n().to_bytes_be(), &signer_key.n().to_bytes_be())
+                & ct::ct_eq_bytes(&certificate_key.e().to_bytes_be(), &signer_key.e().to_bytes_be()))
         }
         SigningAlg::Ecdsa(_) => {
-            Ok(ec_uncompressed_point(certificate_spki, algorithm)? == ec_uncompressed_point(signer_spki, algorithm)?)
+            Ok(ct::ct_eq_bytes(
+                &ec_uncompressed_point(certificate_spki, algorithm)?,
+                &ec_uncompressed_point(signer_spki, algorithm)?,
+            ))
         }
-        SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => Ok(certificate_spki.algorithm
-            == signer_spki.algorithm
-            && certificate_spki.subject_public_key.as_bytes() == signer_spki.subject_public_key.as_bytes()),
+        SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
+            let same_key = match (
+                certificate_spki.subject_public_key.as_bytes(),
+                signer_spki.subject_public_key.as_bytes(),
+            ) {
+                (Some(certificate_key), Some(signer_key)) => ct::ct_eq_bytes(certificate_key, signer_key),
+                (certificate_key, signer_key) => certificate_key.is_none() && signer_key.is_none(),
+            };
+            Ok(same_key & (certificate_spki.algorithm == signer_spki.algorithm))
+        }
     }
 }
 
@@ -598,9 +622,7 @@ fn parse_pem_blocks(text: &str, labels: &[&'static str]) -> Result<Vec<(&'static
             }
             Some((label, buffer)) => {
                 if line.strip_prefix("-----END ").and_then(|l| l.strip_suffix("-----")) == Some(*label) {
-                    let der = BASE64_STANDARD
-                        .decode(buffer.as_bytes())
-                        .map_err(|_| invalid("malformed PEM base64"))?;
+                    let der = codecs::base64::decode(buffer).map_err(|_| invalid("malformed PEM base64"))?;
                     blocks.push((*label, der));
                     body = None;
                 } else if line.starts_with("-----") {
@@ -729,14 +751,10 @@ pub fn create_csr(
 /// A positive, nonzero 16-octet serial number from the OS-seeded Bouncy Castle RNG.
 fn random_serial() -> Result<SerialNumber, CryptoError> {
     let mut rng = bouncycastle_rng::DefaultRNG::default();
+    // `next_array` fails, rather than returning a partly filled array, on a short draw.
     let mut bytes = rng
-        .next_bytes(16)
+        .next_array::<16>()
         .map_err(|e| CryptoError::Randomness(format!("{e:?}")))?;
-    if bytes.len() != 16 {
-        return Err(CryptoError::Randomness(
-            "short read from the random number generator".into(),
-        ));
-    }
     // Clear the sign bit and set the next one so the integer is positive, nonzero and 16 octets.
     bytes[0] = (bytes[0] & 0x7f) | 0x40;
     SerialNumber::new(&bytes).map_err(encoding)
@@ -764,8 +782,29 @@ fn time(seconds: u64) -> Result<Time, CryptoError> {
     }
 }
 
-/// Lifetime of certificates from the test CA helpers.
-const TEST_CERT_VALIDITY_SECONDS: u64 = 10 * 86_400;
+/// How far before now the test CA helpers start a certificate's validity, so that a certificate issued a moment
+/// after a caller reads the clock is already valid at that time.
+const TEST_CERT_BACKDATE_SECONDS: u64 = 5 * 60;
+
+/// The validity of a test certificate issued now by a CA valid from `ca_not_before` to `ca_not_after` (or a
+/// self-signed one, with no limits): from 5 minutes ago to `lifetime` from now, within the CA's own validity.
+fn test_validity(lifetime: Duration, ca_not_before: u64, ca_not_after: u64) -> Result<Validity, CryptoError> {
+    let now = unix_now()?;
+    let not_before = now.saturating_sub(TEST_CERT_BACKDATE_SECONDS).max(ca_not_before);
+    let not_after = now.saturating_add(lifetime.as_secs()).min(ca_not_after);
+    if not_before >= not_after {
+        return Err(CryptoError::InvalidCertificate("the CA certificate is not currently valid".into()));
+    }
+    Ok(Validity { not_before: time(not_before)?, not_after: time(not_after)? })
+}
+
+/// The key identifier of a DER `SubjectPublicKeyInfo` by RFC 5280 section 4.2.1.2 method (1): "the 160-bit SHA-1
+/// hash of the value of the BIT STRING subjectPublicKey (excluding the tag, length, and number of unused bits)".
+pub(crate) fn rfc5280_key_identifier(spki_der: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    let spki = SubjectPublicKeyInfoOwned::from_der(spki_der)
+        .map_err(|error| CryptoError::InvalidPublicKey(error.to_string()))?;
+    Ok(SHA1::hash(spki.subject_public_key.raw_bytes()))
+}
 
 /// RFC 7093 section 2 method 1: the leftmost 160 bits of the SHA-256 of the subjectPublicKey BIT STRING value.
 fn key_identifier(spki: &SubjectPublicKeyInfoOwned) -> Result<OctetString, CryptoError> {
@@ -821,20 +860,17 @@ fn assemble(
     Certificate::from_der(&certificate.to_der().map_err(encoding)?)
 }
 
-/// Create a self-signed CA certificate (CA basic constraints, `keyCertSign` and `digitalSignature`) valid for 10 days from now, with matching subject and authority key identifiers.
+/// Create a self-signed CA certificate (CA basic constraints, `keyCertSign` and `digitalSignature`) valid from 5 minutes ago to `lifetime` from now, with matching subject and authority key identifiers.
 ///
 /// **For development and testing only.** This is not a production CA; never use it to issue
 /// certificates that anything should trust.
 pub fn create_test_ca_certificate(
     signer: &dyn Signer,
     subject_dn: &str,
+    lifetime: Duration,
 ) -> Result<Certificate, CryptoError> {
     let subject = parse_name(subject_dn)?;
-    let now = unix_now()?;
-    let validity = Validity {
-        not_before: time(now)?,
-        not_after: time(now + TEST_CERT_VALIDITY_SECONDS)?,
-    };
+    let validity = test_validity(lifetime, 0, u64::MAX)?;
     let public_key = SubjectPublicKeyInfoOwned::from_der(&signer.subject_public_key_info_der()?).map_err(encoding)?;
     let key_id = key_identifier(&public_key)?;
     assemble(
@@ -856,26 +892,21 @@ pub fn create_test_ca_certificate(
 /// **For development and testing only**, together with [`create_test_ca_certificate`].
 ///
 /// Issue an end-entity certificate for `subject_spki_der` from `ca`, signed by `ca_signer`, which must
-/// hold the CA certificate's key. The validity is 10 days from now, never extending past the
-/// CA certificate's own validity.
+/// hold the CA certificate's key. The validity is from 5 minutes ago to `lifetime` from now, never
+/// extending past the CA certificate's own validity.
 pub fn issue_certificate(
     ca: &Certificate,
     ca_signer: &dyn Signer,
     subject_dn: &str,
     subject_spki_der: &[u8],
     extensions: &ExtensionRequests,
+    lifetime: Duration,
 ) -> Result<Certificate, CryptoError> {
     ca.check_matches_signer(ca_signer)?;
     let subject = parse_name(subject_dn)?;
     let public_key = SubjectPublicKeyInfoOwned::from_der(subject_spki_der).map_err(encoding)?;
     let (ca_not_before, ca_not_after) = ca.validity_unix_seconds();
-    let not_before = unix_now()?.max(ca_not_before);
-    let not_after = (not_before + TEST_CERT_VALIDITY_SECONDS).min(ca_not_after);
-    if not_before >= not_after {
-        return Err(CryptoError::InvalidCertificate(
-            "the CA certificate is not currently valid".into(),
-        ));
-    }
+    let validity = test_validity(lifetime, ca_not_before, ca_not_after)?;
     let ca_key_id = match ca.subject_key_identifier()? {
         Some(ski) => ski.0,
         None => key_identifier(&ca.inner.tbs_certificate.subject_public_key_info)?,
@@ -889,10 +920,7 @@ pub fn issue_certificate(
         random_serial()?,
         ca.inner.tbs_certificate.subject.clone(),
         subject,
-        Validity {
-            not_before: time(not_before)?,
-            not_after: time(not_after)?,
-        },
+        validity,
         public_key,
         all_extensions,
     )
@@ -907,19 +935,12 @@ pub(crate) fn issue_test_certificate(
     is_ca: bool,
     path_len: Option<u8>,
     extra_extensions: Vec<Extension>,
-    validity_days: u32,
 ) -> Result<Certificate, CryptoError> {
     ca.check_matches_signer(ca_signer)?;
     let subject = parse_name(subject_dn)?;
     let public_key = SubjectPublicKeyInfoOwned::from_der(subject_spki_der).map_err(encoding)?;
     let (ca_not_before, ca_not_after) = ca.validity_unix_seconds();
-    let not_before = unix_now()?.max(ca_not_before);
-    let not_after = (not_before + u64::from(validity_days) * 86_400).min(ca_not_after);
-    if not_before >= not_after {
-        return Err(CryptoError::InvalidCertificate(
-            "the CA certificate is not currently valid".into(),
-        ));
-    }
+    let validity = test_validity(Duration::from_secs(60 * 60), ca_not_before, ca_not_after)?;
     let mut extensions = vec![extension(
         OID_BASIC_CONSTRAINTS,
         true,
@@ -937,10 +958,7 @@ pub(crate) fn issue_test_certificate(
         random_serial()?,
         ca.inner.tbs_certificate.subject.clone(),
         subject,
-        Validity {
-            not_before: time(not_before)?,
-            not_after: time(not_after)?,
-        },
+        validity,
         public_key,
         extensions,
     )

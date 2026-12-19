@@ -1,5 +1,9 @@
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+//! # Plain JSON
+//!
+//! A format proprietary to this library, mainly useful for debugging and testing:
+//! [`PlainJsonBlob`].
+
+use crate::codecs;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +13,7 @@ use crate::formats::FormatMetadata;
 const PLAIN_JSON_METADATA: FormatMetadata = FormatMetadata {
     name: "PlainJson",
     description: "A simple unsigned data format, mainly for debugging.",
+    pem_label: None,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -48,7 +53,7 @@ impl PlainJsonBlob {
     pub fn add_binary_value(&mut self, key: String, value: &[u8]) {
         // self.claims.insert(key, serde_json::Value::String(BASE64_STANDARD::encode(value)));
         self.claims
-            .insert(key, serde_json::Value::String(BASE64_STANDARD.encode(value)));
+            .insert(key, serde_json::Value::String(codecs::base64::encode(value)));
 
         // TODO: once this supports .sign(), probably want to clear the signature any time you're making changes to the claims.
     }
@@ -87,20 +92,26 @@ impl formats::EvidenceFormat for PlainJsonBlob {
     /// Parses the same JSON shape that `to_json` and `encode` produce:
     /// `{"claims": {...}, "signature": ..., "certs": [...]}`.
     fn from_json(json_blob: &str) -> Result<Self, formats::FormatError> {
-        serde_json::from_str(json_blob).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+        serde_json::from_str(json_blob).map_err(|e| formats::FormatError::InvalidEncoding(e.to_string()))
     }
 
     fn to_json(&self) -> Result<String, formats::FormatError> {
-        serde_json::to_string(self).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+        serde_json::to_string(self).map_err(|e| formats::FormatError::InvalidEncoding(e.to_string()))
     }
 
     /// The JSON that `to_json` produces, as UTF-8 bytes.
     fn encode(&self) -> Result<Vec<u8>, formats::FormatError> {
-        PlainJsonBlob::encode(self).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+        PlainJsonBlob::encode(self).map_err(|e| formats::FormatError::InvalidEncoding(e.to_string()))
     }
 
     fn decode(data: &[u8]) -> Result<Self, formats::FormatError> {
-        serde_json::from_slice(data).map_err(|e| formats::FormatError::EncodingError(e.to_string()))
+        serde_json::from_slice(data).map_err(|e| formats::FormatError::InvalidEncoding(e.to_string()))
+    }
+
+    /// Plain JSON has no unrecognized items to skip, so this is `decode` in every mode.
+    #[cfg(feature = "allow_lenient_parsing")]
+    fn decode_with(data: &[u8], _strictness: formats::Strictness) -> Result<Self, formats::FormatError> {
+        Self::decode(data)
     }
 
     /// Plain JSON places no requirements on the signing certificate.
@@ -126,8 +137,8 @@ mod tests {
 
         let bytes = EvidenceFormat::encode(&blob).unwrap();
         assert_eq!(bytes, blob.encode().unwrap());
-        let back = <PlainJsonBlob as EvidenceFormat>::decode(&bytes).unwrap();
+        let back = PlainJsonBlob::decode(&bytes).unwrap();
         assert_eq!(back.claims, blob.claims);
-        assert!(<PlainJsonBlob as EvidenceFormat>::decode(b"not json").is_err());
+        assert!(PlainJsonBlob::decode(b"not json").is_err());
     }
 }

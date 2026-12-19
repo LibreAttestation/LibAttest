@@ -42,6 +42,18 @@
 //!                                           Attestation
 //!                                           Result
 //! ~~~
+//!
+//! [`Attester`] takes in claims and encodes them into a supported format. It can serve an Attester
+//! or an Endorser.
+//!
+//! The generic API assumes that every attestation format is a set of claims, each a key-value pair:
+//! a [`ClaimType`] (the name of the claim) and a [`ClaimValue`] (a string, bytes, boolean, integer,
+//! time, array or null). They are defined in [`crate::formats`] and re-exported here.
+//!
+//! The Attester doesn't sign. For PKIX Evidence, [`Attester::pkix_builder`] returns a builder holding
+//! the Attester's claims, on which the caller registers signers and signs: see
+//! [`crate::formats::pkixattest`]. [`Attester::pkix_cms_builder`] is its counterpart for the CMS envelope, with one
+//! signer: see [`crate::formats::pkixattest_cms`].
 
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::formats;
@@ -172,13 +184,13 @@ impl Attester {
                 ClaimType::String(t) => {
                     match pkixattest.add_claim_by_name(t.clone(), Some(claim.v.clone())) {
                         Ok(()) => Ok(()),
-                        Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown) => {
+                        Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown(unknown)) => {
                             // Try it as a dotted OID string instead
                             if t.contains('.') {
                                 formats::pkixattest::oids::parse_oid(t)
                                     .and_then(|oid| pkixattest.add_claim_by_oid(&oid, Some(claim.v.clone())))
                             } else {
-                                Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown)
+                                Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown(unknown))
                             }
                         }
                         Err(error) => Err(error),
@@ -203,6 +215,42 @@ impl Attester {
         self.build_pkix()
     }
 
+    fn build_pkix_cms<'k>(
+        &self,
+    ) -> Result<formats::pkixattest_cms::PkixEvidenceBuilder<'static, 'k>, formats::FormatError> {
+        use formats::pkixattest_cms::{oids, PkixAttestError, PkixEvidenceBuilder};
+
+        // Structured input was parsed into the pre-CMS builder; its JSON form is what the CMS builder reads too.
+        let mut evidence = match &self.pkix_base {
+            Some(base) => PkixEvidenceBuilder::from_json_with_types(&base.to_json()?, None, None)?,
+            None => PkixEvidenceBuilder::new_with_types(None, None),
+        };
+        for claim in &self.claims {
+            match &claim.t {
+                ClaimType::String(t) => match evidence.add_claim_by_name(t.clone(), Some(claim.v.clone())) {
+                    // Try it as a dotted OID string instead
+                    Err(PkixAttestError::UnregisteredType(_)) if t.contains('.') => {
+                        evidence.add_claim_by_oid(&oids::parse_oid(t)?, Some(claim.v.clone()))?
+                    }
+                    result => result?,
+                },
+                ClaimType::PkixClaim(oid) => evidence.add_claim_by_oid(oid, Some(claim.v.clone()))?,
+            }
+        }
+        Ok(evidence)
+    }
+
+    /// The counterpart of [`Attester::pkix_builder`] for Evidence in the CMS envelope: adds the automatic timestamp
+    /// (if enabled) and returns the [`formats::pkixattest_cms`] builder holding every claim. The caller registers
+    /// its signer with [`formats::pkixattest_cms::PkixEvidenceBuilder::add_signer`] and then calls
+    /// [`formats::pkixattest_cms::PkixEvidenceBuilder::sign`].
+    pub fn pkix_cms_builder<'k>(
+        &mut self,
+    ) -> Result<formats::pkixattest_cms::PkixEvidenceBuilder<'static, 'k>, formats::FormatError> {
+        self.add_auto_timestamp();
+        self.build_pkix_cms()
+    }
+
     /// Encodes to the requested format without signing: PKIX yields unsigned `TbsEvidence` DER,
     /// plain JSON yields JSON.
     pub fn encode_unsigned(&mut self, format: &formats::SupportedFormat) -> Result<Vec<u8>, formats::FormatError> {
@@ -224,7 +272,7 @@ impl Attester {
         return match format {
             formats::SupportedFormat::PlainJSON => {
                 if self.pkix_base.is_some() {
-                    return Err(formats::FormatError::EncodingError(
+                    return Err(formats::FormatError::InvalidEncoding(
                         "Structured PKIX elements cannot be encoded as plain JSON".to_string(),
                     ));
                 }
@@ -245,14 +293,14 @@ impl Attester {
                                 ClaimValue::Null => json.add_key_value(t.clone(), serde_json::Value::Null),
                                 // TODO: support arrays
                                 _ => {
-                                    return Err(formats::FormatError::EncodingError(
+                                    return Err(formats::FormatError::InvalidEncoding(
                                         "Unsupported claim data type for Json".to_string(),
                                     ));
                                 }
                             }
                         }
                         _ => {
-                            return Err(formats::FormatError::EncodingError(
+                            return Err(formats::FormatError::InvalidEncoding(
                                 "Unsupported claim type for Json".to_string(),
                             ));
                         } // plain json carries no signature

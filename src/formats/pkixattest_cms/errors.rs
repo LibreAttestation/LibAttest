@@ -1,0 +1,169 @@
+use std::fmt;
+use crate::crypto::CryptoError;
+use crate::formats::pkixattest_cms::parser::UnrecognizedItem;
+
+/// An error from building, signing, encoding or decoding CMS-based PKIX Evidence
+/// (draft-ietf-rats-pkix-key-attestation, `cms` branch).
+///
+/// A variant exists only where a caller would act differently on it; the detail is in its payload.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PkixAttestError {
+    /// The Evidence breaks a rule of the draft, whether it was received (the input is malformed and is rejected) or
+    /// is being built (the caller's input would make it so, and is refused). This includes DER that is corrupt or
+    /// not canonical.
+    InvalidEvidence(EvidenceValidationError),
+
+    /// Something in received Evidence that a Strict decoder does not recognize: an element or claim type that the
+    /// registries do not know, or an attribute that the profile does not list. It is the item that
+    /// `StrictIgnoreUnrecognized` or `Lenient` decoding would have skipped and listed in `unrecognized()`. The
+    /// caller may register the type, or decode in a less strict mode.
+    Unrecognized(UnrecognizedItem),
+
+    /// The builder was given an element or claim type, by name or OID, that the local registry does not have a
+    /// mapping for. The string is what the caller gave, for example `claim "foo"` or `element 1.2.3`. The caller may
+    /// skip it, or register the type.
+    UnregisteredType(String),
+
+    /// A type given to [`KnownElementTypes::add`](super::KnownElementTypes::add) or
+    /// [`KnownClaimTypes::add`](super::KnownClaimTypes::add) has a name or OID that already exists in the local registry.
+    RegistryConflict(String),
+
+    /// The Evidence cannot be encoded while a registered signer is still waiting for its externally-generated
+    /// signature. Attach the missing signature made elsewhere, for example in an offboard HSM.
+    Incomplete(String),
+
+    /// Signature generation failed -- due to an error with the signer's or countersigner's key, certificate, or from
+    /// the underlying cryptographic module. This includes an AK of a key type with no known CMS digest algorithm,
+    /// and asking for, or attaching, an external signature when no signer is pending.
+    Signer(String),
+}
+
+/// Specific detail on why the Evidence is malformed: one variant per rule of the draft that LibAttest checks,
+/// in the CMS envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvidenceValidationError {
+    /// When decoding: not DER, not canonical DER, not the type it should be, or with data after it.
+    /// When encoding: it could not be encoded.
+    InvalidEncoding,
+
+    // ---- the CMS envelope ----
+    /// `ContentInfo.contentType` is not `id-signedData`.
+    ContentInfoContentType,
+    /// `SignedData.version` is not 3.
+    SignedDataVersion,
+    /// `SignedData.crls` is present.
+    CrlsPresent,
+    /// An element of `SignedData.certificates` uses an alternative of `CertificateChoices` other than `certificate` (X.509).
+    CertificateAlternative,
+    /// `SignedData.signerInfos` does not have exactly one `SignerInfo`. The builder raises it for a second signer.
+    SignerInfoCount,
+    /// `SignedData.digestAlgorithms` does not contain the `SignerInfo`'s digest algorithm.
+    DigestAlgorithmMissing,
+    /// `encapContentInfo.eContentType` is not `id-ct-pkixEvidence`.
+    EContentType,
+    /// `encapContentInfo.eContent` is absent (detached content).
+    EContentAbsent,
+    /// `SignerInfo.version` does not match its `sid`: 1 for `issuerAndSerialNumber`, 3 for `subjectKeyIdentifier`.
+    SignerInfoVersion,
+    /// `SignerInfo.sid` names, by `issuerAndSerialNumber`, a certificate that is not in `SignedData.certificates`.
+    SidCertificateNotIncluded,
+    /// `SignerInfo.signedAttrs` is absent.
+    SignedAttrsAbsent,
+    /// `signedAttrs` has other than exactly one `content-type` or `message-digest` attribute, or more than one
+    /// `signing-certificate-v2`. `countersign()` raises it for an extra signed attribute of a type that it sets
+    /// itself or that a countersignature's `signedAttrs` must not have.
+    SignedAttributeCount,
+    /// A `content-type`, `message-digest` or `signing-certificate-v2` attribute has other than exactly one value.
+    AttributeValueCount,
+    /// The `content-type` signed attribute is not `id-ct-pkixEvidence`.
+    ContentTypeAttribute,
+
+    // ---- the PkixEvidence payload ----
+    /// `PkixEvidence.version` is not 1.
+    UnsupportedVersion,
+    /// `reportedElements` is empty: the Evidence must report at least one element.
+    NoReportedElements,
+    /// A `ReportedElement` has no claims: each element must contain at least one claim.
+    EmptyElement,
+    /// An element or claim type is not a valid OID: fewer than two arcs, a first arc above 2, or a second arc of
+    /// 40 or more under a first arc of 0 or 1.
+    InvalidObjectIdentifier,
+    /// A claim value that is not valid for its claim type, or, for a claim type the registry does not know, not
+    /// one well-formed DER value.
+    InvalidClaimValue,
+    /// A claim type that takes a value was given none.
+    MissingClaimValue,
+    /// A known claim type in an element of a type other than the one it belongs to, for example a key claim in the
+    /// `platform` element.
+    ClaimElementMismatch,
+    /// The `platform` element's `fipslevel` claim is not 1 to 4.
+    InvalidFipsLevel,
+    /// The `platform` element's `cceallevel` claim is not in the syntax of the draft's section 5.1.5, when its
+    /// `ccscheme` begins with `ISO15408`, `CCRA` or `EUCC`; see `valid_cc_eal_level` in `asn1.rs`.
+    InvalidCcEalLevel,
+    /// A `key` element claims `device-bound` but also claims that the key is not `local`, is `extractable`, or is
+    /// not `never-extractable`.
+    ContradictoryDeviceBound,
+    /// A second element of a type that may appear only once: the `transaction` or `platform` element, or a custom
+    /// element type whose registry entry does not allow duplicates.
+    DuplicateElement,
+    /// A second claim of a type that may appear only once in its element.
+    DuplicateClaim,
+    /// A `key` element has no `key_identifier` claim, which is mandatory.
+    MissingKeyIdentifier,
+    /// Two `key` elements have the same `key_identifier`: each key's identifier must be unique in the Evidence.
+    DuplicateKeyIdentifier,
+
+    // ---- the signer ----
+    /// A key ID that is empty.
+    EmptyKeyId,
+    /// The signing key's SPKI is not the AK's.
+    SignerKeyMismatch,
+    /// A key ID for a certified AK that is not its certificate's Subject Key Identifier, so that the `sid` would not
+    /// identify the certificate.
+    SignerKeyIdMismatch,
+}
+
+impl fmt::Display for EvidenceValidationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{self:?}")
+    }
+}
+
+impl std::error::Error for EvidenceValidationError {}
+
+impl From<EvidenceValidationError> for PkixAttestError {
+    fn from(error: EvidenceValidationError) -> Self {
+        Self::InvalidEvidence(error)
+    }
+}
+
+/// What a Strict decoder rejects.
+impl From<UnrecognizedItem> for PkixAttestError {
+    fn from(item: UnrecognizedItem) -> Self {
+        Self::Unrecognized(item)
+    }
+}
+
+/// A cryptographic failure on the signer's key or certificate.
+impl From<CryptoError> for PkixAttestError {
+    fn from(error: CryptoError) -> Self {
+        Self::Signer(format!("A cryptographic operation on the signer's key or certificate failed: {error}."))
+    }
+}
+
+impl fmt::Display for PkixAttestError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidEvidence(error) => write!(formatter, "invalid Evidence: {error}"),
+            Self::Unrecognized(item) => write!(formatter, "unrecognized {item}"),
+            Self::UnregisteredType(what) => write!(formatter, "{what} is not in the registry"),
+            Self::RegistryConflict(message) | Self::Incomplete(message) | Self::Signer(message) => {
+                formatter.write_str(message)
+            }
+        }
+    }
+}
+
+impl std::error::Error for PkixAttestError {}

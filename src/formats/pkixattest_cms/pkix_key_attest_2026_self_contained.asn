@@ -1,0 +1,484 @@
+-- Self-contained reference ASN.1 for the model that LibAttest's `pkixattest_cms` implements.
+--
+-- Validated with Glint, commit 3bec5f27c5e9dfca5a4c474c2cffed8de143b92b (github.com/turbolight-solutions/glint), with the
+-- commands `glint-asn1 parse <this file>` and `glint-asn1 check <this file>` plus the flag deny-warnings.
+-- `dbg_tools/check_asn1.sh` runs both. Re-run it whenever this file changes, and update the Glint commit above
+-- if a different checkout was used.
+--
+-- What this file is: the draft's module (Pkix-Key-Attest-2025.asn, draft-ietf-rats-pkix-key-attestation, `cms`
+-- branch, commit b80ef90) plus the light CMS types that the draft's profile uses, copied in so that the module
+-- has no IMPORTS. The draft defines no CMS types of its own; it says how RFC 5652 fields are populated. The
+-- profile is therefore written here as a *model*: only the types the profile allows. Wherever RFC 5652 permits
+-- content that the profile excludes, the position is an opaque `ANY` that LibAttest keeps as raw bytes and never
+-- decodes (implementation_plan.md, decision 3). Each such position says what it stands in for.
+--
+-- It is for reference only: nothing compiles or reads it at build time. `asn1.rs` is transcribed from it, type
+-- by type. When the draft changes, update this file first, then `asn1.rs`.
+--
+-- Differences from the draft's module, all because there are no imports:
+--   * The module has its own name and OID (documentation arc, RFC 5612), so that it is never mistaken for the
+--     draft's PKIX-Evidence-2025 by a tool that resolves module names.
+--   * AlgorithmIdentifier, SubjectPublicKeyInfo and CONTENT-TYPE are copied in. RFC 5912 gives
+--     AlgorithmIdentifier parameterized; here its parameters are an open ANY, which is all LibAttest needs.
+--   * The draft's TBD arcs have concrete placeholder values, the same ones LibAttest's oids.rs uses. They are
+--     provisional, not IANA assignments:
+--         id-kp-attestationKey (TBDMOD2)   1.3.6.1.4.1.32473.100.9999
+--         id-ct-pkixEvidence   (TBD)       1.3.6.1.4.1.32473.100.9998 (the draft's IANA prototyping value)
+--         id-evidence          (TBDMOD3)   1.3.6.1.5.5.99999
+--   * ANY is not in X.680 (it was removed in 1994). Each opaque position is written as the X.681 open type Opaque,
+--     defined below, with a comment saying ANY.
+
+PKIX-Evidence-SelfContained-2026
+      { iso(1) identified-organization(3) dod(6) internet(1)
+        private(4) enterprise(1) 32473 100 9997 }
+
+DEFINITIONS EXPLICIT TAGS ::=
+BEGIN
+
+EXPORTS ALL ;
+
+-- No IMPORTS.
+
+-- The open type
+
+-- ANY, the RFC 5652 open type, written as an X.681 open type: ANY is not X.680 syntax, and Glint warns (W170)
+-- about a module that mixes it with X.681 constructs such as CLAIM. A value of Opaque is any one TLV. LibAttest
+-- keeps its bytes and never decodes it; every use below comments what it stands in for.
+Opaque ::= TYPE-IDENTIFIER.&Type
+
+-- Types copied in from other modules
+
+-- RFC 5652 (and RFC 5280). The parameters are an open type.
+AlgorithmIdentifier ::= SEQUENCE {
+    algorithm   OBJECT IDENTIFIER,
+    parameters  Opaque OPTIONAL }  -- ANY
+
+-- RFC 5280 / RFC 5912
+SubjectPublicKeyInfo ::= SEQUENCE {
+    algorithm         AlgorithmIdentifier,
+    subjectPublicKey  BIT STRING }
+
+-- RFC 5911 / RFC 6268
+CONTENT-TYPE ::= CLASS {
+    &id    OBJECT IDENTIFIER UNIQUE,
+    &Type  OPTIONAL
+} WITH SYNTAX {
+    [TYPE &Type] IDENTIFIED BY &id
+}
+
+-- OID Arc
+
+-- Attestation Key Extended Key Usage. Placeholder: the draft's { id-kp TBDMOD2 }.
+id-kp-attestationKey OBJECT IDENTIFIER ::= { 1 3 6 1 4 1 32473 100 9999 }
+
+-- Evidence
+
+-- Evidence is a CMS ContentInfo with contentType id-signedData whose SignedData encapsulates a PkixEvidence.
+-- The draft's id-ct-pkixEvidence is { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs-9(9) smime(16)
+-- ct(1) TBD }. Placeholder: the draft's IANA prototyping value.
+id-ct-pkixEvidence OBJECT IDENTIFIER ::= { 1 3 6 1 4 1 32473 100 9998 }
+
+ct-pkixEvidence CONTENT-TYPE ::= {
+    TYPE PkixEvidence IDENTIFIED BY id-ct-pkixEvidence }
+
+-- ct-pkixEvidence is added to the ContentSet of [RFC6268]
+ContentSet CONTENT-TYPE ::= { ct-pkixEvidence, ... }
+
+PkixEvidence ::= SEQUENCE {
+    version           INTEGER (1),
+    reportedElements  SEQUENCE SIZE (1..MAX) OF ReportedElement }
+
+ReportedElement ::= SEQUENCE {
+    elementType         OBJECT IDENTIFIER,
+    claims             SEQUENCE SIZE (1..MAX) OF ReportedClaim
+}
+
+CLAIM ::= CLASS {
+    &id       OBJECT IDENTIFIER UNIQUE,
+    &Type
+} WITH SYNTAX {
+    ID &id
+    WITH TYPE &Type
+}
+
+ReportedClaim ::= SEQUENCE {
+    claimType  CLAIM.&id ({ClaimSet}),
+    value      CLAIM.&Type ({ClaimSet}{@claimType})
+}
+
+ClaimSet CLAIM ::= {
+      claim-transaction-nonce
+      | claim-transaction-timestamp
+      | claim-platform-vendor
+      | claim-platform-oemid
+      | claim-platform-hwmodel
+      | claim-platform-hwversion
+      | claim-platform-hwserial
+      | claim-platform-swname
+      | claim-platform-swversion
+      | claim-platform-dbgstat
+      | claim-platform-uptime
+      | claim-platform-bootcount
+      | claim-platform-fipsboot
+      | claim-platform-fipsver
+      | claim-platform-fipslevel
+      | claim-platform-fipsmodule
+      | claim-platform-ccmoduleid
+      | claim-platform-ccboot
+      | claim-platform-ccscheme
+      | claim-platform-ccrequirement
+      | claim-platform-cceallevel
+      | claim-key-identifier
+      | claim-key-spki
+      | claim-key-extractable
+      | claim-key-sensitive
+      | claim-key-never-extractable
+      | claim-key-local
+      | claim-key-device-bound
+      | claim-key-expiry
+      | claim-key-purpose,
+      ...
+}
+
+-- Placeholder: the draft's { iso(1) identified-organization(3) dod(6) internet(1) security(5) mechanisms(5)
+-- TBDMOD3 }.
+id-evidence OBJECT IDENTIFIER ::= { 1 3 6 1 5 5 99999 }
+
+id-evidence-element             OBJECT IDENTIFIER ::=
+    { id-evidence 0 }
+id-evidence-element-transaction OBJECT IDENTIFIER ::=
+    { id-evidence-element 0 }
+id-evidence-element-platform    OBJECT IDENTIFIER ::=
+    { id-evidence-element 1 }
+id-evidence-element-key         OBJECT IDENTIFIER ::=
+    { id-evidence-element 2 }
+
+id-evidence-claim    OBJECT IDENTIFIER ::=
+    { id-evidence 1 }
+
+id-evidence-claim-transaction           OBJECT IDENTIFIER ::=
+    { id-evidence-claim 0 }
+id-evidence-claim-transaction-nonce     OBJECT IDENTIFIER ::=
+    { id-evidence-claim-transaction 0 }
+id-evidence-claim-transaction-timestamp OBJECT IDENTIFIER ::=
+    { id-evidence-claim-transaction 1 }
+-- { id-evidence-claim-transaction 2 } was used by the ak-spki
+-- claim in earlier drafts and is not to be reassigned.
+
+id-evidence-claim-platform            OBJECT IDENTIFIER ::=
+    { id-evidence-claim 1 }
+id-evidence-claim-platform-vendor     OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 0 }
+id-evidence-claim-platform-oemid      OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 1 }
+id-evidence-claim-platform-hwmodel    OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 2 }
+id-evidence-claim-platform-hwversion  OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 3 }
+id-evidence-claim-platform-hwserial   OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 4 }
+id-evidence-claim-platform-swname     OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 5 }
+id-evidence-claim-platform-swversion  OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 6 }
+id-evidence-claim-platform-dbgstat    OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 7 }
+id-evidence-claim-platform-uptime     OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 8 }
+id-evidence-claim-platform-bootcount  OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 9 }
+id-evidence-claim-platform-fipsboot   OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 10 }
+id-evidence-claim-platform-fipsver    OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 11 }
+id-evidence-claim-platform-fipslevel  OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 12 }
+id-evidence-claim-platform-fipsmodule OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 13 }
+id-evidence-claim-platform-ccmoduleid OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 14 }
+id-evidence-claim-platform-ccboot     OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 15 }
+id-evidence-claim-platform-ccscheme   OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 16 }
+id-evidence-claim-platform-ccrequirement OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 17 }
+id-evidence-claim-platform-cceallevel OBJECT IDENTIFIER ::=
+    { id-evidence-claim-platform 18 }
+
+id-evidence-claim-key                   OBJECT IDENTIFIER ::=
+    { id-evidence-claim 2 }
+id-evidence-claim-key-identifier        OBJECT IDENTIFIER ::=
+    { id-evidence-claim-key 0 }
+id-evidence-claim-key-spki              OBJECT IDENTIFIER ::=
+    { id-evidence-claim-key 1 }
+id-evidence-claim-key-extractable       OBJECT IDENTIFIER ::=
+    { id-evidence-claim-key 2 }
+id-evidence-claim-key-sensitive         OBJECT IDENTIFIER ::=
+    { id-evidence-claim-key 3 }
+id-evidence-claim-key-never-extractable OBJECT IDENTIFIER ::=
+    { id-evidence-claim-key 4 }
+id-evidence-claim-key-local             OBJECT IDENTIFIER ::=
+    { id-evidence-claim-key 5 }
+id-evidence-claim-key-expiry            OBJECT IDENTIFIER ::=
+    { id-evidence-claim-key 6 }
+id-evidence-claim-key-purpose           OBJECT IDENTIFIER ::=
+    { id-evidence-claim-key 7 }
+id-evidence-claim-key-device-bound      OBJECT IDENTIFIER ::=
+    { id-evidence-claim-key 8 }
+
+id-evidence-key-capability              OBJECT IDENTIFIER ::=
+    { id-evidence 2 }
+id-evidence-key-capability-encrypt      OBJECT IDENTIFIER ::=
+    { id-evidence-key-capability 0 }
+id-evidence-key-capability-decrypt      OBJECT IDENTIFIER ::=
+    { id-evidence-key-capability 1 }
+id-evidence-key-capability-wrap         OBJECT IDENTIFIER ::=
+    { id-evidence-key-capability 2 }
+id-evidence-key-capability-unwrap       OBJECT IDENTIFIER ::=
+    { id-evidence-key-capability 3 }
+id-evidence-key-capability-sign         OBJECT IDENTIFIER ::=
+    { id-evidence-key-capability 4 }
+id-evidence-key-capability-sign-recover OBJECT IDENTIFIER ::=
+    { id-evidence-key-capability 5 }
+id-evidence-key-capability-verify       OBJECT IDENTIFIER ::=
+    { id-evidence-key-capability 6 }
+id-evidence-key-capability-verify-recover OBJECT IDENTIFIER ::=
+    { id-evidence-key-capability 7 }
+id-evidence-key-capability-derive       OBJECT IDENTIFIER ::=
+    { id-evidence-key-capability 8 }
+id-evidence-key-capability-decapsulate  OBJECT IDENTIFIER ::=
+    { id-evidence-key-capability 9 }
+id-evidence-key-capability-encapsulate  OBJECT IDENTIFIER ::=
+    { id-evidence-key-capability 10 }
+
+
+claim-transaction-nonce CLAIM ::= {
+  ID id-evidence-claim-transaction-nonce
+  WITH TYPE OCTET STRING
+}
+
+claim-transaction-timestamp CLAIM ::= {
+  ID id-evidence-claim-transaction-timestamp
+  WITH TYPE GeneralizedTime
+}
+
+claim-platform-vendor CLAIM ::= {
+  ID id-evidence-claim-platform-vendor
+  WITH TYPE UTF8String
+}
+
+claim-platform-oemid CLAIM ::= {
+  ID id-evidence-claim-platform-oemid
+  WITH TYPE OCTET STRING
+}
+
+claim-platform-hwmodel CLAIM ::= {
+  ID id-evidence-claim-platform-hwmodel
+  WITH TYPE OCTET STRING
+}
+
+claim-platform-hwversion CLAIM ::= {
+  ID id-evidence-claim-platform-hwversion
+  WITH TYPE UTF8String
+}
+
+claim-platform-hwserial CLAIM ::= {
+  ID id-evidence-claim-platform-hwserial
+  WITH TYPE UTF8String
+}
+
+claim-platform-swname CLAIM ::= {
+  ID id-evidence-claim-platform-swname
+  WITH TYPE UTF8String
+}
+
+claim-platform-swversion CLAIM ::= {
+  ID id-evidence-claim-platform-swversion
+  WITH TYPE UTF8String
+}
+
+claim-platform-dbgstat CLAIM ::= {
+  ID id-evidence-claim-platform-dbgstat
+  WITH TYPE INTEGER
+}
+
+claim-platform-uptime CLAIM ::= {
+  ID id-evidence-claim-platform-uptime
+  WITH TYPE INTEGER
+}
+
+claim-platform-bootcount CLAIM ::= {
+  ID id-evidence-claim-platform-bootcount
+  WITH TYPE INTEGER
+}
+
+claim-platform-fipsboot CLAIM ::= {
+  ID id-evidence-claim-platform-fipsboot
+  WITH TYPE BOOLEAN
+}
+
+claim-platform-fipsver CLAIM ::= {
+  ID id-evidence-claim-platform-fipsver
+  WITH TYPE UTF8String
+}
+
+claim-platform-fipslevel CLAIM ::= {
+  ID id-evidence-claim-platform-fipslevel
+  WITH TYPE INTEGER
+}
+
+claim-platform-fipsmodule CLAIM ::= {
+  ID id-evidence-claim-platform-fipsmodule
+  WITH TYPE UTF8String
+}
+
+claim-platform-ccmoduleid CLAIM ::= {
+  ID id-evidence-claim-platform-ccmoduleid
+  WITH TYPE UTF8String
+}
+
+claim-platform-ccboot CLAIM ::= {
+  ID id-evidence-claim-platform-ccboot
+  WITH TYPE BOOLEAN
+}
+
+claim-platform-ccscheme CLAIM ::= {
+  ID id-evidence-claim-platform-ccscheme
+  WITH TYPE UTF8String
+}
+
+claim-platform-ccrequirement CLAIM ::= {
+  ID id-evidence-claim-platform-ccrequirement
+  WITH TYPE UTF8String
+}
+
+claim-platform-cceallevel CLAIM ::= {
+  ID id-evidence-claim-platform-cceallevel
+  WITH TYPE UTF8String
+}
+
+claim-key-identifier CLAIM ::= {
+  ID id-evidence-claim-key-identifier
+  WITH TYPE UTF8String
+}
+
+claim-key-spki CLAIM ::= {
+  ID id-evidence-claim-key-spki
+  WITH TYPE SubjectPublicKeyInfo
+}
+
+claim-key-extractable CLAIM ::= {
+  ID id-evidence-claim-key-extractable
+  WITH TYPE BOOLEAN
+}
+
+claim-key-sensitive CLAIM ::= {
+  ID id-evidence-claim-key-sensitive
+  WITH TYPE BOOLEAN
+}
+
+claim-key-never-extractable CLAIM ::= {
+  ID id-evidence-claim-key-never-extractable
+  WITH TYPE BOOLEAN
+}
+
+claim-key-local CLAIM ::= {
+  ID id-evidence-claim-key-local
+  WITH TYPE BOOLEAN
+}
+
+claim-key-expiry CLAIM ::= {
+  ID id-evidence-claim-key-expiry
+  WITH TYPE GeneralizedTime
+}
+
+claim-key-purpose CLAIM ::= {
+  ID id-evidence-claim-key-purpose
+  WITH TYPE KeyPurposes
+}
+
+KeyPurposes ::= SEQUENCE OF OBJECT IDENTIFIER
+
+claim-key-device-bound CLAIM ::= {
+  ID id-evidence-claim-key-device-bound
+  WITH TYPE BOOLEAN
+}
+
+-- The CMS model
+--
+-- The light CMS types of the profile. They are RFC 5652's, restricted to what the profile allows. RFC 5652 is
+-- written with IMPLICIT TAGS; this module is EXPLICIT TAGS (as the draft's is), so every tag below that RFC 5652
+-- makes implicit says IMPLICIT, and the ones it makes explicit say EXPLICIT.
+
+-- RFC 5652 section 3. `content` is a SignedData whenever contentType is id-signedData, the only content type the
+-- profile allows. It is opaque so that the contentType is read and checked before the content is decoded.
+ContentInfo ::= SEQUENCE {
+    contentType  OBJECT IDENTIFIER,
+    content      [0] EXPLICIT Opaque }  -- ANY; RFC 5652 "ANY DEFINED BY contentType"; profile: only a SignedData
+
+-- RFC 5652 section 5.1. Profile: version is 3; exactly one SignerInfo; DER.
+SignedData ::= SEQUENCE {
+    version           INTEGER,
+    digestAlgorithms  SET OF AlgorithmIdentifier,
+    encapContentInfo  EncapsulatedContentInfo,
+    -- RFC 5652 CertificateSet, a SET OF CertificateChoices. Profile: only the `certificate` choice, which is a
+    -- universal SEQUENCE, parsed outside this model (crypto::x509). The elements are opaque and classified by
+    -- tag: a universal SEQUENCE is a certificate, [0] to [3] are the other CertificateChoices (extended
+    -- certificate, attribute certificates, other), which the profile rejects.
+    certificates      [0] IMPLICIT SET OF Opaque OPTIONAL,
+    -- RFC 5652 RevocationInfoChoices. Profile: absent. It is opaque because its presence is the error.
+    crls              [1] IMPLICIT SET OF Opaque OPTIONAL,
+    signerInfos       SET OF SignerInfo }
+
+-- RFC 5652 section 5.2. Profile: eContentType is id-ct-pkixEvidence; eContent is present and holds exactly one
+-- DER PkixEvidence. (It is OPTIONAL here, as in RFC 5652, so that its absence is reported as a profile
+-- violation instead of a decoding failure.)
+EncapsulatedContentInfo ::= SEQUENCE {
+    eContentType  OBJECT IDENTIFIER,
+    eContent      [0] EXPLICIT OCTET STRING OPTIONAL }
+
+-- RFC 5652 section 5.3. Profile: version 1 with issuerAndSerialNumber, or 3 with subjectKeyIdentifier; signedAttrs
+-- present (OPTIONAL here so that its absence is a profile violation); unsignedAttrs only countersignatures.
+SignerInfo ::= SEQUENCE {
+    version             INTEGER,
+    sid                 SignerIdentifier,
+    digestAlgorithm     AlgorithmIdentifier,
+    signedAttrs         [0] IMPLICIT SET OF Attribute OPTIONAL,
+    signatureAlgorithm  AlgorithmIdentifier,
+    signature           OCTET STRING,
+    unsignedAttrs       [1] IMPLICIT SET OF Attribute OPTIONAL }
+
+-- RFC 5652 section 5.3
+SignerIdentifier ::= CHOICE {
+    issuerAndSerialNumber  IssuerAndSerialNumber,
+    subjectKeyIdentifier   [0] IMPLICIT OCTET STRING }
+
+-- RFC 5652 section 10.2.4. The issuer is the DER of a Name (RFC 5280), which the model does not define: it is
+-- compared byte for byte with the issuer of an included certificate.
+IssuerAndSerialNumber ::= SEQUENCE {
+    issuer        Opaque,  -- ANY; RFC 5652 / RFC 5280 Name
+    serialNumber  INTEGER }
+
+-- RFC 5652 section 5.3 (SignedAttributes and UnsignedAttributes). The values are decoded only for the attributes
+-- the profile recognizes, selected by attrType: content-type, message-digest, signing-certificate-v2 and
+-- countersignature. For any other attrType the values stay opaque.
+Attribute ::= SEQUENCE {
+    attrType    OBJECT IDENTIFIER,
+    attrValues  SET OF AttributeValue }
+
+AttributeValue ::= Opaque  -- ANY; RFC 5652 "ANY DEFINED BY attrType"
+
+-- Decoded only from the value of a signing-certificate-v2 attribute (RFC 5035 section 3).
+-- Profile: SHOULD be present when sid identifies a certificate.
+SigningCertificateV2 ::= SEQUENCE {
+    certs     SEQUENCE OF ESSCertIDv2,
+    policies  Opaque OPTIONAL }  -- ANY; RFC 5035 SEQUENCE OF PolicyInformation; LibAttest omits it, and only reports it
+
+-- RFC 5035 section 4. hashAlgorithm defaults to SHA-256 (2.16.840.1.101.3.4.2.1), with absent parameters.
+ESSCertIDv2 ::= SEQUENCE {
+    hashAlgorithm  AlgorithmIdentifier DEFAULT { algorithm { 2 16 840 1 101 3 4 2 1 } },
+    certHash       OCTET STRING,
+    issuerSerial   Opaque OPTIONAL }  -- ANY; RFC 5035 IssuerSerial (needs GeneralNames); LibAttest omits it, and only reports it
+
+END

@@ -4,7 +4,6 @@
 //! the registry API is complete enough to be used from outside the crate.
 
 use attest::crypto::{SigningAlg, SigningKey};
-use attest::verifier::{SignatureStatus, Verifier};
 use attest::Signer;
 use attest::formats::pkixattest::known_claims::ClaimConfig;
 use attest::formats::pkixattest::oids;
@@ -12,8 +11,13 @@ use attest::formats::pkixattest::{
     ClaimValueType, ElementConfig, KnownClaimTypes, KnownElementTypes, PkixAttestError, PkixEvidenceBuilder, AkSigner,
     SignedPkixEvidence,
 };
-use attest::formats::{ClaimValue, EvidenceFormat, FormatError, SupportedFormat};
+use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use rasn::prelude::{ObjectIdentifier, Oid};
+
+/// The error is an `InvalidInput` whose message contains `expected`.
+fn assert_invalid_input<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: &str) {
+    assert!(matches!(&result, Err(PkixAttestError::InvalidInput(message)) if message.contains(expected)), "{result:?}");
+}
 
 fn oid(arcs: &[u32]) -> ObjectIdentifier {
     Oid::new(arcs).unwrap().to_owned()
@@ -86,14 +90,11 @@ fn a_registry_started_empty_knows_only_what_was_added() {
 fn a_claim_whose_name_collides_is_rejected_and_the_registry_is_unchanged() {
     let (_, mut claims) = from_scratch();
     // The same name, a different OID.
-    assert_eq!(
-        claims.add(ClaimConfig::new("serial", device_claim(9), device(), ClaimValueType::Bool, false)),
-        Err(PkixAttestError::DuplicateClaimName)
-    );
+    assert_invalid_input(claims.add(ClaimConfig::new("serial", device_claim(9), device(), ClaimValueType::Bool, false)), "claim name conflicts");
     // A new claim whose alternate name is an existing claim's name.
     let mut with_alias = ClaimConfig::new("tag", device_claim(10), device(), ClaimValueType::Bool, false);
     with_alias.alt_names = vec!["battery".to_string()];
-    assert_eq!(claims.add(with_alias), Err(PkixAttestError::DuplicateClaimName));
+    assert_invalid_input(claims.add(with_alias), "claim name conflicts");
 
     assert!(claims.get_by_oid(&device_claim(9)).is_none());
     assert!(claims.get_by_oid(&device_claim(10)).is_none());
@@ -119,7 +120,7 @@ fn adding_a_claim_with_an_existing_oid_replaces_its_config() {
 
     let mut strict = PkixEvidenceBuilder::new();
     strict.add_claim_by_name("vendor".into(), Some(s("A"))).unwrap();
-    assert_eq!(strict.add_claim_by_name("vendor".into(), Some(s("B"))), Err(PkixAttestError::DuplicateNotAllowed));
+    assert_invalid_input(strict.add_claim_by_name("vendor".into(), Some(s("B"))), "duplicates are not allowed");
 
     vendor.allow_duplicates = true;
     claims.add(vendor).unwrap();
@@ -136,10 +137,7 @@ fn an_element_type_whose_name_collides_is_rejected_and_the_registry_is_unchanged
 
     // The name "platform" with an OID of its own.
     let other = oid(&[1, 3, 6, 1, 4, 1, 99999, 2]);
-    assert_eq!(
-        elements.add(ElementConfig::new("platform", other.clone(), false)),
-        Err(PkixAttestError::DuplicateElementName)
-    );
+    assert_invalid_input(elements.add(ElementConfig::new("platform", other.clone(), false)), "element name conflicts");
     assert!(elements.get_by_oid(&other).is_none());
     assert_eq!(elements.get_by_name("platform").unwrap().oid, platform);
 
@@ -191,35 +189,72 @@ fn evidence_is_built_signed_encoded_and_re_parsed_with_a_registry_started_empty(
     let signed = builder.sign().unwrap();
     let der = EvidenceFormat::encode(&signed).unwrap();
     let parsed = SignedPkixEvidence::from_der(&der, Some(&elements), Some(&claims)).unwrap();
-    assert!(parsed.unrecognized().is_empty());
     assert_eq!(parsed.signature_count(), 1);
     // The signer's ak-spki claim adds a transaction element next to the device element.
     assert_eq!(json_value(&parsed.to_json().unwrap())["TbsEvidence"]["device"], expected["device"]);
-    assert_eq!(parsed.tbs().reported_elements.len(), 2);
+    assert_eq!(parsed.elements().len(), 2);
 
-    // Under the built-in registries the same evidence is accepted but nothing in it is recognized.
-    let plain = SignedPkixEvidence::from_der(&der, None, None).unwrap();
+    // Under the built-in registries nothing in it is recognized, so Strict decoding rejects it.
+    assert!(matches!(
+        SignedPkixEvidence::from_der(&der, None, None),
+        Err(PkixAttestError::Unrecognized(_))
+    ));
+}
+
+/// The same Evidence decoded with the built-in registries, which a caller that accepts unrecognized items can do.
+#[cfg(feature = "allow_lenient_parsing")]
+#[test]
+fn custom_evidence_is_accepted_but_unrecognized_under_the_built_in_registries_when_lenient() {
+    use attest::formats::Strictness;
+
+    let (elements, claims) = signable_from_scratch();
+    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    builder.add_claim_by_name("serial".into(), Some(s("A1-77"))).unwrap();
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    builder
+        .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key_id(b"kid".to_vec()).with_key(&key))
+        .unwrap();
+    let der = EvidenceFormat::encode(&builder.sign().unwrap()).unwrap();
+
+    let parsed = SignedPkixEvidence::from_der_with(&der, Strictness::Lenient, Some(&elements), Some(&claims)).unwrap();
+    assert!(parsed.unrecognized().is_empty());
+    let plain = SignedPkixEvidence::from_der_with(&der, Strictness::Lenient, None, None).unwrap();
     assert_eq!(plain.unrecognized().len(), 1);
-    assert!(matches!(plain.to_json(), Err(FormatError::EncodingError(_))));
+    assert!(matches!(plain.to_json(), Err(FormatError::InvalidEncoding(_))));
+}
+
+/// A claim needs a config, not a place in the builder's registry: it signs, and a receiver that has the config
+/// recognizes it when decoding Strict.
+#[test]
+fn a_claim_added_by_config_alone_is_signed_and_recognized_by_a_receiver_that_has_the_config() {
+    let config =
+        ClaimConfig::new("serial", device_claim(1), oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(), ClaimValueType::Utf8String, false);
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    let mut builder = PkixEvidenceBuilder::new();
+    builder.add_claim_by_config(&config, Some(s("SN-1")), false).unwrap();
+    builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)).unwrap();
+    let der = builder.sign().unwrap().encode().unwrap();
+
+    assert!(matches!(SignedPkixEvidence::from_der(&der, None, None), Err(PkixAttestError::Unrecognized(_))));
+    let mut claims = KnownClaimTypes::default();
+    claims.add(config).unwrap();
+    assert!(SignedPkixEvidence::from_der(&der, None, Some(&claims)).is_ok());
 }
 
 #[test]
 fn builtin_types_are_not_available_in_a_registry_started_empty() {
     let (elements, claims) = from_scratch();
     let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
-    assert_eq!(builder.add_claim_by_name("vendor".into(), Some(s("Acme"))), Err(PkixAttestError::ClaimTypeUnknown));
+    assert!(matches!(
+        builder.add_claim_by_name("vendor".into(), Some(s("Acme"))),
+        Err(PkixAttestError::ClaimTypeUnknown(message)) if message.contains("claim type is not known")
+    ));
     // Without the transaction element there is nowhere to put an ak-spki claim, so no signer can be added.
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
     let before = builder.elements().clone();
-    assert_eq!(
-        builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)),
-        Err(PkixAttestError::ElementTypeUnknown)
-    );
+    assert_invalid_input(builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)), "element type is not known");
     assert_eq!(builder.elements(), &before);
-    assert_eq!(
-        builder.add_element_with_claims("platform", vec![("serial".into(), s("x"))]),
-        Err(PkixAttestError::ElementTypeUnknown)
-    );
+    assert_invalid_input(builder.add_element_with_claims("platform", vec![("serial".into(), s("x"))]), "element type is not known");
     assert!(
         PkixEvidenceBuilder::from_json_with_types(r#"{"platform":{"vendor":"Acme"}}"#, Some(&elements), Some(&claims))
             .is_err()
@@ -264,10 +299,7 @@ fn a_custom_element_type_is_built_through_the_api() {
     builder.add_element_with_claims("device", vec![("serial".into(), s("A1"))]).unwrap();
     assert_eq!(builder.elements().len(), 1);
     // The element type does not allow duplicates.
-    assert_eq!(
-        builder.add_element_with_claims("device", vec![("serial".into(), s("A2"))]),
-        Err(PkixAttestError::DuplicateNotAllowed)
-    );
+    assert_invalid_input(builder.add_element_with_claims("device", vec![("serial".into(), s("A2"))]), "duplicates are not allowed");
 }
 
 #[test]
@@ -279,7 +311,7 @@ fn structured_json_names_only_the_built_in_element_types() {
     let result =
         PkixEvidenceBuilder::from_json_with_types(r#"{ "device": { "serial": "A1" } }"#, Some(&elements), Some(&claims));
     match result {
-        Err(FormatError::EncodingError(message)) => assert!(message.contains("unknown field `device`"), "{message}"),
+        Err(FormatError::InvalidEncoding(message)) => assert!(message.contains("unknown field `device`"), "{message}"),
         other => panic!("expected an unknown-field error, got {:?}", other.map(|_| ())),
     }
 }
@@ -292,7 +324,7 @@ fn a_custom_claim_can_hold_an_oid() {
     builder.add_claim_by_name("class".into(), Some(s("1.2.3.4"))).unwrap();
     let rendered = json_value(&EvidenceFormat::to_json(&builder).unwrap());
     assert_eq!(rendered["device"]["class"], "1.2.3.4");
-    assert_eq!(builder.add_claim_by_name("class".into(), Some(s("not an oid"))), Err(PkixAttestError::InvalidClaimValue));
+    assert_invalid_input(builder.add_claim_by_name("class".into(), Some(s("not an oid"))), "claim value is not valid");
 }
 
 #[test]
@@ -304,14 +336,15 @@ fn a_claim_for_an_unregistered_element_type_fails_only_when_used() {
         .add(ClaimConfig::new("orphan", oid(&[1, 3, 6, 1, 4, 1, 99999, 3, 1]), orphan_element, ClaimValueType::Bool, false))
         .unwrap();
     let mut builder = PkixEvidenceBuilder::new_with_types(None, Some(&claims));
-    assert_eq!(
-        builder.add_claim_by_name("orphan".into(), Some(ClaimValue::Bool(true))),
-        Err(PkixAttestError::ElementTypeUnknown)
-    );
+    assert_invalid_input(builder.add_claim_by_name("orphan".into(), Some(ClaimValue::Bool(true))), "element type is not known");
 }
 
+#[cfg(feature = "allow_lenient_parsing")]
 #[test]
 fn evidence_with_custom_claims_verifies_through_the_verifier() {
+    use attest::formats::SupportedFormat;
+    use attest::verifier::{SignatureStatus, Strictness, Verifier};
+
     let (elements, claims) = signable_from_scratch();
     let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
     builder.add_claim_by_name("serial".into(), Some(s("A1-77"))).unwrap();
@@ -323,8 +356,11 @@ fn evidence_with_custom_claims_verifies_through_the_verifier() {
     let signed = builder.sign().unwrap();
     let der = EvidenceFormat::encode(&signed).unwrap();
 
+    // A Strict Verifier rejects it, since it doesn't know the custom types.
+    assert!(Verifier::new(der.clone(), Some(SupportedFormat::PkixAttest)).is_err());
+
     let verify = |der: Vec<u8>| {
-        let mut verifier = Verifier::new(der, Some(SupportedFormat::PkixAttest)).unwrap();
+        let mut verifier = Verifier::new_with(der, Some(SupportedFormat::PkixAttest), Strictness::Lenient).unwrap();
         verifier.add_ak_key(key.subject_public_key_info_der().unwrap()).unwrap();
         verifier.verify()
     };

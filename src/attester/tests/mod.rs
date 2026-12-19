@@ -32,6 +32,26 @@ fn decode_pkix_tbs(result: Result<Vec<u8>, FormatError>) -> asn1::TbsEvidence {
 }
 
 #[test]
+fn the_cms_builder_holds_the_structured_input_the_added_claims_and_a_timestamp() {
+    use crate::formats::pkixattest_cms::oids;
+
+    let input = r#"{ "platform": { "vendor": "Acme" }, "key": [ { "key_identifier": "k1" } ] }"#;
+    let mut attester = Attester::try_from_json(input.to_string()).unwrap();
+    attester.add_claim(string_claim("hwmodel", ClaimValue::Bytes(b"x".to_vec())));
+    let builder = attester.pkix_cms_builder().unwrap();
+
+    assert_eq!(builder.elements().len(), 3); // platform, key, transaction
+    for claim in [
+        &oids::ID_EVIDENCE_CLAIM_PLATFORM_VENDOR,
+        &oids::ID_EVIDENCE_CLAIM_PLATFORM_HWMODEL,
+        &oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER,
+        &oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP,
+    ] {
+        assert!(builder.has_claim(claim), "{:?}", **claim);
+    }
+}
+
+#[test]
 fn automatic_timestamp_is_added_only_once_across_encodes() {
     let mut attester = Attester::new();
     attester.encode_unsigned(&SupportedFormat::PlainJSON).unwrap();
@@ -120,14 +140,16 @@ fn pkix_attester_reports_unknown_and_invalid_claims() {
         assert!(
             matches!(
                 encode_pkix_claim(string_claim(name, ClaimValue::Null)),
-                Err(FormatError::PkixAttestError(PkixAttestError::ClaimTypeUnknown))
+                Err(FormatError::PkixAttestError(PkixAttestError::ClaimTypeUnknown(message)))
+                    if message.contains("claim type is not known")
             ),
             "{name}"
         );
     }
     assert!(matches!(
         encode_pkix_claim(string_claim("vendor", ClaimValue::Bool(true))),
-        Err(FormatError::PkixAttestError(PkixAttestError::InvalidClaimValue))
+        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
+            if message.contains("claim value is not valid")
     ));
 }
 
@@ -136,7 +158,8 @@ fn pkix_attester_propagates_tbs_validation_errors() {
     let result = encode_pkix_claim(string_claim("key_expiry", ClaimValue::Time(1_700_000_000)));
     assert!(matches!(
         result,
-        Err(FormatError::PkixAttestError(PkixAttestError::MissingKeyIdentifier))
+        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
+            if message.contains("key_identifier")
     ));
 }
 
@@ -155,7 +178,8 @@ fn pkix_attester_preserves_builder_duplicate_checks() {
     }
     assert!(matches!(
         attester.encode_unsigned(&SupportedFormat::PkixAttest),
-        Err(FormatError::PkixAttestError(PkixAttestError::DuplicateNotAllowed))
+        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
+            if message.contains("duplicates are not allowed")
     ));
 }
 
@@ -173,7 +197,8 @@ fn pkix_attester_layers_added_claims_onto_explicit_elements() {
 fn pkix_attester_rejects_empty_explicit_elements() {
     assert!(matches!(
         Attester::try_from_json(r#"{ "platform": {} }"#.to_string()),
-        Err(FormatError::PkixAttestError(PkixAttestError::EmptyElement))
+        Err(FormatError::PkixAttestError(PkixAttestError::InvalidInput(message)))
+            if message.contains("at least one claim")
     ));
 }
 

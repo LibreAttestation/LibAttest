@@ -4,14 +4,16 @@
 //! tied to a trust anchor. The caller supplies the trust material ([`TrustedKeysAndCerts`]), an
 //! optional [`KeyIdResolver`] and the verification time.
 
+use crate::codecs;
 use serde::Serialize;
 
 use bouncycastle_utils::ct;
 
 use crate::crypto::PublicKey;
+use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
 use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
-use crate::formats::pkixattest::{check_signer_subject, oids, validate_ak_certificate, PkixAttestError, SignedPkixEvidence};
+use crate::formats::pkixattest::{check_signer_subject, oids, validate_ak_certificate, SignedPkixEvidence};
 use crate::formats::pkixattest::asn1::SignatureBlock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -19,7 +21,12 @@ use crate::formats::pkixattest::asn1::SignatureBlock;
 pub enum SignatureStatus {
     /// The success state. All other states represent an error.
     Ok,
+    /// The Evidence or the signer's key or certificate is unusable, so the signature could not be
+    /// checked properly. Points to a producer bug or corrupted transport.
     Malformed,
+    /// The signature was checked and is wrong for this content under the signer's key. Points to
+    /// tampering or a substituted key: unlike `Malformed`, a security event.
+    InvalidSignature,
     /// The signature could not be checked because this library does not support its algorithm, or
     /// the algorithm of the AK's key. This says nothing about whether the signature is good.
     Unsupported,
@@ -38,30 +45,6 @@ pub struct SignatureReport {
     pub status: SignatureStatus,
     pub status_msg: Option<String>,
 }
-
-
-/// Callback for externally resolving a `keyId` to an AK raw public key or certificate.
-///
-/// Called with the raw bytes of the `keyId` (format left up to callee to interpret).
-///
-/// Return `(Some(key), _)` and/or `(_, Some(certificate))` for a key ID you recognise, or
-/// `(None, None)` for one you do not.
-///
-/// * A returned certificate is used only to obtain the public key and to name the signer in the
-///   report.
-///
-/// # 🚨 Security Considerations 🚨
-///
-/// * **Whatever the callback returns is trusted unconditionally as a trust anchor.**
-/// The key (or the public key of
-///   the certificate) is treated as an explicitly trusted AK: no path building or validation is
-///   performed, and KU/EKU of a returned certificate are not checked. The callback is therefore
-///   the place to enforce your own policy, for example looking the key ID up in a database of
-///   enrolled devices. Never return a key merely because the Evidence asked for it.
-/// * The `keyId` is attacker-controlled input; treat it as untrusted data when looking it up.
-/// * If both a key and a certificate are returned, their public keys must be identical, otherwise
-///   undefined behavior may occur.
-pub type KeyIdResolver = dyn Fn(&[u8]) -> (Option<PublicKey>, Option<Certificate>);
 
 
 /// The outcome for one SignatureBlock: its report, and the certificate of its signer when there is
@@ -134,24 +117,15 @@ fn resolve_ak_from_key_id(key_id: &[u8], resolver: Option<&KeyIdResolver>) -> Re
     let Some(resolver) = resolver else {
         return Err(canned_reports::malformed("Signer is identified only by key ID, but no key ID resolver was provided"));
     };
-    let (key, cert) = resolver(key_id);
-    let cert_spki_der = match &cert {
-        Some(cert) => Some(
-            cert.subject_public_key_info_der()
-                .map_err(|_| canned_reports::malformed("Certificate from key ID resolver is malformed"))?,
-        ),
-        None => None,
-    };
-    let spki_der = match (key, cert_spki_der) {
-        (Some(key), Some(cert_spki)) => {
-            if !ct::ct_eq_bytes(key.spki_der(), &cert_spki) {
-                return Err(canned_reports::malformed("Key ID resolver returned a key and certificate that do not match"));
-            }
-            cert_spki
+    let (spki_der, cert) = match resolver(key_id) {
+        None => return Err(canned_reports::malformed("Key ID was not recognized by the key ID resolver")),
+        Some(ResolvedKey::Uncertified(spki_der)) => (spki_der, None),
+        Some(ResolvedKey::Certified(cert)) => {
+            let spki_der = cert
+                .subject_public_key_info_der()
+                .map_err(|_| canned_reports::malformed("Certificate from key ID resolver is malformed"))?;
+            (spki_der, Some(cert))
         }
-        (Some(key), None) => key.spki_der().to_vec(),
-        (None, Some(cert_spki)) => cert_spki,
-        (None, None) => return Err(canned_reports::malformed("Key ID was not recognized by the key ID resolver")),
     };
     let public_key = PublicKey::from_spki_der(&spki_der)
         .map_err(|error| unusable_key_report("Public key from key ID resolver", &error))?;
@@ -265,11 +239,11 @@ impl SignedPkixEvidence<'_> {
         if let Err(error) = self.verify_signature_block(sig_block, &ak.public_key) {
             // A signature that cannot be checked is not the same as one that is wrong.
             let (status, message) = match &error {
-                PkixAttestError::Crypto(crypto) if crypto.is_unsupported() => (
+                crypto if crypto.is_unsupported() => (
                     SignatureStatus::Unsupported,
                     format!("Signature algorithm {} is not supported", sig_block.algorithm_name()),
                 ),
-                _ => (SignatureStatus::Malformed, "Signature failed to validate".to_string()),
+                _ => (SignatureStatus::InvalidSignature, "Signature failed to validate".to_string()),
             };
             return BlockResult::new(SignatureReport {
                 signer: None,
@@ -296,7 +270,12 @@ impl SignedPkixEvidence<'_> {
         }
 
         // Case 1: This ak was explicitly trusted as a raw AK
-        if trust_anchors.ak_keys.iter().find(|ak_candidate| ct::ct_eq_bytes(&ak_candidate.spki_der, &ak.spki_der)).is_some() {
+        // Compare against every candidate, rather than stopping at the first match.
+        let mut explicitly_trusted = false;
+        for ak_candidate in trust_anchors.ak_keys {
+            explicitly_trusted |= ct::ct_eq_bytes(&ak_candidate.spki_der, &ak.spki_der);
+        }
+        if explicitly_trusted {
             return BlockResult::new(SignatureReport{
                 signer: None,
                 trust_anchor: None,
@@ -309,14 +288,21 @@ impl SignedPkixEvidence<'_> {
         // Case 2: This AK chains to a provided root CA
 
         // Pull the first cert out of trust_anchors.ak_certificates that has a matching SPKI.
-        let ak_cert = if let Some(ak_cert) = trust_anchors.ak_certificates.iter()
-            .find(|ak_candidate|
-                ct::ct_eq_bytes(&ak_candidate.subject_public_key_info_der().unwrap(), &ak.spki_der)) {
+        // Every candidate is compared, rather than stopping at the first match.
+        let mut provided_ak_cert = None;
+        for ak_candidate in trust_anchors.ak_certificates {
+            if ct::ct_eq_bytes(&ak_candidate.subject_public_key_info_der().unwrap(), &ak.spki_der)
+                && provided_ak_cert.is_none()
+            {
+                provided_ak_cert = Some(ak_candidate);
+            }
+        }
+        let ak_cert = if let Some(ak_cert) = provided_ak_cert {
             // Case 2a: An AK cert was explicitly provided
             ak_cert.clone()
         } else if let Some(ak_cert) = sig_block.sid.certificate.as_ref() {
             // Case 2b: AK cert was provided in the signature block
-            match rasn::der::encode(&ak_cert)
+            match codecs::der::encode(&ak_cert)
                 .map_err(|error| error.to_string())
                 .and_then(|der| Certificate::from_der(&der).map_err(|error| error.to_string()))
             {
@@ -388,6 +374,9 @@ impl SignedPkixEvidence<'_> {
 
 #[cfg(test)]
 mod tests {
+    /// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+    const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
     // Tests of the public API are in tests/test_verify.rs. What is left here needs an
     // intermediate CA certificate, which only the crate-private `issue_test_certificate` can make.
     use super::*;
@@ -412,7 +401,7 @@ mod tests {
         use crate::crypto::{Signer, SigningAlg, SigningKey};
 
         let root_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let root = create_test_ca_certificate(&root_key, "CN=Root").unwrap();
+        let root = create_test_ca_certificate(&root_key, "CN=Root", CERT_LIFETIME).unwrap();
         let int_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
         let intermediate = issue_test_certificate(
             &root,
@@ -422,7 +411,6 @@ mod tests {
             true,
             None,
             vec![],
-            5,
         )
         .unwrap();
         let ak_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
@@ -432,10 +420,11 @@ mod tests {
             "CN=Attestation Key",
             &ak_key.subject_public_key_info_der().unwrap(),
             &crate::formats::pkixattest::x509_extensions(),
+            CERT_LIFETIME,
         )
         .unwrap();
 
-        let mut builder = <PkixEvidenceBuilder<'static, '_> as EvidenceFormat>::from_json(r#"{"platform":{"vendor":"v"}}"#)
+        let mut builder = PkixEvidenceBuilder::from_json(r#"{"platform":{"vendor":"v"}}"#)
             .unwrap();
         let chain = if carry_intermediate { vec![intermediate.clone()] } else { Vec::new() };
         builder.add_signer(AkSigner::from_certificate(ak_cert.clone(), chain).with_key(&ak_key)).unwrap();

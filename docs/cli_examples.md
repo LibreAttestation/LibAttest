@@ -4,7 +4,7 @@ Create a local test CA and attestation-key certificate, then sign simulator
 Evidence and verify it against the CA:
 
 ```bash
-attesttool attest attest create-ak --create-test-ca --pkix-attest
+attesttool attest create-ak --create-test-ca --pkix-attest
 attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt > evidence.der
 attesttool verify --format pkix-attest --ca-certs ca.crt -i evidence.der
 ```
@@ -20,9 +20,9 @@ attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt \
   | attesttool verify --ca-certs ca.crt
 ```
 
-The input encoding is detected: input that decodes as hexadecimal is hex,
-otherwise input that decodes as Base64 is Base64, otherwise it is raw DER, so
-the output of `attest -x` or `attest -b` can be verified as is. The JSON report
+The input encoding is detected: input that begins with `-----BEGIN ` (after any whitespace) is PEM,
+otherwise input that decodes as hexadecimal is hex, otherwise input that decodes as Base64 is Base64,
+otherwise it is raw DER, so the output of `attest -x`, `attest -b` or `attest -p` can be verified as is. The JSON report
 is always written to stdout; exit code `0` means verified and `1` means
 verification failed. Usage or input errors return `2`.
 
@@ -30,8 +30,8 @@ verification failed. Usage or input errors return `2`.
 
 When the Evidence identifies its signer only by a key ID or a bare public key,
 supply the AK certificate out of band with `--ak-cert`. It is validated like a
-certificate in the Evidence, so it must chain to `--ca-certs` (or be
-self-signed):
+certificate in the Evidence, so it must chain to `--ca-certs`. A self-signed AK
+certificate is no exception: to trust one, pass it to `--ca-certs` as well.
 
 ```bash
 attesttool attest --sim hsm-sim --format pkix-attest --ak-key ak.priv --sig-alg mldsa44 \
@@ -59,7 +59,7 @@ attesttool attest --sim hsm-sim --format pkix-attest --tbs-only > tbs.der
 
 # From a claims file; -b writes Base64 instead of raw DER
 attesttool attest --format pkix-attest --tbs-only -b \
-  --in-file src/cli/sample_claims/pkixattest/single_key_attestation.json
+  --in-file cli/sample_claims/pkixattest/single_key_attestation.json
 ```
 
 Unsigned Evidence has no signatures, so it cannot be verified, but it can be displayed (see
@@ -68,7 +68,8 @@ Unsigned Evidence has no signatures, so it cannot be verified, but it can be dis
 ## Verifying with the format sniffer, or with an explicit format
 
 Without `--format`, `verify` sniffs the format of the input: signed PkixAttest Evidence,
-unsigned PkixAttest `TbsEvidence`, or plain JSON. With `--format`, the input must be in exactly
+unsigned PkixAttest `TbsEvidence`, or plain JSON. A PEM block is unwrapped first, and holds signed Evidence only.
+With `--format`, the input must be in exactly
 that format, and anything else is an error (exit `2`).
 
 ```bash
@@ -143,7 +144,7 @@ example `"1.2.3.4"`). The Evidence carries every purpose as an OID. When it is d
 draft's capabilities are shown by name and any other OID stays dotted:
 
 ```bash
-attesttool attest --format pkix-attest --in-file src/cli/sample_claims/pkixattest/multi_key_attestation.json > keys.der
+attesttool attest --format pkix-attest --in-file cli/sample_claims/pkixattest/multi_key_attestation.json > keys.der
 attesttool verify --display-no-verify -i keys.der   # "key_purpose": ["sign"], ["encrypt", "decrypt"], ...
 ```
 

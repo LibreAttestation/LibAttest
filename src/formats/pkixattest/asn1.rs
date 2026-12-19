@@ -2,17 +2,32 @@
 //!
 //! This module is public for callers that need direct access to the ASN.1 model.
 
+use crate::codecs;
 use std::collections::HashSet;
 use std::fmt;
 use bouncycastle_utils::ct;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, SequenceOf, Utf8String};
 use rasn::{AsnType, Decode, Decoder, Encode, Encoder};
 use rasn_pkix::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo};
-use crate::crypto::der_util::{decode_der_exact, is_canonical_der};
+use crate::codecs::der::{decode_der_exact, is_canonical_der};
 use crate::formats::pkixattest::{asn1, oids};
 use crate::formats::pkixattest::pkix_evidence::ClaimValueType;
 use crate::formats::pkixattest::known_claims::KNOWN_CLAIMS;
 use crate::formats::pkixattest::oids::{valid_oid_arcs, ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI, ID_EVIDENCE_ELEMENT_KEY, ID_EVIDENCE_ELEMENT_PLATFORM, ID_EVIDENCE_ELEMENT_TRANSACTION};
+
+/// Whether `list` holds `value`, compared against every entry rather than stopping at the first match.
+fn contains_bytes(list: &[Vec<u8>], value: &[u8]) -> bool {
+    list.iter().fold(false, |found, entry| found | ct::ct_eq_bytes(entry, value))
+}
+
+/// Adds `value` to `list` unless it is already there; false if it was.
+fn insert_bytes(list: &mut Vec<Vec<u8>>, value: &[u8]) -> bool {
+    let new = !contains_bytes(list, value);
+    if new {
+        list.push(value.to_vec());
+    }
+    new
+}
 
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct Evidence {
@@ -163,13 +178,13 @@ impl SignerIdentifier {
         let raw_spki_der = self
             .subject_public_key_info
             .as_ref()
-            .map(|spki| rasn::der::encode(spki).map_err(|_| SignerIdentifierError::MalformedSpki))
+            .map(|spki| codecs::der::encode(spki).map_err(|_| SignerIdentifierError::MalformedSpki))
             .transpose()?;
         let cert_spki_der = self
             .certificate
             .as_ref()
             .map(|cert| {
-                rasn::der::encode(&cert.tbs_certificate.subject_public_key_info)
+                codecs::der::encode(&cert.tbs_certificate.subject_public_key_info)
                     .map_err(|_| SignerIdentifierError::MalformedCertificate)
             })
             .transpose()?;
@@ -240,7 +255,7 @@ impl TbsEvidence {
         let identifier = ID_EVIDENCE_CLAIM_KEY_IDENTIFIER.clone();
         let ak_spki = ID_EVIDENCE_CLAIM_TRANSACTION_AK_SPKI.clone();
         let mut singleton_elements = HashSet::new();
-        let mut previous_key_identifiers = HashSet::new();
+        let mut previous_key_identifiers: Vec<Vec<u8>> = Vec::new();
 
         for element in &self.reported_elements {
             if !valid_oid_arcs(element.element_type.as_ref()) {
@@ -255,8 +270,8 @@ impl TbsEvidence {
                 return Err(Error::DuplicateElement);
             }
             let mut seen_claims = HashSet::new();
-            let mut key_identifiers = HashSet::new();
-            let mut attestation_keys = HashSet::new();
+            let mut key_identifiers: Vec<Vec<u8>> = Vec::new();
+            let mut attestation_keys: Vec<Vec<u8>> = Vec::new();
             for claim in &element.claims {
                 if !valid_oid_arcs(claim.claim_type.as_ref()) {
                     return Err(Error::InvalidObjectIdentifier);
@@ -275,17 +290,17 @@ impl TbsEvidence {
                     if !config.allow_duplicates && !seen_claims.insert(claim.claim_type.clone()) {
                         return Err(Error::DuplicateClaim);
                     }
-                } else if decode_der_exact::<Any>(claim.value.as_bytes()).is_none() {
+                } else if decode_der_exact::<Any>(claim.value.as_bytes()).is_err() {
                     return Err(Error::InvalidClaimValue);
                 }
 
                 if element.element_type == key && claim.claim_type == identifier {
-                    let id = decode_der_exact::<Utf8String>(claim.value.as_bytes()).ok_or(Error::InvalidClaimValue)?;
-                    key_identifiers.insert(id);
+                    let id = decode_der_exact::<Utf8String>(claim.value.as_bytes()).map_err(|_| Error::InvalidClaimValue)?;
+                    insert_bytes(&mut key_identifiers, id.as_bytes());
                 }
                 if element.element_type == transaction
                     && claim.claim_type == ak_spki
-                    && !attestation_keys.insert(claim.value.as_bytes().to_vec())
+                    && !insert_bytes(&mut attestation_keys, claim.value.as_bytes())
                 {
                     return Err(Error::DuplicateClaim);
                 }
@@ -296,7 +311,7 @@ impl TbsEvidence {
                     .iter()
                     .find(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_PLATFORM_FIPSLEVEL);
                 if let Some(claim) = fips_level {
-                    let value = decode_der_exact::<Integer>(claim.value.as_bytes()).ok_or(Error::InvalidClaimValue)?;
+                    let value = decode_der_exact::<Integer>(claim.value.as_bytes()).map_err(|_| Error::InvalidClaimValue)?;
                     if value < Integer::from(1) || value > Integer::from(4) {
                         return Err(Error::InvalidFipsLevel);
                     }
@@ -306,12 +321,12 @@ impl TbsEvidence {
                     .claims
                     .iter()
                     .find(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_PLATFORM_CCSCHEME)
-                    .and_then(|claim| decode_der_exact::<Utf8String>(claim.value.as_bytes()));
+                    .and_then(|claim| decode_der_exact::<Utf8String>(claim.value.as_bytes()).ok());
                 let cc_eal_level = element
                     .claims
                     .iter()
                     .find(|claim| claim.claim_type == *oids::ID_EVIDENCE_CLAIM_PLATFORM_CCEALLEVEL)
-                    .and_then(|claim| decode_der_exact::<Utf8String>(claim.value.as_bytes()));
+                    .and_then(|claim| decode_der_exact::<Utf8String>(claim.value.as_bytes()).ok());
                 if cc_scheme.is_some_and(|scheme| {
                     let scheme = scheme.to_string();
                     (scheme.starts_with("ISO15408") || scheme.starts_with("CCRA") || scheme.starts_with("EUCC"))
@@ -324,7 +339,12 @@ impl TbsEvidence {
                 if key_identifiers.is_empty() {
                     return Err(Error::MissingKeyIdentifier);
                 }
-                if key_identifiers.iter().any(|id| previous_key_identifiers.contains(id)) {
+                // Compare every identifier against every previous one, rather than stopping at the first match.
+                let mut duplicate = false;
+                for id in &key_identifiers {
+                    duplicate |= contains_bytes(&previous_key_identifiers, id);
+                }
+                if duplicate {
                     return Err(Error::DuplicateKeyIdentifier);
                 }
                 previous_key_identifiers.extend(key_identifiers);
@@ -346,7 +366,7 @@ impl TbsEvidence {
                         None
                     };
                     if let Some(target) = target {
-                        *target = decode_der_exact::<bool>(claim.value.as_bytes()).ok_or(Error::InvalidClaimValue)?;
+                        *target = decode_der_exact::<bool>(claim.value.as_bytes()).map_err(|_| Error::InvalidClaimValue)?;
                     }
                 }
                 if device_bound
@@ -421,11 +441,14 @@ pub(crate) fn validate_claim_der(value_type: &ClaimValueType, value: &Any) -> bo
         ClaimValueType::Oid => is_canonical_der::<ObjectIdentifier>(der),
         ClaimValueType::KeyPurposes => is_canonical_der::<asn1::KeyPurposes>(der),
         ClaimValueType::SubjectPublicKeyInfo => is_canonical_der::<SubjectPublicKeyInfo>(der),
-        ClaimValueType::Null => der == [0x05, 0x00],
+        ClaimValueType::Null => ct::ct_eq_bytes(der, &[0x05, 0x00]),
     }
 }
 #[cfg(test)]
 mod signer_identifier_tests {
+    /// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+    const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
     use super::*;
     use crate::crypto::x509::create_test_ca_certificate;
     use crate::crypto::{Signer, SigningAlg, SigningKey};
@@ -433,7 +456,7 @@ mod signer_identifier_tests {
     /// An ECDSA key, its SPKI (DER), and a certificate for it.
     fn key_and_cert() -> (Vec<u8>, Certificate) {
         let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-        let cert = create_test_ca_certificate(&key, "CN=Test").unwrap();
+        let cert = create_test_ca_certificate(&key, "CN=Test", CERT_LIFETIME).unwrap();
         (
             key.subject_public_key_info_der().unwrap(),
             rasn::der::decode(cert.der()).unwrap(),

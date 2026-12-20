@@ -68,7 +68,7 @@ fn known_claim_values_have_unwrapped_der_types() {
     ];
     for (name, value, expected) in cases {
         let mut builder = PkixEvidenceBuilder::new();
-        builder.add_claim_by_name(name.into(), Some(value)).unwrap();
+        builder.add_claim_by_name(name, value).unwrap();
         let claim = &builder.elements()[0].claims()[0];
         assert_eq!(claim.value.as_bytes(), expected, "{name}");
         let encoded = rasn::der::encode(claim).unwrap();
@@ -81,15 +81,15 @@ fn known_claim_values_have_unwrapped_der_types() {
 fn spki_and_key_purposes_use_structured_der() {
     let mut builder = PkixEvidenceBuilder::new();
     builder
-        .add_claim_by_name("key_spki".into(), Some(ClaimValue::Bytes(SPKI_DER.to_vec())))
+        .add_claim_by_name("key_spki", ClaimValue::Bytes(SPKI_DER.to_vec()))
         .unwrap();
     builder
         .add_claim_by_name(
-            "key_purpose".into(),
-            Some(ClaimValue::Array(vec![
+            "key_purpose",
+            ClaimValue::Array(vec![
                 ClaimValue::String("1.2.3".into()),
                 ClaimValue::String("1.2.4".into()),
-            ])),
+            ]),
         )
         .unwrap();
     let claims = builder.elements()[0].claims();
@@ -105,24 +105,23 @@ fn spki_and_key_purposes_use_structured_der() {
 #[test]
 fn builder_rejects_missing_wrong_and_invalid_values() {
     let mut builder = PkixEvidenceBuilder::new();
-    assert_invalid(builder.add_claim_by_name("key_identifier".into(), None), Invalid::MissingClaimValue);
-    assert_invalid(builder.add_claim_by_name("key_identifier".into(), Some(ClaimValue::Null)), Invalid::InvalidClaimValue);
-    assert_invalid(builder.add_claim_by_name("hwmodel".into(), Some(ClaimValue::Bool(true))), Invalid::InvalidClaimValue);
+    assert_invalid(builder.add_claim_by_name("key_identifier", ClaimValue::Null), Invalid::MissingClaimValue);
+    assert_invalid(builder.add_claim_by_name("hwmodel", ClaimValue::Bool(true)), Invalid::InvalidClaimValue);
     assert_invalid(
-        builder.add_claim_by_name("key_spki".into(), Some(ClaimValue::Bytes(vec![0x04, 0x00]))),
+        builder.add_claim_by_name("key_spki", ClaimValue::Bytes(vec![0x04, 0x00])),
         Invalid::InvalidClaimValue,
     );
     for purpose in ["not-an-oid", "1.40.1", "1"] {
         assert_invalid(
             builder.add_claim_by_name(
-                "key_purpose".into(),
-                Some(ClaimValue::Array(vec![ClaimValue::String(purpose.into())])),
+                "key_purpose",
+                ClaimValue::Array(vec![ClaimValue::String(purpose.into())]),
             ),
             Invalid::InvalidClaimValue,
         );
     }
     assert_invalid(
-        builder.add_claim_by_name("key_expiry".into(), Some(ClaimValue::Time(u64::MAX))),
+        builder.add_claim_by_name("key_expiry", ClaimValue::Time(u64::MAX)),
         Invalid::InvalidClaimValue,
     );
     assert!(builder.elements().is_empty());
@@ -172,7 +171,7 @@ fn rejects_trailing_and_truncated_der_values() {
     let mut builder = PkixEvidenceBuilder::new();
     assert!(
         builder
-            .add_claim_by_name("key_spki".into(), Some(ClaimValue::Bytes(spki_with_trailing)))
+            .add_claim_by_name("key_spki", ClaimValue::Bytes(spki_with_trailing))
             .is_err()
     );
 }
@@ -197,15 +196,15 @@ fn unknown_claim_der_round_trips_without_modification() {
 fn duplicate_policies_apply_to_claims_and_elements() {
     let mut builder = PkixEvidenceBuilder::new();
     builder
-        .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(false)))
+        .add_claim_by_name("key_extractable", ClaimValue::Bool(false))
         .unwrap();
     assert_invalid(
-        builder.add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true))),
+        builder.add_claim_by_name("key_extractable", ClaimValue::Bool(true)),
         Invalid::DuplicateClaim,
     );
     builder.set_replace_if_dup(true);
     builder
-        .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true)))
+        .add_claim_by_name("key_extractable", ClaimValue::Bool(true))
         .unwrap();
     assert_eq!(builder.elements()[0].claims().len(), 1);
     assert!(rasn::der::decode::<bool>(builder.elements()[0].claims()[0].value.as_bytes()).unwrap());
@@ -231,10 +230,10 @@ fn duplicate_policies_apply_to_claims_and_elements() {
 fn repeated_key_identifiers_are_allowed() {
     let mut builder = PkixEvidenceBuilder::new();
     builder
-        .add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("first".into())))
+        .add_claim_by_name("key_identifier", ClaimValue::String("first".into()))
         .unwrap();
     builder
-        .add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("alternate".into())))
+        .add_claim_by_name("key_identifier", ClaimValue::String("alternate".into()))
         .unwrap();
     assert_eq!(builder.elements()[0].claims().len(), 2);
     assert!(builder.to_payload_evidence().is_ok());
@@ -250,11 +249,11 @@ fn the_reserved_ak_spki_oid_is_an_ordinary_unrecognized_claim() {
 
     let mut builder = PkixEvidenceBuilder::new();
     assert!(matches!(
-        builder.add_claim_by_name("ak-spki".into(), Some(ClaimValue::Bytes(SPKI_DER.to_vec()))),
+        builder.add_claim_by_name("ak-spki", ClaimValue::Bytes(SPKI_DER.to_vec())),
         Err(PkixEvidenceError::UnregisteredType(_))
     ));
     assert!(matches!(
-        builder.add_claim_by_oid(&reserved, Some(ClaimValue::Bytes(SPKI_DER.to_vec()))),
+        builder.add_claim_by_oid(&reserved, ClaimValue::Bytes(SPKI_DER.to_vec())),
         Err(PkixEvidenceError::UnregisteredType(_))
     ));
     assert!(builder.elements().is_empty());
@@ -272,7 +271,7 @@ fn the_reserved_ak_spki_oid_is_an_ordinary_unrecognized_claim() {
 fn completed_key_elements_require_distinct_identifiers() {
     let mut builder = PkixEvidenceBuilder::new();
     builder
-        .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true)))
+        .add_claim_by_name("key_extractable", ClaimValue::Bool(true))
         .unwrap();
     assert!(builder.to_payload_evidence().is_err());
 
@@ -395,7 +394,7 @@ fn complete_known_claim_catalog_matches_the_draft() {
 #[test]
 fn known_claim_aliases_resolve_and_encode_transaction_timestamp() {
     let mut builder = PkixEvidenceBuilder::new();
-    builder.add_claim_by_name("iat".into(), Some(ClaimValue::Time(0))).unwrap();
+    builder.add_claim_by_name("iat", ClaimValue::Time(0)).unwrap();
 
     let claim = &builder.elements()[0].claims()[0];
     assert_eq!(claim.claim_type, oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP.clone());
@@ -408,7 +407,7 @@ fn known_claim_aliases_resolve_and_encode_transaction_timestamp() {
 fn known_oids_are_fixed_and_validation_uses_them() {
     let mut builder = PkixEvidenceBuilder::new();
     builder
-        .add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("key".into())))
+        .add_claim_by_name("key_identifier", ClaimValue::String("key".into()))
         .unwrap();
     let payload = builder.to_payload_evidence().unwrap();
     assert_eq!(
@@ -430,7 +429,7 @@ fn known_oids_are_fixed_and_validation_uses_them() {
 
     let mut incomplete = PkixEvidenceBuilder::new();
     incomplete
-        .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true)))
+        .add_claim_by_name("key_extractable", ClaimValue::Bool(true))
         .unwrap();
     assert_invalid(incomplete.to_payload_evidence(), Invalid::MissingKeyIdentifier);
 }
@@ -439,10 +438,10 @@ fn known_oids_are_fixed_and_validation_uses_them() {
 fn direct_payload_validation_checks_known_claims_and_singletons() {
     let mut builder = PkixEvidenceBuilder::new();
     builder
-        .add_claim_by_name("key_identifier".into(), Some(ClaimValue::String("key".into())))
+        .add_claim_by_name("key_identifier", ClaimValue::String("key".into()))
         .unwrap();
     builder
-        .add_claim_by_name("key_extractable".into(), Some(ClaimValue::Bool(true)))
+        .add_claim_by_name("key_extractable", ClaimValue::Bool(true))
         .unwrap();
     let mut payload = builder.to_payload_evidence().unwrap();
     let duplicate = payload.reported_elements[0].claims[1].clone();
@@ -622,10 +621,10 @@ fn custom_claim_aliases_are_rejected_when_they_shadow_known_names() {
 
     let mut builder = PkixEvidenceBuilder::new_with_types(None, Some(&claims));
     builder
-        .add_claim_by_name("key-alias".into(), Some(ClaimValue::String("key".into())))
+        .add_claim_by_name("key-alias", ClaimValue::String("key".into()))
         .unwrap();
     builder
-        .add_claim_by_name("vendor".into(), Some(ClaimValue::String("vendor".into())))
+        .add_claim_by_name("vendor", ClaimValue::String("vendor".into()))
         .unwrap();
 
     let claims = builder
@@ -718,14 +717,14 @@ fn claim_config_replacement_is_collision_checked_before_mutation() {
 #[test]
 fn timestamp_alias_preserves_validation_and_duplicate_rules() {
     let mut invalid = PkixEvidenceBuilder::new();
-    assert_invalid(invalid.add_claim_by_name("iat".into(), Some(ClaimValue::Int(0))), Invalid::InvalidClaimValue);
+    assert_invalid(invalid.add_claim_by_name("iat", ClaimValue::Int(0)), Invalid::InvalidClaimValue);
 
     let mut duplicate = PkixEvidenceBuilder::new();
     duplicate.set_replace_if_dup(false);
     duplicate
-        .add_claim_by_name("timestamp".into(), Some(ClaimValue::Time(0)))
+        .add_claim_by_name("timestamp", ClaimValue::Time(0))
         .unwrap();
-    assert_invalid(duplicate.add_claim_by_name("iat".into(), Some(ClaimValue::Time(1))), Invalid::DuplicateClaim);
+    assert_invalid(duplicate.add_claim_by_name("iat", ClaimValue::Time(1)), Invalid::DuplicateClaim);
 }
 
 #[test]

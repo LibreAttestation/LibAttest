@@ -220,6 +220,18 @@ pub enum ClaimValue {
     Null,
 }
 
+impl From<&str> for ClaimValue {
+    fn from(value: &str) -> Self {
+        Self::String(value.to_string())
+    }
+}
+
+impl From<String> for ClaimValue {
+    fn from(value: String) -> Self {
+        Self::String(value)
+    }
+}
+
 pub struct FormatMetadata<'a> {
     /// The name of the format, to be used programatically.
     pub name: &'a str,

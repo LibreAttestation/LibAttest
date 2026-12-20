@@ -1,23 +1,21 @@
-//! Builds and signs, in code, the Evidence that the CLI makes from
-//! `cli/sample_claims/pkixevidence/single_key_attestation.json`.
+//! Sample code for building and signing a PkixEvidence.
 //!
 //! ```sh
 //! cargo run --example pkixevidence_sample > evidence.pem
 //! attesttool verify --format pkix-evidence --ak-key ak.spki -i evidence.pem --display
 //! ```
-//!
-//! The claims are the same. The timestamp is the time of the run, and the AK is a new one each time, so the
-//! signature and the signer's key ID differ. The AK's public key is written to `ak.spki`, for verification.
 
 use std::error::Error;
 
-use attest::attester::{add_timestamp, ClaimValue};
+use attest::attester::ClaimValue;
 use attest::crypto::ak::AkSigner;
 use attest::formats::pkixevidence::PkixEvidenceBuilder;
 use attest::{Signer, SigningAlg, SigningKey};
 
-/// The `key_spki` claim: the DER `SubjectPublicKeyInfo` of the key being attested, in Base64. This is not the AK.
-const ATTESTED_KEY_SPKI: &str = "\
+/// Since PkixEvidence is a key attestation format intended for HSMs to give evidence about the
+/// cryptographic keys that they hold, we need a key to attest.
+/// This is not the AK.
+const SUBJECT_KEY_SPKI: &str = "\
     MIIFMjALBglghkgBZQMEAxEDggUhAFTL6iOp/sufribIoPNek417aNKZ3jJ28c+7uotQTbD/nnbpdewJ9WOnjXFP10J77AXr3CcH\
     5t8tAeXTCk6TMq6YcFHMxjjjBsY8fW4kb7olRH1nUE/q6U3ziJUMzUlt4fG2EUCi3vsVHxPxyBZrcJJZmwvdJcNytVwvfS7XhF/2\
     p+rql7JOklLKnTmCilxvhOBXEwQe5UaaawlhRXKQefPYS9OnzZtJeEoVoYEiuGARNAPeJ9PTsaKxMo81zXKgT6Jor7+kzJsjokin\
@@ -39,34 +37,38 @@ const ATTESTED_KEY_SPKI: &str = "\
     ";
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let text = |value: &str| ClaimValue::String(value.to_string());
-
-    // 1. The claims. Each goes into the element of its type ("platform", "key" or "transaction"), which is created
-    //    when its first claim is added. This suits one attested key; for several, build each "key" element and add
-    //    it with `add_element`.
-    let claims = [
-        ("hwmodel", text("Simple Attester")),
-        ("key_identifier", text("17")),
-        ("key_spki", text(ATTESTED_KEY_SPKI)),
-        ("nonce", text("I27QLvhykyWuV8iO5W/vHfiip3xjHcs20jwX8VjE/7Y=")), // Base64
-        ("vendor", text("attesttool samples")),
-    ];
+    // Add claims to the builder
     let mut builder = PkixEvidenceBuilder::new();
-    for (name, value) in claims {
-        builder.add_claim_by_name(name.to_string(), Some(value))?;
-    }
-    // Not in the JSON file: like the CLI, record the time of signing.
-    add_timestamp(&mut builder)?;
 
-    // 2. The Attestation Key (AK). A real Attester would load its own, typically with its certificate
-    //    (`AkSigner::from_certificate`). Here it is a new, uncertified key.
+    // Add some Platform claims
+
+    // Claims whose values are UTF8String or other string-like type such as OCTET STRING
+    // can be given a string directly.
+    builder.add_claim_by_name("hwmodel", "Simple Attester")?;
+    builder.add_claim_by_name("vendor", "LibAttest sample code")?;
+    // Claims that are not strings take the matching kind of `ClaimValue`.
+    builder.add_claim_by_name("bootcount", ClaimValue::Int(12))?;
+
+    // Add claims about the subject key.
+    // For this simplified demo we will provide evidence about only one subject key;
+    // to describe more than one subject key you would need to construct a key [`Element`]s and then
+    // add them with [`PkixEvidenceBuilder::add_element`].
+    builder.add_claim_by_name("key_spki", SUBJECT_KEY_SPKI)?;
+    builder.add_claim_by_name("key_identifier", "17")?;
+    builder.add_claim_by_name("key_extractable", ClaimValue::Bool(false))?;
+
+    // Set the Attestation Key (AK). A real Attester would load its own, typically with its certificate
+    //    (`AkSigner::from_certificate`).
+    // For this demo, we'll create a new uncertified key and register it to the builder as a signer.
     let ak = SigningKey::generate(SigningAlg::MlDsa44)?;
     let ak_spki = ak.subject_public_key_info_der()?;
     builder.add_signer(AkSigner::from_spki(ak_spki.clone()).with_key(&ak))?;
 
-    // 3. Sign and encode.
+    // `sign()` will automatically add a timestamp claim with the current time, unless a timestamp
+    // claim has been added manually, or `builder.auto_add_timestamp` is set to false.
+
+    // Sign and encode.
     let evidence = builder.sign()?;
     print!("{}", evidence.to_pem()?);
-    std::fs::write("ak.spki", ak_spki)?;
     Ok(())
 }

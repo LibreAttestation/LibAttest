@@ -93,7 +93,7 @@ use attest::formats::ParsingMode;
 #     allow_duplicates: false,
 #     valuetype: ClaimValueType::Bool,
 # };
-# builder.add_claim_by_config(&custom, Some(attest::attester::ClaimValue::Bool(true)), false)?;
+# builder.add_claim_by_config(&custom, attest::attester::ClaimValue::Bool(true), false)?;
 # builder.add_signer(AkSigner::from_spki(ak.subject_public_key_info_der()?).with_key(&ak))?;
 # let received = builder.sign()?.to_der()?;
 
@@ -139,7 +139,8 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //!
 //! let evidence = PkixEvidence::from_der(&received, None, None)?;
 //! let verified = evidence.verify(&trust, Some(&resolver), None, time).map_err(|failed| format!("{:?}", failed.report))?;
-//! assert_eq!(verified.elements().len(), 1);
+//! // The "key" element, and "transaction", which holds the time that signing added.
+//! assert_eq!(verified.elements().len(), 2);
 //! # Ok(())
 //! # }
 //! ```

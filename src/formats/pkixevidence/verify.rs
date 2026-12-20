@@ -96,7 +96,7 @@ pub struct SignatureReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VerificationReport {
     /// The verification time, in seconds since the Unix epoch.
-    pub time: u64,
+    pub verification_time: u64,
     /// The report on the one `SignerInfo`.
     pub signature: SignatureReport,
     /// Every countersignature on the `SignerInfo`, in order of appearance. They never affect whether the Evidence
@@ -201,7 +201,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         time: u64,
     ) -> Result<PkixEvidence<'reg, Verified>, VerificationFailed<'reg, S>> {
         let report = VerificationReport {
-            time,
+            verification_time: time,
             signature: self.signature_report(trust, resolver, time),
             countersignatures: self.countersignature_reports(ek_trust, time),
             #[cfg(feature = "allow_lenient_parsing")]

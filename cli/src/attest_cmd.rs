@@ -132,7 +132,7 @@ pub fn parse_input(
     }
 }
 
-/// Loads the signer, unless only the to-be-signed data is requested, then chains to the library's [`attester::attest`]. The error
+/// Loads the signer, unless only the to-be-signed data is requested, then chains to the library's [`attester::attest_json_claims`]. The error
 /// is the whole line to print.
 fn attest(
     format: formats::SupportedFormat,
@@ -145,7 +145,7 @@ fn attest(
         AttesterError::Evidence(e) => format!("Error: {e}"),
     };
     if signing.tbs_only {
-        return attester::attest(format, claims, None, pem).map_err(error);
+        return attester::attest_json_claims(format, claims, None, pem).map_err(error);
     }
     let LoadedSigner { key, cert, chain, key_id } = load_signer(signing).map_err(|e| format!("Error: {e}"))?;
     let mut ak_signer = match cert {
@@ -155,7 +155,7 @@ fn attest(
     if let Some(key_id) = key_id {
         ak_signer = ak_signer.with_key_id(key_id);
     }
-    attester::attest(format, claims, Some(ak_signer.with_key(&key)), pem).map_err(error)
+    attester::attest_json_claims(format, claims, Some(ak_signer.with_key(&key)), pem).map_err(error)
 }
 
 /// Writes `data` in `output_encoding`. For `Pem`, `data` already is the PEM text, which ends in a newline.

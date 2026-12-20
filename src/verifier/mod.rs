@@ -74,7 +74,8 @@
 //! let verified = PkixEvidence::from_der(&received, None, None)?
 //!     .verify(&trust, None, None, time)
 //!     .map_err(|failed| format!("{:?}", failed.report))?;
-//! assert_eq!(verified.elements().len(), 1);
+//! // The "key" element, and "transaction", which holds the time that signing added.
+//! assert_eq!(verified.elements().len(), 2);
 //! # Ok(())
 //! # }
 //! ```

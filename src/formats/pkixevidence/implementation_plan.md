@@ -16,7 +16,7 @@ tests are the record of what was built.
 
 ## 0. Status and how to resume
 
-Last updated 2026-12-18. Update this section at the end of every phase, along with anything the phase made untrue.
+Last updated 2026-12-20. Update this section at the end of every phase, along with anything the phase made untrue.
 
 **Start here:** read all of §0, then §7 Phase 8. The maintainer is doing a full manual code review after Phase 6.
 
@@ -32,6 +32,10 @@ Last updated 2026-12-18. Update this section at the end of every phase, along wi
 | 7 Remove the `Attester` and `Verifier` layers | done, awaiting review | "Phase 7: …" |
 | 8 Sample corpus | **next** | |
 | 9 to 12 | not started | |
+
+**Code review progress** (working outside to inside): reviewed so far are the CLI changes, the sample code
+(`docs/sample_code/pkixevidence`) and the `attester` module. **Start the next review session with the `verifier`
+module.**
 
 **What works today.** `pkixevidence` is the only PKIX Evidence format (`SupportedFormat::PkixEvidence`, CLI
 `--format pkix-evidence`): it is sniffed, built, signed, decoded, verified and countersigned through the library and the
@@ -120,7 +124,7 @@ whole build, so the Strict-only run must not include it.
   `countersign()` and the external-signing calls exist only on `Unverified` (decision 14).
 - `impl EvidenceFormat for PkixEvidence<'_, Unverified>`: `encode` is `to_der`, `decode` / `decode_with` read PEM
   or DER (a bare payload in PEM is rejected), `from_json` is an error. `Verified` Evidence has its own `to_json`.
-- `attester::builder_from_json` reads flat or structured claims into a builder, and `attester::add_timestamp` adds
+- `PkixEvidenceBuilder::from_json` reads structured claims into a builder, and `sign()` adds
   the time. The builder takes exactly one `AkSigner` (`crypto::ak`).
 - `VerificationReport` and `CountersignatureReport` are `Serialize`; `asn1::Attribute` serializes as `{oid, values}`.
 - The feature-gated parts are the inline `lenient` module of `pkix_evidence.rs`, and the report's `parsing_mode` and
@@ -419,7 +423,7 @@ pub enum ParsingMode {
 | `formats::decode_as` (moved out of the sniffer) | `decode_as(bytes, format)` | `decode_as_with(bytes, format, parsing_mode)` |
 | `format_sniffer` | — (the module isn't compiled) | `decode_with_sniffer(bytes)`, unchanged; decodes Lenient |
 | CLI (own crate, Phase 0.8) | — | always `ParsingMode::Lenient`; `verify` prints the unrecognized items. No parsing mode option |
-| Generation (`sign()`, `add_external_signature`, `encode()`) | once nothing is pending, the complete Evidence is re-decoded in debug builds (`cfg(debug_assertions)`), with every check of `from_der` except that its elements and claims are in the registries (§3.1). The check sits in the format module, which does the signing. CLI `attest` also decodes its output with `from_der` before writing it, acting as the draft's Presenter check | — |
+| Generation (`sign()`, `add_external_signature`, `encode()`) | once nothing is pending, the complete Evidence is re-decoded in debug builds (`cfg(debug_assertions)`), with every check of `from_der` except that its elements and claims are in the registries (§3.1). The check sits in the format module, which does the signing. | — |
 | CLI `countersign` | decodes its input with `from_der` (Phase 5): out-of-profile input is refused | — |
 | `plainjson`, structured JSON input (`from_json`) | not affected | not affected |
 
@@ -754,7 +758,7 @@ pub mod pkixevidence {
         pub ek_certificates: &'ek [Certificate],   // also intermediates
         pub trust_anchors: &'ek [Certificate],
     }
-    pub struct VerificationReport;     // time, signature: SignatureReport, countersignatures, parsing_mode, ignored
+    pub struct VerificationReport;     // verification_time, signature: SignatureReport, countersignatures, parsing_mode, ignored
     pub struct CountersignatureReport; // status: Option<SignatureStatus> (None: not verified), and what it covers
 }
 ```
@@ -769,7 +773,7 @@ The error types decision 10 calls for.
   |---|---|---|
   | `InvalidEvidence(EvidenceValidationError)` | every rule of the draft that the Evidence breaks, received or being built, in the CMS envelope or the payload, including DER that is corrupt or not canonical. `EvidenceValidationError` (in `errors.rs`, public) has one fieldless variant per rule (the name is the meaning); its `Display` is its `Debug` | reject the Evidence, or fix what is being built |
   | `Unrecognized(UnrecognizedItem)` | what Strict decoding rejects: an element or claim type the registries don't know, or an attribute the profile doesn't list. The item is the one `StrictIgnoreUnrecognized` or `Lenient` would list in `unrecognized()` (and so in the verifier's `ignored`) | register the type, or decode in a less strict mode |
-  | `UnregisteredType(String)` | the builder was given an element or claim type, by name or OID, that its registry doesn't know; the string is what the caller gave. It isn't an `UnrecognizedItem`: a name has no OID, and `add_claim_by_oid` doesn't know the claim's element | skip it, or register it. `attester::builder_from_json` branches on this, to try a dotted name as an OID |
+  | `UnregisteredType(String)` | the builder was given an element or claim type, by name or OID, that its registry doesn't know; the string is what the caller gave. It isn't an `UnrecognizedItem`: a name has no OID, and `add_claim_by_oid` doesn't know the claim's element | skip it, or register it. |
   | `RegistryConflict(String)` | a type added to `KnownElementTypes` or `KnownClaimTypes` with a name another type has | fix the registry |
   | `Incomplete(String)` | `encode()` or `evidence()` while a signer is pending  | attach the missing signatures with `add_external_signature` |
   | `Signer(String)` | a crypto operation on the signer's key or certificate failed (including a key that doesn't match its certificate), an AK with no known CMS digest, or a local `Signer` failed or returned an empty signature | retry or report |

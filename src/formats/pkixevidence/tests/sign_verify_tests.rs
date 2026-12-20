@@ -21,7 +21,10 @@ use attest::{Signer, SigningAlg, SigningKey};
 const JSON: &str = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"k1"}]}"#;
 
 fn builder<'ak>() -> PkixEvidenceBuilder<'static, 'ak> {
-    PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap()
+    let mut builder = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap();
+    // So that what is signed is exactly what was given.
+    builder.auto_add_timestamp = false;
+    builder
 }
 
 fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>, expected: Invalid) {
@@ -184,7 +187,7 @@ fn verified_evidence_gives_the_claims_and_keeps_them_when_reverification_fails()
     let verified = evidence.verify(&trust, Some(&resolver), None, common::TIME).unwrap();
 
     let report = verified.report().clone();
-    assert_eq!(report.time, common::TIME);
+    assert_eq!(report.verification_time, common::TIME);
     assert_eq!(report.signature.status, SignatureStatus::Ok);
     assert_eq!(report.signature.signer.as_deref(), Some("CN=Test Attester"));
     assert_eq!(report.signature.trust_anchor.as_deref(), Some("CN=Test Root CA"));
@@ -399,7 +402,7 @@ fn the_report_says_how_the_evidence_was_decoded() {
     let config = ClaimConfig::new("serial", unknown, element, ClaimValueType::Utf8String, false);
     let (key, certificate) = common::ecdsa_ak();
     let mut builder = builder();
-    builder.add_claim_by_config(&config, Some(ClaimValue::String("SN-1".into())), false).unwrap();
+    builder.add_claim_by_config(&config, ClaimValue::String("SN-1".into()), false).unwrap();
     builder.add_signer(AkSigner::from_certificate(certificate, vec![common::int_ca()]).with_key(&key)).unwrap();
     let der = builder.sign().unwrap().to_der().unwrap();
 
@@ -844,7 +847,7 @@ fn verified_evidence_has_its_report_in_its_json_form() {
     let value = json(verified.to_json().unwrap());
     assert_eq!(value["verified"], true);
     assert_eq!(value["report"]["signature"]["status"], "ok");
-    assert_eq!(value["report"]["time"], common::TIME);
+    assert_eq!(value["report"]["verification_time"], common::TIME);
     assert_eq!(value["PkixEvidence"]["platform"]["vendor"], "Acme");
 }
 
@@ -864,7 +867,7 @@ fn the_json_form_shows_an_unregistered_claim_by_its_oid() {
     };
     let (key, spki) = common::uncertified_ak();
     let mut builder = builder();
-    builder.add_claim_by_config(&claim, Some(attest::attester::ClaimValue::Bool(true)), false).unwrap();
+    builder.add_claim_by_config(&claim, attest::attester::ClaimValue::Bool(true), false).unwrap();
     builder.add_signer(AkSigner::from_spki(spki).with_key(&key)).unwrap();
     let value = json(EvidenceFormat::to_json(&builder.sign().unwrap()).unwrap());
 

@@ -102,7 +102,7 @@ test_tampered_evidence_fails_verification() {
     evidence_for "$TMP/ca" "$SAMPLE_CLAIMS/simple_platform_attestation.json" "$TMP/e.der"
     local off
     off=$(offset_of "$TMP/e.der" "$(sed -n 's/.*"hwmodel": *"\([^"]*\)".*/\1/p' \
-        "$SAMPLE_CLAIMS/simple_platform_attestation.json" | head -n 1)")
+        "$SAMPLE_CLAIMS/simple_platform_attestation.json" | head -n 1 | base64 -d)")
     [ -n "$off" ] || fail "could not find the hwmodel claim in the Evidence"
     flip_byte "$TMP/e.der" "$off"
     expect_exit 1 "tampered Evidence must not verify" \

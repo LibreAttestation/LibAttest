@@ -18,16 +18,9 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # `sample_hwmodel CLAIMS_FILE` prints the hwmodel of a sample claims file as it appears in the Evidence
-# attested from it. hwmodel is a bytes claim: a flat sample gives it as text, which is used as the
-# bytes, and a structured sample (one with a top-level "platform") gives it as base64.
+# attested from it. hwmodel is a bytes claim, which the file gives as base64.
 sample_hwmodel() {
-    local value
-    value=$(sed -n 's/.*"hwmodel": *"\([^"]*\)".*/\1/p' "$1" | head -n 1)
-    if grep -q '"platform"' "$1"; then
-        printf '%s' "$value" | base64 -d
-    else
-        printf '%s' "$value"
-    fi
+    sed -n 's/.*"hwmodel": *"\([^"]*\)".*/\1/p' "$1" | head -n 1 | base64 -d
 }
 
 # `verify_sample_round_trip CA_DIR CLAIMS_FILE` attests CLAIMS_FILE and verifies the result.

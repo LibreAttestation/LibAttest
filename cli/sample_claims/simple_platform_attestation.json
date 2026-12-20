@@ -1,7 +1,9 @@
 {
-  "claims": {
-    "hwmodel": "Simple Attester",
-    "vendor": "attesttool samples",
+  "platform": {
+    "hwmodel": "U2ltcGxlIEF0dGVzdGVy",
+    "vendor": "attesttool samples"
+  },
+  "transaction": {
     "nonce": "zTa8ZVZ4dtRMnfFJZHeH2TgMYW2CwLVyDY/p3RQPFdY="
   }
 }

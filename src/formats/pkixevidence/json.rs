@@ -17,7 +17,7 @@
 //!
 //! Binary claims are base64; time claims are integer Unix seconds or RFC 3339 strings; the
 //! `key_purpose` claim is a list of key capability names (such as `"sign"`) or dotted OIDs.
-//! Every element is optional, and `key` may repeat. Unlike the flat generic form, this form is
+//! Every element is optional, and `key` may repeat. The form is
 //! strict: unknown fields, unknown claim names and unsupported value types are errors.
 
 use crate::codecs;

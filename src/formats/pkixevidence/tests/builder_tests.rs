@@ -41,7 +41,7 @@ fn signing_fixtures(dn: &str) -> (SigningKey, Certificate) {
 /// A builder with one claim and no signer.
 fn base_builder<'k>() -> PkixEvidenceBuilder<'static, 'k> {
     let mut pkix = PkixEvidenceBuilder::new();
-    pkix.add_claim_by_name("key_identifier".to_string(), Some(ClaimValue::String("k".to_string())))
+    pkix.add_claim_by_name("key_identifier".to_string(), ClaimValue::String("k".to_string()))
         .unwrap();
     pkix
 }
@@ -60,7 +60,7 @@ fn payload_der(builder: &PkixEvidenceBuilder<'_, '_>) -> Vec<u8> {
 #[test]
 fn test_add_claim_by_name() {
     let mut pkix = PkixEvidenceBuilder::new();
-    let res = pkix.add_claim_by_name("key_identifier".to_string(), Some(ClaimValue::String("test-key".to_string())));
+    let res = pkix.add_claim_by_name("key_identifier".to_string(), ClaimValue::String("test-key".to_string()));
     assert!(res.is_ok());
     assert_eq!(pkix.elements().len(), 1);
     assert_eq!(pkix.elements()[0].claims().len(), 1);
@@ -69,9 +69,9 @@ fn test_add_claim_by_name() {
 #[test]
 fn test_reject_duplicate_claim() {
     let mut pkix = PkixEvidenceBuilder::new();
-    let res1 = pkix.add_claim_by_name("key_extractable".to_string(), Some(ClaimValue::Bool(false)));
+    let res1 = pkix.add_claim_by_name("key_extractable".to_string(), ClaimValue::Bool(false));
     assert!(res1.is_ok());
-    let res2 = pkix.add_claim_by_name("key_extractable".to_string(), Some(ClaimValue::Bool(true)));
+    let res2 = pkix.add_claim_by_name("key_extractable".to_string(), ClaimValue::Bool(true));
     assert_invalid(res2, Invalid::DuplicateClaim);
     assert_eq!(pkix.elements().len(), 1);
     assert_eq!(pkix.elements()[0].claims().len(), 1);
@@ -80,22 +80,22 @@ fn test_reject_duplicate_claim() {
 #[test]
 fn test_add_claim_unknown_name() {
     let mut pkix = PkixEvidenceBuilder::new();
-    let res = pkix.add_claim_by_name("nonexistent_claim".to_string(), None);
+    let res = pkix.add_claim_by_name("nonexistent_claim".to_string(), ClaimValue::Null);
     assert_unknown(res, "claim \"nonexistent_claim\"");
 }
 
 #[test]
 fn test_add_claim_various_claim_values() {
     let mut pkix = PkixEvidenceBuilder::new();
-    assert!(pkix.add_claim_by_name("key_extractable".to_string(), Some(ClaimValue::Bool(false))).is_ok());
-    assert!(pkix.add_claim_by_name("key_expiry".to_string(), Some(ClaimValue::Time(1700000000))).is_ok());
-    assert!(pkix.add_claim_by_name("key_device_bound".to_string(), Some(ClaimValue::Bool(true))).is_ok());
+    assert!(pkix.add_claim_by_name("key_extractable".to_string(), ClaimValue::Bool(false)).is_ok());
+    assert!(pkix.add_claim_by_name("key_expiry".to_string(), ClaimValue::Time(1700000000)).is_ok());
+    assert!(pkix.add_claim_by_name("key_device_bound".to_string(), ClaimValue::Bool(true)).is_ok());
 }
 
 #[test]
 fn test_add_claim_by_oid() {
     let mut pkix = PkixEvidenceBuilder::new();
-    let res = pkix.add_claim_by_oid(&oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, Some(ClaimValue::String("my-key".to_string())));
+    let res = pkix.add_claim_by_oid(&oids::ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, ClaimValue::String("my-key".to_string()));
     assert!(res.is_ok());
     assert_eq!(pkix.elements().len(), 1);
     assert_eq!(pkix.elements()[0].claims().len(), 1);
@@ -292,7 +292,7 @@ fn test_add_signer_does_not_change_the_payload() {
 
     let mut by_name = PkixEvidenceBuilder::new();
     let spki = ClaimValue::Bytes(spki_of(&key));
-    assert_unknown(by_name.add_claim_by_name("ak-spki".to_string(), Some(spki)), "claim \"ak-spki\"");
+    assert_unknown(by_name.add_claim_by_name("ak-spki".to_string(), spki), "claim \"ak-spki\"");
 }
 
 fn oid(arcs: &[u32]) -> ObjectIdentifier {

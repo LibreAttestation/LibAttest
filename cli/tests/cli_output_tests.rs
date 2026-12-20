@@ -23,7 +23,7 @@ fn run_pkix(args: &[&str]) -> Output {
         .stdin
         .take()
         .expect("stdin should be piped")
-        .write_all(b"{\"claims\":{\"hwmodel\":\"test\"}}\n");
+        .write_all(b"{\"platform\":{\"hwmodel\":\"dGVzdA==\"}}\n");
     if let Err(error) = written {
         assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "input should be written: {error}");
     }
@@ -127,7 +127,7 @@ fn pkix_without_tbs_only_requires_a_signing_key() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(b"{\"claims\":{\"hwmodel\":\"test\"}}\n").unwrap();
+    child.stdin.take().unwrap().write_all(b"{\"platform\":{\"hwmodel\":\"dGVzdA==\"}}\n").unwrap();
     let output = child.wait_with_output().unwrap();
     std::fs::remove_dir_all(&dir).ok();
     assert!(!output.status.success());
@@ -138,7 +138,7 @@ fn pkix_without_tbs_only_requires_a_signing_key() {
 fn sample_without_key_identifier() -> String {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/sample_claims/pkixevidence/single_key_attestation.json");
     let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    json["claims"].as_object_mut().unwrap().remove("key_identifier").expect("sample has key_identifier");
+    json["key"][0].as_object_mut().unwrap().remove("key_identifier").expect("sample has key_identifier");
     json.to_string()
 }
 
@@ -208,7 +208,7 @@ fn tool(dir: &std::path::Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-const CLAIMS: &[u8] = br#"{"claims":{"hwmodel":"Test HSM"}}"#;
+const CLAIMS: &[u8] = br#"{"platform":{"hwmodel":"VGVzdCBIU00="}}"#;
 
 fn sign_claims(dir: &std::path::Path, extra: &[&str]) -> Output {
     let mut args = vec!["attest", "--format", "pkix-evidence"];
@@ -255,7 +255,7 @@ fn verify_reads_stdin_and_outputs_json() {
     assert!(json.status.success(), "{}", String::from_utf8_lossy(&json.stderr));
     let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(report["signature"]["status"], "ok");
-    assert!(report["time"].is_u64());
+    assert!(report["verification_time"].is_u64());
     // The report is printed for Evidence that fails, too.
     let failed = tool_with_stdin(&dir, &["verify"], &signed);
     assert_eq!(failed.status.code(), Some(1));
@@ -490,7 +490,7 @@ fn structured_json_requires_key_identifier() {
 
 #[test]
 fn invalid_json_reports_parse_error_without_panic() {
-    let output = run_with_input(&["attest", "--format", "pkix-evidence", "--tbs-only", "-b"], b"{\"claims\":{\"x\":");
+    let output = run_with_input(&["attest", "--format", "pkix-evidence", "--tbs-only", "-b"], b"{\"platform\":{\"x\":");
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Error parsing input JSON"), "stderr: {stderr}");
@@ -769,7 +769,7 @@ fn pkix_verify_prints_unrecognized_items() {
         allow_duplicates: false,
         valuetype: ClaimValueType::Bool,
     };
-    builder.add_claim_by_config(&custom, Some(attest::attester::ClaimValue::Bool(true)), false).unwrap();
+    builder.add_claim_by_config(&custom, attest::attester::ClaimValue::Bool(true), false).unwrap();
     builder
         .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key))
         .unwrap();

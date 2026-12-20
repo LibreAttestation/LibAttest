@@ -1,4 +1,6 @@
 use crate::codecs;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use chrono::Datelike;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, SetOf, Utf8String};
 use rasn_pkix::{AlgorithmIdentifier, SubjectPublicKeyInfo};
@@ -7,7 +9,9 @@ use crate::formats::{FormatError, FormatMetadata};
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::ParsingMode;
 use crate::formats;
-use crate::formats::pkixevidence::known_claims::{ClaimConfig, KnownClaimTypes, BUILTIN_CLAIM_TYPES};
+use crate::formats::pkixevidence::known_claims::{
+    ClaimConfig, KnownClaimTypes, BUILTIN_CLAIM_TYPES, CLAIM_TRANSACTION_TIMESTAMP,
+};
 use crate::formats::pkixevidence::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
 use crate::formats::pkixevidence::{PkixEvidenceError, asn1, validate_claim_der, oids};
 use crate::formats::pkixevidence::EvidenceValidationError as Invalid;
@@ -79,6 +83,13 @@ pub struct PkixEvidenceBuilder<'reg, 'ak> {
     /// true: the original Claim is replaced with the new Claim.
     /// Defaults to false.
     pub replace_if_dup: bool,
+
+    /// When creating the signed evidence, should a timestamp be auto-added if no timestamp claim
+    /// was provided during building?
+    /// Defaults to true. Set to false to obtain evidence without a timestamp.
+    /// Encoding the builder's unsigned payload never adds one.
+    // TODO: This will need to be feature-gated in a no_std build.
+    pub auto_add_timestamp: bool,
 }
 
 impl<'ak> PkixEvidenceBuilder<'static, 'ak> {
@@ -105,6 +116,7 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
             known_claim_types: if let Some(known_claim_types) = known_claim_types {
                 known_claim_types } else { &BUILTIN_CLAIM_TYPES },
             replace_if_dup: false,
+            auto_add_timestamp: true,
         }
     }
 
@@ -205,20 +217,26 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// in this instance, or else creates a new element.
     ///
     /// For more complex control over assigning claims to elements, manually construct the Element and then
-    /// add it with PkixEvidence.add_element().
+    /// add it with [`PkixEvidenceBuilder::add_element`].
+    ///
+    /// `value` is a string (`&str` or `String`) or any [`ClaimValue`]. A claim type that takes no value (a flag)
+    /// ignores whatever is given; for code clarity it is recommended to pass [`ClaimValue::Null`], as in:
+    /// ```ignore
+    /// builder.add_claim_by_name(name, ClaimValue::Null)?;
+    /// ```
     pub fn add_claim_by_name(
         &mut self,
-        claim_name: String,
-        value: Option<ClaimValue>,
+        claim_name: impl AsRef<str>,
+        value: impl Into<ClaimValue>,
     ) -> Result<(), PkixEvidenceError> {
-        match self.known_claim_types.get_by_name(claim_name.as_str()) {
+        let claim_name = claim_name.as_ref();
+        match self.known_claim_types.get_by_name(claim_name) {
             Some(claim_config) => self.add_claim_by_config(&claim_config, value, self.replace_if_dup),
             None => Err(PkixEvidenceError::UnregisteredType(format!("claim \"{claim_name}\""))),
         }
     }
 
-    /// A simple method for adding Claims based on the String name of the claim;
-    /// the proper OID value will be looked up in internal mapping tables.
+    /// Adds a claim of the type with this OID.
     ///
     /// Uses this object's list of known claim types and known element types.
     ///
@@ -227,11 +245,14 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// in this instance, or else creates a new element.
     ///
     /// For more complex control over assigning claims to elements, manually construct the Element and then
-    /// add it with PkixEvidence.add_element().
+    /// add it with [`PkixEvidenceBuilder::add_element`].
+    ///
+    /// `value` is a string (`&str` or `String`) or any [`ClaimValue`]. A claim type that takes no value (a flag)
+    /// ignores whatever is given: pass [`ClaimValue::Null`].
     pub fn add_claim_by_oid(
         &mut self,
         oid: &ObjectIdentifier,
-        value: Option<ClaimValue>,
+        value: impl Into<ClaimValue>,
     ) -> Result<(), PkixEvidenceError> {
         match self.known_claim_types.get_by_oid(oid) {
             Some(claim_config) => self.add_claim_by_config(&claim_config, value, self.replace_if_dup),
@@ -249,11 +270,11 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// in this instance, or else creates a new element.
     ///
     /// For more complex control over assigning claims to elements, manually construct the Element and then
-    /// add it with PkixEvidence.add_element().
+    /// add it with [`PkixEvidenceBuilder::add_element`].
     pub fn add_claim_by_config(
         &mut self,
         claim_config: &ClaimConfig,
-        value: Option<ClaimValue>,
+        value: impl Into<ClaimValue>,
         replace_if_dup: bool,
     ) -> Result<(), PkixEvidenceError> {
         let element_config =
@@ -261,13 +282,13 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
                 Some(config) => config,
                 None => return Err(PkixEvidenceError::UnregisteredType(format!("element {}", claim_config.element_type))),
             };
-        let claim = make_claim(claim_config, value)?;
+        let claim = make_claim(claim_config, value.into())?;
 
         match self.elements.iter_mut().find(|e| e.oid == element_config.oid) {
-            Some(element) => element.add_claim(claim, replace_if_dup)?,
+            Some(element) => element.add_claim_with_config(claim, Some(claim_config), replace_if_dup)?,
             None => {
                 let mut element_to_add = Element::new(element_config.oid.clone(), self.known_claim_types);
-                element_to_add.add_claim(claim, replace_if_dup)?;
+                element_to_add.add_claim_with_config(claim, Some(claim_config), replace_if_dup)?;
                 self.add_element(element_to_add)?;
             }
         }
@@ -292,13 +313,39 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
             if claim_config.element_type != element_config.oid {
                 return Err(Invalid::ClaimElementMismatch.into());
             }
-            let claim = make_claim(&claim_config, Some(value))?;
+            let claim = make_claim(&claim_config, value)?;
             element.add_claim(claim, self.replace_if_dup)?;
         }
 
         self.add_element(element)?;
 
         Ok(())
+    }
+
+    /// Adds a `transaction.timestamp` claim holding the current time. If there is one already, it is replaced when
+    /// `replace_existing` is true and kept otherwise. This doesn't depend on [`Self::auto_add_timestamp`] or
+    /// [`Self::replace_if_dup`].
+    ///
+    /// [`Self::sign`] does this by itself. Call it to give an unsigned, to-be-signed payload the time.
+    // TODO: The use of SystemTime will require this to be feature-gated when we add a no_std build.
+    pub fn add_timestamp(&mut self, replace_existing: bool) -> Result<(), PkixEvidenceError> {
+        let timestamp_oid = &oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP;
+        if !replace_existing && self.has_claim(timestamp_oid) {
+            return Ok(());
+        }
+        // A clock before 1970 is read as 1970.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |duration| duration.as_secs());
+        // Not looked up in the registries: a caller's own need not hold the built-in types.
+        let claim = make_claim(&CLAIM_TRANSACTION_TIMESTAMP, ClaimValue::Time(now))?;
+        let transaction_element_type = &CLAIM_TRANSACTION_TIMESTAMP.element_type;
+        match self.elements.iter_mut().find(|element| element.oid == *transaction_element_type) {
+            Some(element) => element.add_claim_with_config(claim, Some(&CLAIM_TRANSACTION_TIMESTAMP), replace_existing),
+            None => {
+                let mut element = Element::new(transaction_element_type.clone(), self.known_claim_types);
+                element.add_claim_with_config(claim, Some(&CLAIM_TRANSACTION_TIMESTAMP), replace_existing)?;
+                self.add_element(element)
+            }
+        }
     }
 
     /// Build the payload structure.
@@ -388,8 +435,14 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// Elements and claims that are not in the registries, such as ones added with
     /// [`PkixEvidenceBuilder::add_claim_by_config`], are signed like any other.
     ///
+    /// Unless [`auto_add_timestamp`](Self::auto_add_timestamp) is false, the current time is added as the
+    /// `transaction.timestamp` claim, if there is no such claim yet.
+    ///
     /// With no signer registered this is [`Invalid::SignerInfoCount`].
-    pub fn sign(self) -> Result<PkixEvidence<'reg, Unverified>, PkixEvidenceError> {
+    pub fn sign(mut self) -> Result<PkixEvidence<'reg, Unverified>, PkixEvidenceError> {
+        if self.auto_add_timestamp {
+            self.add_timestamp(false)?;
+        }
         let Some(AkSigner { ak, key_id, priv_key }) = &self.signer else {
             return Err(Invalid::SignerInfoCount.into());
         };
@@ -930,7 +983,25 @@ impl<'reg> Element<'reg> {
     }
 
     /// Validate a claim against the owning PkixEvidenceBuilder's known claim configs and insert it.
+    ///
+    /// If the element already has a claim of this type:
+    ///
+    /// | the registry says the type | `replace_if_dup` true | `replace_if_dup` false |
+    /// |---|---|---|
+    /// | may repeat | appends | appends |
+    /// | may not repeat | replaces | [`Invalid::DuplicateClaim`] |
+    /// | nothing (it is not registered) | replaces | appends |
     pub fn add_claim(&mut self, claim: ReportedClaim, replace_if_dup: bool) -> Result<(), PkixEvidenceError> {
+        self.add_claim_with_config(claim, None, replace_if_dup)
+    }
+
+    /// [`Self::add_claim`], where `config`, if given, says whether the type may repeat, in place of the registry.
+    fn add_claim_with_config(
+        &mut self,
+        claim: ReportedClaim,
+        config: Option<&ClaimConfig>,
+        replace_if_dup: bool,
+    ) -> Result<(), PkixEvidenceError> {
         if !valid_oid_arcs(self.oid.as_ref()) || !valid_oid_arcs(claim.claim_type.as_ref()) {
             return Err(Invalid::InvalidObjectIdentifier.into());
         }
@@ -946,13 +1017,13 @@ impl<'reg> Element<'reg> {
             return Err(Invalid::InvalidClaimValue.into());
         }
 
-        if !claim_config.as_ref().map_or(true, |config| config.allow_duplicates) {
-            if let Some(index) = self.claims.iter().position(|existing| existing.claim_type == claim.claim_type) {
-                if replace_if_dup {
-                    self.claims.remove(index);
-                } else {
-                    return Err(Invalid::DuplicateClaim.into());
-                }
+        let may_repeat = config.or(claim_config.as_ref()).map(|config| config.allow_duplicates);
+        if may_repeat != Some(true) {
+            let is_dup = |existing: &ReportedClaim| existing.claim_type == claim.claim_type;
+            if replace_if_dup {
+                self.claims.retain(|existing| !is_dup(existing));
+            } else if may_repeat == Some(false) && self.claims.iter().any(is_dup) {
+                return Err(Invalid::DuplicateClaim.into());
             }
         }
 
@@ -1034,14 +1105,16 @@ fn no_pending_signer() -> PkixEvidenceError {
 
 fn make_claim(
     claim_config: &ClaimConfig,
-    value: Option<ClaimValue>,
+    value: ClaimValue,
 ) -> Result<ReportedClaim, PkixEvidenceError> {
     let value = if claim_config.valuetype == ClaimValueType::Null {
         // If this claim doesn't take a value, then ignore one, even if it was provided.
         ClaimValue::Null
-    } else {
+    } else if value == ClaimValue::Null {
         // Otherwise the claim is supposed to have a value, and this is an error.
-        value.ok_or(PkixEvidenceError::from(Invalid::MissingClaimValue))?
+        return Err(Invalid::MissingClaimValue.into());
+    } else {
+        value
     };
     let value = match value {
         ClaimValue::String(b64) if claim_config.oid == *oids::ID_EVIDENCE_CLAIM_TRANSACTION_NONCE => {

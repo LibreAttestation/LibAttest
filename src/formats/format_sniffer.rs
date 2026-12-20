@@ -6,7 +6,7 @@
 
 use crate::formats::{AttestationData, EvidenceFormat, ParsingMode};
 use crate::formats::plainjson::PlainJsonBlob;
-use crate::formats::pkixattest::{PkixEvidence, PkixEvidenceBuilder};
+use crate::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
 
 /// Tries every supported format in [`AttestationData`], returning the first one that decodes successfully,
 /// or None if none do.

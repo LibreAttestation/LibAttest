@@ -9,7 +9,7 @@
 use rasn::prelude::{ObjectIdentifier, Oid};
 use std::sync::LazyLock;
 
-use crate::formats::pkixattest::{EvidenceValidationError, PkixAttestError};
+use crate::formats::pkixevidence::{EvidenceValidationError, PkixEvidenceError};
 
 /// Provisional, non-interoperable placeholder for draft-08's unassigned `id-kp-attestationKey`
 /// (`TBDMOD2` in sections 7-8). This private-enterprise arc is not an IANA assignment.
@@ -453,24 +453,24 @@ pub fn key_capability_name(oid: &ObjectIdentifier) -> Option<&'static str> {
 
 /// Parses one value of the `key_purpose` claim: a capability name (see [`key_capability_by_name`])
 /// or, for a capability the draft does not define, a dotted OID.
-pub(crate) fn parse_key_purpose(value: &str) -> Result<ObjectIdentifier, PkixAttestError> {
+pub(crate) fn parse_key_purpose(value: &str) -> Result<ObjectIdentifier, PkixEvidenceError> {
     match key_capability_by_name(value) {
         Some(capability) => Ok(capability.oid.clone()),
         None => parse_oid(value),
     }
 }
 
-pub(crate) fn parse_oid(value: &str) -> Result<ObjectIdentifier, PkixAttestError> {
+pub(crate) fn parse_oid(value: &str) -> Result<ObjectIdentifier, PkixEvidenceError> {
     let arcs = value
         .split('.')
-        .map(|arc| arc.parse::<u32>().map_err(|_| PkixAttestError::from(EvidenceValidationError::InvalidClaimValue)))
+        .map(|arc| arc.parse::<u32>().map_err(|_| PkixEvidenceError::from(EvidenceValidationError::InvalidClaimValue)))
         .collect::<Result<Vec<_>, _>>()?;
     if !valid_oid_arcs(&arcs) {
-        return Err(PkixAttestError::from(EvidenceValidationError::InvalidClaimValue));
+        return Err(PkixEvidenceError::from(EvidenceValidationError::InvalidClaimValue));
     }
     Oid::new(&arcs)
         .map(|oid| oid.to_owned())
-        .ok_or(PkixAttestError::from(EvidenceValidationError::InvalidClaimValue))
+        .ok_or(PkixEvidenceError::from(EvidenceValidationError::InvalidClaimValue))
 }
 
 pub(crate) fn valid_oid_arcs(arcs: &[u32]) -> bool {

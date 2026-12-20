@@ -1,6 +1,6 @@
 # Test fixtures
 
-A small test-only PKI for the `pkixattest` tests. The files are checked in so that no test generates keys or
+A small test-only PKI for the `pkixevidence` tests. The files are checked in so that no test generates keys or
 certificates. **Regenerating them is a deliberate act.** The private keys are for tests only.
 
 ```

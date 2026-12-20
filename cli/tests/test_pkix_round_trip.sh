@@ -114,7 +114,7 @@ test_round_trip_through_a_pipe() {
 
 # verify detects hex and Base64 input itself; the -x / -b flags belong to attest only.
 test_round_trip_hex_and_base64() {
-    local enc claims="$SAMPLE_CLAIMS/pkixattest/multi_key_attestation.json"
+    local enc claims="$SAMPLE_CLAIMS/pkixevidence/multi_key_attestation.json"
     make_test_ca "$TMP/ca"
     for enc in -x -b; do
         attest_sample "$TMP/ca" "$claims" "$enc" >"$TMP/evidence$enc"
@@ -137,7 +137,7 @@ test_exit_codes_and_a_report_on_stdout() {
     local rc=0
     make_test_ca "$TMP/ca"
     make_test_ca "$TMP/other"
-    attest_sample "$TMP/ca" "$SAMPLE_CLAIMS/pkixattest/single_key_attestation.json" >"$TMP/evidence.der"
+    attest_sample "$TMP/ca" "$SAMPLE_CLAIMS/pkixevidence/single_key_attestation.json" >"$TMP/evidence.der"
 
     "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/evidence.der" >"$TMP/ok.out" \
         || fail "trusted Evidence must exit 0"
@@ -171,7 +171,7 @@ test_tampered_signature_does_not_verify() {
     local size
     make_test_ca "$TMP/ca" --sig-alg p256
     # Without intermediates, the Evidence ends in the signature value.
-    "$ATTESTTOOL" attest --format pkix-attest --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
+    "$ATTESTTOOL" attest --format pkix-evidence --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
         --ak-key "$TMP/ca/ak.priv" --ak-cert-file "$TMP/ca/ak.crt" >"$TMP/evidence.der"
     expect_exit 0 "untampered Evidence verifies" \
         "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/evidence.der"
@@ -229,7 +229,7 @@ test_verification_time_outside_validity_fails() {
 attest_uncertified() {
     local dir=$1 out=$2
     shift 2
-    "$ATTESTTOOL" attest --format pkix-attest --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
+    "$ATTESTTOOL" attest --format pkix-evidence --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
         --ak-key "$dir/ak.priv" --sig-alg mldsa44 "$@" >"$out" 2>"$LAST_STDERR" \
         || fail "attesting without a certificate failed: $(cat "$LAST_STDERR")"
 }
@@ -347,7 +347,7 @@ test_malformed_evidence_is_an_input_error() {
     expect_exit 2 "trailing data after the Evidence is an input error" \
         "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/trailing.der"
 
-    "$ATTESTTOOL" attest --format pkix-attest --tbs-only --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
+    "$ATTESTTOOL" attest --format pkix-evidence --tbs-only --in-file "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
         >"$TMP/tbs.der"
     expect_exit 2 "an unsigned payload is not Evidence" \
         "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/tbs.der"

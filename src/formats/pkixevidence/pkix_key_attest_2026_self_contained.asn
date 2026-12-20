@@ -1,4 +1,4 @@
--- Self-contained reference ASN.1 for the model that LibAttest's `pkixattest` implements.
+-- Self-contained reference ASN.1 for the model that LibAttest's `pkixevidence` implements.
 --
 -- Validated with Glint, commit 3bec5f27c5e9dfca5a4c474c2cffed8de143b92b (github.com/turbolight-solutions/glint), with the
 -- commands `glint-asn1 parse <this file>` and `glint-asn1 check <this file>` plus the flag deny-warnings.

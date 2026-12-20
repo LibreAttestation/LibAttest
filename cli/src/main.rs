@@ -46,7 +46,7 @@ enum AvailableSims {
 #[derive(ValueEnum, Clone, Debug)]
 enum SupportedFormat {
     PlainJSON,
-    PkixAttest,
+    PkixEvidence,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -62,7 +62,7 @@ fn map_format(format: &Option<SupportedFormat>) -> Option<formats::SupportedForm
     match format {
         None => None,
         Some(SupportedFormat::PlainJSON) => Some(formats::SupportedFormat::PlainJSON),
-        Some(SupportedFormat::PkixAttest) => Some(formats::SupportedFormat::PkixAttest),
+        Some(SupportedFormat::PkixEvidence) => Some(formats::SupportedFormat::PkixEvidence),
     }
 }
 
@@ -148,7 +148,7 @@ enum Subcommands {
         base64: bool,
 
         #[arg(short = 'p', long, conflicts_with_all = ["hex", "base64", "tbs_only"])]
-        /// Write the signed Evidence as PEM: one block labelled EVIDENCE. Only signed pkix-attest
+        /// Write the signed Evidence as PEM: one block labelled EVIDENCE. Only signed pkix-evidence
         /// Evidence has a PEM form, so this is an error with plain JSON.
         pem: bool,
 
@@ -229,7 +229,7 @@ enum Subcommands {
     },
 
     /// Perform Endorser actions: add a countersignature, made with an Endorsement Key (EK), to signed
-    /// pkix-attest Evidence, and write the result to stdout. Countersignatures already there are kept.
+    /// pkix-evidence Evidence, and write the result to stdout. Countersignatures already there are kept.
     /// The input is decoded Strict. Nothing is verified: an Endorser that should only endorse valid Evidence
     /// runs `verify` first.
     #[command(group(clap::ArgGroup::new("ek_alg").args(["ek_cert_file", "sig_alg"]).required(true)))]
@@ -311,7 +311,7 @@ enum AttestCommands {
         ca_dn: String,
 
         #[arg(short, long)]
-        /// Select the AK certificate profile of this evidence format: pkix-attest adds the KU/EKU extensions of
+        /// Select the AK certificate profile of this evidence format: pkix-evidence adds the KU/EKU extensions of
         /// an attestation key, and plain-json requires none. May be repeated.
         format: Vec<SupportedFormat>,
 

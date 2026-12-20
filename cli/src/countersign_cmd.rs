@@ -1,9 +1,9 @@
-//! `attesttool countersign`: an Endorser's countersignature on pkix-attest Evidence.
+//! `attesttool countersign`: an Endorser's countersignature on pkix-evidence Evidence.
 
 use std::fs;
 
 use attest::crypto::x509::{parse_certificates, Certificate};
-use attest::formats::pkixattest::{Attribute, PkixEvidence};
+use attest::formats::pkixevidence::{Attribute, PkixEvidence};
 use attest::formats::{EvidenceFormat, SupportedFormat};
 use rasn::prelude::{Any, ObjectIdentifier, SetOf};
 
@@ -42,7 +42,7 @@ pub(super) fn run(options: &Options<'_>) -> Result<(), String> {
     });
     // Strict, so that what is written is not something LibAttest rejects.
     let mut evidence = PkixEvidence::decode(&input)
-        .map_err(|error| format!("the input is not valid {:?} evidence: {error}", SupportedFormat::PkixAttest))?;
+        .map_err(|error| format!("the input is not valid {:?} evidence: {error}", SupportedFormat::PkixEvidence))?;
 
     let certificate = match options.ek_cert_file {
         Some(path) => {
@@ -76,7 +76,7 @@ pub(super) fn run(options: &Options<'_>) -> Result<(), String> {
         _ => evidence.to_der(),
     }
     .map_err(|error| error.to_string())?;
-    output(data, &SupportedFormat::PkixAttest, output_encoding);
+    output(data, &SupportedFormat::PkixEvidence, output_encoding);
     Ok(())
 }
 

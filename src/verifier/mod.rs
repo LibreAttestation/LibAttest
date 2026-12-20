@@ -45,21 +45,21 @@
 //! ~~~
 //!
 //! The module doesn't wrap the formats. A Verifier decodes the Evidence with the format's own type, for PKIX
-//! Evidence [`PkixEvidence`](crate::formats::pkixattest::PkixEvidence) (see [`crate::formats::pkixattest`]), and
-//! verifies it with [`PkixEvidence::verify`](crate::formats::pkixattest::PkixEvidence::verify), which checks
+//! Evidence [`PkixEvidence`](crate::formats::pkixevidence::PkixEvidence) (see [`crate::formats::pkixevidence`]), and
+//! verifies it with [`PkixEvidence::verify`](crate::formats::pkixevidence::PkixEvidence::verify), which checks
 //! signatures, signer identity, AK certificate key usage and EKU, and certification paths. It does not evaluate
 //! nonces or appraise claims, and does not check revocation (CRL or OCSP). What is here are utilities for building
 //! the trust that verification takes: [`pinned_key`] and [`add_distinct`].
 //!
-//! The `id-kp-attestationKey` EKU is still a placeholder OID (see [`crate::formats::pkixattest`]), which limits
+//! The `id-kp-attestationKey` EKU is still a placeholder OID (see [`crate::formats::pkixevidence`]), which limits
 //! interoperability until the draft assigns it.
 //!
 //! ```
 //! use attest::crypto::x509::TrustedKeysAndCerts;
-//! use attest::formats::pkixattest::PkixEvidence;
+//! use attest::formats::pkixevidence::PkixEvidence;
 //! use attest::verifier::pinned_key;
 //! # use attest::crypto::ak::AkSigner;
-//! # use attest::formats::pkixattest::PkixEvidenceBuilder;
+//! # use attest::formats::pkixevidence::PkixEvidenceBuilder;
 //! # use attest::{Signer, SigningAlg, SigningKey};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
@@ -88,7 +88,7 @@ pub use crate::formats::ParsingMode;
 
 /// Parses a bare public key to pin (DER `SubjectPublicKeyInfo` or PEM `PUBLIC KEY`; certificates are rejected), for
 /// [`TrustedKeysAndCerts::ak_keys`](crate::crypto::x509::TrustedKeysAndCerts) or
-/// [`EkTrust::ek_keys`](crate::formats::pkixattest::EkTrust::ek_keys).
+/// [`EkTrust::ek_keys`](crate::formats::pkixevidence::EkTrust::ek_keys).
 pub fn pinned_key(key: &[u8]) -> Result<SubjectPublicKey, CryptoError> {
     let spki_der = public_key_spki_der(key)?;
     let public_key = PublicKey::from_spki_der(&spki_der)?;

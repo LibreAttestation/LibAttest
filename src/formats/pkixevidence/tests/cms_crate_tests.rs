@@ -10,7 +10,7 @@ use attest::crypto::ak::AkSigner;
 use attest::codecs;
 use attest::crypto::key_resolver::PinnedKeyResolver;
 use attest::crypto::x509::{Certificate, TrustedKeysAndCerts};
-use attest::formats::pkixattest::{PkixEvidence, PkixEvidenceBuilder};
+use attest::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
 use attest::formats::EvidenceFormat;
 use attest::{Signer, SigningKey};
 use cms_checks::{assert_countersignatures_parse_as_cms, assert_parses_as_cms, ExpectedShape, ExpectedSid};

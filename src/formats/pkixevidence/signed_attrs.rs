@@ -7,12 +7,12 @@ use crate::codecs::der::{encode, encode_any};
 use crate::crypto::ak::Ak;
 use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::crypto::{digest, DigestAlgorithm};
-use crate::formats::pkixattest::{asn1, oids, EvidenceValidationError as Invalid, PkixAttestError};
+use crate::formats::pkixevidence::{asn1, oids, EvidenceValidationError as Invalid, PkixEvidenceError};
 
-/// The digest algorithm of the signer with this key: the Attester's, or a countersigner's. [`PkixAttestError::Signer`] for a key type that has none.
-pub(super) fn signer_digest(ak: &Ak) -> Result<DigestAlgorithm, PkixAttestError> {
+/// The digest algorithm of the signer with this key: the Attester's, or a countersigner's. [`PkixEvidenceError::Signer`] for a key type that has none.
+pub(super) fn signer_digest(ak: &Ak) -> Result<DigestAlgorithm, PkixEvidenceError> {
     digest_algorithm_for(&ak.spki_der()?).ok_or_else(|| {
-        PkixAttestError::Signer("No CMS digest algorithm is known for the signer's key type.".to_string())
+        PkixEvidenceError::Signer("No CMS digest algorithm is known for the signer's key type.".to_string())
     })
 }
 
@@ -29,7 +29,7 @@ pub(super) fn build(
     digest_algorithm: DigestAlgorithm,
     payload_der: &[u8],
     certificate: Option<&CryptoCertificate>,
-) -> Result<SetOf<asn1::Attribute>, PkixAttestError> {
+) -> Result<SetOf<asn1::Attribute>, PkixEvidenceError> {
     let message_digest = OctetString::from(digest(digest_algorithm, payload_der));
     let mut attributes = vec![
         attribute(&oids::ID_CONTENT_TYPE, value(&*oids::ID_CT_PKIX_EVIDENCE)?),
@@ -49,7 +49,7 @@ pub(super) fn build_countersignature(
     signature: &[u8],
     certificate: Option<&CryptoCertificate>,
     extra: &[asn1::Attribute],
-) -> Result<SetOf<asn1::Attribute>, PkixAttestError> {
+) -> Result<SetOf<asn1::Attribute>, PkixEvidenceError> {
     let message_digest = OctetString::from(digest(digest_algorithm, signature));
     let mut attributes = vec![attribute(&oids::ID_MESSAGE_DIGEST, value(&message_digest)?)];
     if let Some(certificate) = certificate {
@@ -60,7 +60,7 @@ pub(super) fn build_countersignature(
 }
 
 /// `signing-certificate-v2` naming `certificate` alone.
-fn signing_certificate_attribute(certificate: &CryptoCertificate) -> Result<asn1::Attribute, PkixAttestError> {
+fn signing_certificate_attribute(certificate: &CryptoCertificate) -> Result<asn1::Attribute, PkixEvidenceError> {
     let signing_certificate = asn1::SigningCertificateV2 {
         certs: vec![asn1::EssCertIdV2 {
             // The DEFAULT, which the encoder therefore omits.
@@ -82,7 +82,7 @@ fn signing_certificate_attribute(certificate: &CryptoCertificate) -> Result<asn1
 /// attributes on their own, outside the `SignerInfo`, gives that tag, and `rasn` puts the elements in DER order.
 ///
 /// This is the one place this is done. Local and external signing use it, and so must verification.
-pub(crate) fn signed_attrs_tbs(signer_info: &asn1::SignerInfo) -> Result<Vec<u8>, PkixAttestError> {
+pub(crate) fn signed_attrs_tbs(signer_info: &asn1::SignerInfo) -> Result<Vec<u8>, PkixEvidenceError> {
     let attributes = signer_info.signed_attrs.as_ref().ok_or(Invalid::SignedAttrsAbsent)?;
     encode(attributes).map_err(|_| Invalid::InvalidEncoding.into())
 }
@@ -91,7 +91,7 @@ fn attribute(attr_type: &ObjectIdentifier, value: Any) -> asn1::Attribute {
     asn1::Attribute { attr_type: attr_type.clone(), attr_values: SetOf::from_vec(vec![value]) }
 }
 
-fn value<T: rasn::Encode>(value: &T) -> Result<Any, PkixAttestError> {
+fn value<T: rasn::Encode>(value: &T) -> Result<Any, PkixEvidenceError> {
     encode_any(value).map_err(|_| Invalid::InvalidEncoding.into())
 }
 

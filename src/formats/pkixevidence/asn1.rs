@@ -26,10 +26,10 @@ use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString
 use rasn::{AsnType, Decode, Decoder, Encode, Encoder};
 use rasn_pkix::{AlgorithmIdentifier, SubjectPublicKeyInfo};
 use crate::codecs::der::{decode_der_exact, is_canonical_der};
-use crate::formats::pkixattest::{asn1, oids, EvidenceValidationError};
-use crate::formats::pkixattest::pkix_evidence::ClaimValueType;
-use crate::formats::pkixattest::known_claims::KNOWN_CLAIMS;
-use crate::formats::pkixattest::oids::{valid_oid_arcs, ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, ID_EVIDENCE_ELEMENT_KEY, ID_EVIDENCE_ELEMENT_PLATFORM, ID_EVIDENCE_ELEMENT_TRANSACTION};
+use crate::formats::pkixevidence::{asn1, oids, EvidenceValidationError};
+use crate::formats::pkixevidence::pkix_evidence::ClaimValueType;
+use crate::formats::pkixevidence::known_claims::KNOWN_CLAIMS;
+use crate::formats::pkixevidence::oids::{valid_oid_arcs, ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, ID_EVIDENCE_ELEMENT_KEY, ID_EVIDENCE_ELEMENT_PLATFORM, ID_EVIDENCE_ELEMENT_TRANSACTION};
 
 /// Whether `list` holds `value`, compared against every entry rather than stopping at the first match.
 fn contains_bytes(list: &[Vec<u8>], value: &[u8]) -> bool {

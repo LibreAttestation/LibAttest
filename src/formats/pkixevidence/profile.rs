@@ -6,7 +6,7 @@
 //! rule.
 //!
 //! Every function here is the same in every decoding mode. A broken rule, and input that is not DER or that does not
-//! decode as its ASN.1 type, is [`PkixAttestError::InvalidEvidence`] with the [`EvidenceValidationError`] variant
+//! decode as its ASN.1 type, is [`PkixEvidenceError::InvalidEvidence`] with the [`EvidenceValidationError`] variant
 //! for the rule (or [`EvidenceValidationError::InvalidEncoding`]). Encoding errors are found before profile rules: the opaque slots are checked for well-formedness first, since
 //! the rules read them (see [`decode_signed_data`]).
 //!
@@ -22,10 +22,10 @@ use rasn::prelude::{Integer, ObjectIdentifier, OctetString};
 
 use crate::codecs::der::{check_tlv, decode_der_exact, encode};
 use crate::crypto::x509::Certificate as CryptoCertificate;
-use crate::formats::pkixattest::known_claims::KnownClaimTypes;
-use crate::formats::pkixattest::known_elements::KnownElementTypes;
-use crate::formats::pkixattest::parser::UnrecognizedItem;
-use crate::formats::pkixattest::{asn1, oids, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence, Unverified};
+use crate::formats::pkixevidence::known_claims::KnownClaimTypes;
+use crate::formats::pkixevidence::known_elements::KnownElementTypes;
+use crate::formats::pkixevidence::parser::UnrecognizedItem;
+use crate::formats::pkixevidence::{asn1, oids, EvidenceValidationError as Invalid, PkixEvidenceError, PkixEvidence, Unverified};
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::ParsingMode;
 
@@ -38,7 +38,7 @@ pub(super) fn decode_and_validate_profile<'reg>(
     content_info: &asn1::ContentInfo,
     known_element_types: &'reg KnownElementTypes,
     known_claim_types: &'reg KnownClaimTypes,
-) -> Result<PkixEvidence<'reg, Unverified>, PkixAttestError> {
+) -> Result<PkixEvidence<'reg, Unverified>, PkixEvidenceError> {
     check_content_type(content_info)?;
     let signed_data = decode_signed_data(content_info)?;
     check_signed_data_version(&signed_data)?;
@@ -82,7 +82,7 @@ pub(super) fn only_signer_info(signed_data: &asn1::SignedData) -> Option<&asn1::
 /// > "`contentType` MUST be `id-signedData` (1.2.840.113549.1.7.2)."
 ///
 /// This is checked before the content is decoded, so that content of another type is never read as a `SignedData`.
-fn check_content_type(content_info: &asn1::ContentInfo) -> Result<(), PkixAttestError> {
+fn check_content_type(content_info: &asn1::ContentInfo) -> Result<(), PkixEvidenceError> {
     if content_info.content_type != *oids::ID_SIGNED_DATA {
         return Err(Invalid::ContentInfoContentType.into());
     }
@@ -97,14 +97,14 @@ fn check_content_type(content_info: &asn1::ContentInfo) -> Result<(), PkixAttest
 /// `signing-certificate-v2`'s `policies`), which the model never decodes, so comparing a re-encoding could not see
 /// inside them. The content is then decoded, and must re-encode to the same bytes (which also catches a `SET OF`
 /// that is not in DER order).
-fn decode_signed_data(content_info: &asn1::ContentInfo) -> Result<asn1::SignedData, PkixAttestError> {
+fn decode_signed_data(content_info: &asn1::ContentInfo) -> Result<asn1::SignedData, PkixEvidenceError> {
     let der = content_info.content.as_bytes();
     check_tlv(der).map_err(|_| Invalid::InvalidEncoding)?;
     decode_canonical(der)
 }
 
 /// > "`version` MUST be 3. This follows from `eContentType` being a value other than `id-data`."
-fn check_signed_data_version(signed_data: &asn1::SignedData) -> Result<(), PkixAttestError> {
+fn check_signed_data_version(signed_data: &asn1::SignedData) -> Result<(), PkixEvidenceError> {
     if signed_data.version != Integer::from(3) {
         return Err(Invalid::SignedDataVersion.into());
     }
@@ -112,7 +112,7 @@ fn check_signed_data_version(signed_data: &asn1::SignedData) -> Result<(), PkixA
 }
 
 /// > "`crls` MUST be absent."
-fn check_crls_absent(signed_data: &asn1::SignedData) -> Result<(), PkixAttestError> {
+fn check_crls_absent(signed_data: &asn1::SignedData) -> Result<(), PkixEvidenceError> {
     if signed_data.crls.is_some() {
         return Err(Invalid::CrlsPresent.into());
     }
@@ -125,7 +125,7 @@ fn check_crls_absent(signed_data: &asn1::SignedData) -> Result<(), PkixAttestErr
 /// The alternatives are told apart by tag: the `certificate` alternative is a universal SEQUENCE, the others are
 /// `[0]` to `[3]`. Every certificate must also parse as an X.509 certificate, in canonical DER. Returns them in the
 /// order they were read.
-fn check_certificate_choices(signed_data: &asn1::SignedData) -> Result<Vec<CryptoCertificate>, PkixAttestError> {
+fn check_certificate_choices(signed_data: &asn1::SignedData) -> Result<Vec<CryptoCertificate>, PkixEvidenceError> {
     const UNIVERSAL_CONSTRUCTED_SEQUENCE: u8 = 0x30;
 
     let mut certificates = Vec::new();
@@ -151,7 +151,7 @@ fn check_certificate_choices(signed_data: &asn1::SignedData) -> Result<Vec<Crypt
 /// > defined elsewhere [...]. Otherwise, parsers MUST reject Evidence containing more than one `SignerInfo`."
 ///
 /// LibAttest defines no such semantics, so more than one is rejected.
-fn check_one_signer_info(signed_data: &asn1::SignedData) -> Result<&asn1::SignerInfo, PkixAttestError> {
+fn check_one_signer_info(signed_data: &asn1::SignedData) -> Result<&asn1::SignerInfo, PkixEvidenceError> {
     only_signer_info(signed_data).ok_or_else(|| Invalid::SignerInfoCount.into())
 }
 
@@ -165,7 +165,7 @@ fn check_one_signer_info(signed_data: &asn1::SignedData) -> Result<&asn1::Signer
 fn check_digest_algorithms(
     signed_data: &asn1::SignedData,
     signer_info: &asn1::SignerInfo,
-) -> Result<(), PkixAttestError> {
+) -> Result<(), PkixEvidenceError> {
     let signer_digest = &signer_info.digest_algorithm.algorithm;
     if !signed_data.digest_algorithms.to_vec().iter().any(|entry| entry.algorithm == *signer_digest) {
         return Err(Invalid::DigestAlgorithmMissing.into());
@@ -178,7 +178,7 @@ fn check_digest_algorithms(
 ///
 /// This checks the type and the presence, and returns the `eContent` bytes. [`check_payload`] checks that they are
 /// one `PkixEvidence`.
-fn check_encapsulated_content(signed_data: &asn1::SignedData) -> Result<Vec<u8>, PkixAttestError> {
+fn check_encapsulated_content(signed_data: &asn1::SignedData) -> Result<Vec<u8>, PkixEvidenceError> {
     let encapsulated = &signed_data.encap_content_info;
     if encapsulated.e_content_type != *oids::ID_CT_PKIX_EVIDENCE {
         return Err(Invalid::EContentType.into());
@@ -191,7 +191,7 @@ fn check_encapsulated_content(signed_data: &asn1::SignedData) -> Result<Vec<u8>,
 
 /// > "`version` MUST be 1 when `sid` uses `issuerAndSerialNumber` and MUST be 3 when `sid` uses
 /// > `subjectKeyIdentifier`."
-fn check_signer_version(signer_info: &asn1::SignerInfo) -> Result<(), PkixAttestError> {
+fn check_signer_version(signer_info: &asn1::SignerInfo) -> Result<(), PkixEvidenceError> {
     let expected = match signer_info.sid {
         asn1::SignerIdentifier::IssuerAndSerialNumber(_) => 1,
         asn1::SignerIdentifier::SubjectKeyIdentifier(_) => 3,
@@ -213,7 +213,7 @@ fn check_signer_version(signer_info: &asn1::SignerInfo) -> Result<(), PkixAttest
 fn check_sid_certificate_included(
     signer_info: &asn1::SignerInfo,
     certificates: &[CryptoCertificate],
-) -> Result<(), PkixAttestError> {
+) -> Result<(), PkixEvidenceError> {
     let asn1::SignerIdentifier::IssuerAndSerialNumber(sid) = &signer_info.sid else {
         return Ok(());
     };
@@ -231,7 +231,7 @@ fn check_sid_certificate_included(
 pub(super) fn has_issuer_and_serial_number(
     certificate: &CryptoCertificate,
     sid: &asn1::IssuerAndSerialNumber,
-) -> Result<bool, PkixAttestError> {
+) -> Result<bool, PkixEvidenceError> {
     let invalid = |_| Invalid::InvalidEncoding;
     let serial = encode(&sid.serial_number).map_err(|_| Invalid::InvalidEncoding)?;
     let issuer_matches = ct::ct_eq_bytes(&certificate.issuer_der().map_err(invalid)?, sid.issuer.as_bytes());
@@ -253,7 +253,7 @@ pub(super) fn has_issuer_and_serial_number(
 /// That MUST is the one that a less strict mode relaxes: LibAttest never reads `signing-time`, so Lenient ignores
 /// and reports it, and Strict rejects it as unrecognized. So it, like every other signed attribute that the
 /// profile does not list, is accepted here and returned, to be listed as unrecognized; see the module documentation.
-fn check_signed_attributes(signer_info: &asn1::SignerInfo) -> Result<Vec<UnrecognizedItem>, PkixAttestError> {
+fn check_signed_attributes(signer_info: &asn1::SignerInfo) -> Result<Vec<UnrecognizedItem>, PkixEvidenceError> {
     let Some(attributes) = &signer_info.signed_attrs else {
         return Err(Invalid::SignedAttrsAbsent.into());
     };
@@ -311,7 +311,7 @@ fn unrecognized_unsigned_attributes(signer_info: &asn1::SignerInfo) -> Vec<Unrec
 pub(super) fn single_attribute<'a>(
     attributes: &[&'a asn1::Attribute],
     oid: &ObjectIdentifier,
-) -> Result<&'a rasn::prelude::Any, PkixAttestError> {
+) -> Result<&'a rasn::prelude::Any, PkixEvidenceError> {
     let mut matching = attributes.iter().filter(|attribute| attribute.attr_type == *oid);
     match (matching.next(), matching.next()) {
         (Some(attribute), None) => one_value(attribute),
@@ -320,7 +320,7 @@ pub(super) fn single_attribute<'a>(
 }
 
 /// The single value of `attribute`.
-fn one_value<'a>(attribute: &'a asn1::Attribute) -> Result<&'a rasn::prelude::Any, PkixAttestError> {
+fn one_value<'a>(attribute: &'a asn1::Attribute) -> Result<&'a rasn::prelude::Any, PkixEvidenceError> {
     match attribute.attr_values.to_vec()[..] {
         [value] => Ok(value),
         _ => Err(Invalid::AttributeValueCount.into()),
@@ -340,7 +340,7 @@ pub(super) fn check_payload(
     payload_der: &[u8],
     known_element_types: &KnownElementTypes,
     known_claim_types: &KnownClaimTypes,
-) -> Result<(asn1::PkixEvidence, Vec<UnrecognizedItem>), PkixAttestError> {
+) -> Result<(asn1::PkixEvidence, Vec<UnrecognizedItem>), PkixEvidenceError> {
     let payload: asn1::PkixEvidence = decode_canonical(payload_der)?;
     payload.validate()?;
 
@@ -363,7 +363,7 @@ pub(super) fn check_payload(
 }
 
 /// Decodes `der` as a `T` with nothing after it, and requires that `T` re-encodes to the same bytes.
-pub(super) fn decode_canonical<T: rasn::Decode + rasn::Encode>(der: &[u8]) -> Result<T, PkixAttestError> {
+pub(super) fn decode_canonical<T: rasn::Decode + rasn::Encode>(der: &[u8]) -> Result<T, PkixEvidenceError> {
     let value = decode_der_exact::<T>(der).map_err(|_| Invalid::InvalidEncoding)?;
     let reencoded = encode(&value).map_err(|_| Invalid::InvalidEncoding)?;
     if !ct::ct_eq_bytes(&reencoded, der) {

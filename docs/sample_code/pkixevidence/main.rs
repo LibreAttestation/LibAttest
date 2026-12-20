@@ -1,9 +1,9 @@
 //! Builds and signs, in code, the Evidence that the CLI makes from
-//! `cli/sample_claims/pkixattest/single_key_attestation.json`.
+//! `cli/sample_claims/pkixevidence/single_key_attestation.json`.
 //!
 //! ```sh
-//! cargo run --example pkixattest_sample > evidence.pem
-//! attesttool verify --format pkix-attest --ak-key ak.spki -i evidence.pem --display
+//! cargo run --example pkixevidence_sample > evidence.pem
+//! attesttool verify --format pkix-evidence --ak-key ak.spki -i evidence.pem --display
 //! ```
 //!
 //! The claims are the same. The timestamp is the time of the run, and the AK is a new one each time, so the
@@ -13,7 +13,7 @@ use std::error::Error;
 
 use attest::attester::{add_timestamp, ClaimValue};
 use attest::crypto::ak::AkSigner;
-use attest::formats::pkixattest::PkixEvidenceBuilder;
+use attest::formats::pkixevidence::PkixEvidenceBuilder;
 use attest::{Signer, SigningAlg, SigningKey};
 
 /// The `key_spki` claim: the DER `SubjectPublicKeyInfo` of the key being attested, in Base64. This is not the AK.

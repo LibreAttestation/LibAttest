@@ -20,15 +20,15 @@ use crate::crypto::key_resolver::PinnedKeyResolver;
 use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate as CryptoCertificate, SubjectPublicKey};
 use crate::crypto::{digest, PublicKey, Signer};
-use crate::formats::pkixattest::pkix_evidence::{
+use crate::formats::pkixevidence::pkix_evidence::{
     check_certificate_key_id, signature_algorithm, signer_identifier,
 };
-use crate::formats::pkixattest::verify::{
+use crate::formats::pkixevidence::verify::{
     algorithm_name, certificate_key, check_signature_digest, check_signature_over, identified_certificate, matching_certificates,
     scv2_issuer_serials, scv2_policies, signing_certificate_v2, supported_digest, Outcome, MAX_SKID_CANDIDATES,
 };
-use crate::formats::pkixattest::{
-    asn1, oids, profile, signed_attrs, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidence,
+use crate::formats::pkixevidence::{
+    asn1, oids, profile, signed_attrs, EvidenceValidationError as Invalid, PkixEvidenceError, PkixEvidence,
     SignatureStatus, Unverified, VerificationState,
 };
 #[cfg(feature = "allow_lenient_parsing")]
@@ -137,12 +137,12 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     /// countersignature.
     ///
     /// # Errors
-    /// - [`PkixAttestError::Incomplete`] while the Attester's signer is pending;
+    /// - [`PkixEvidenceError::Incomplete`] while the Attester's signer is pending;
     /// - [`Invalid::EmptyKeyId`], or [`Invalid::SignerKeyIdMismatch`] for a `key_id` that is not the certificate's;
     /// - [`Invalid::SignedAttributeCount`] for an extra `content-type`, `message-digest`,
     ///   `signing-certificate-v2` or `countersignature` attribute;
     /// - [`Invalid::InvalidEncoding`] for an extra attribute value that is not one DER value;
-    /// - [`PkixAttestError::Signer`] if `cert` doesn't match `key`, the key's type is not supported, or signing
+    /// - [`PkixEvidenceError::Signer`] if `cert` doesn't match `key`, the key's type is not supported, or signing
     ///   fails.
     ///
     /// On any error, `self` is unchanged.
@@ -153,9 +153,9 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         key_id: Option<&[u8]>,
         chain: Option<&[&CryptoCertificate]>,
         extra_signed_attrs: &[asn1::Attribute],
-    ) -> Result<(), PkixAttestError> {
+    ) -> Result<(), PkixEvidenceError> {
         let Some(countersigned) = self.signer_info() else {
-            return Err(PkixAttestError::Incomplete(
+            return Err(PkixEvidenceError::Incomplete(
                 "There is no signature to countersign yet; see add_external_signature.".to_string(),
             ));
         };
@@ -208,11 +208,11 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         let message = signed_attrs::signed_attrs_tbs(&countersignature)?;
         countersignature.signature_algorithm =
             signature_algorithm(&key.algorithm_identifier_der()).ok_or_else(|| {
-                PkixAttestError::Signer("The signer's signature AlgorithmIdentifier is not DER.".to_string())
+                PkixEvidenceError::Signer("The signer's signature AlgorithmIdentifier is not DER.".to_string())
             })?;
         let signature = key.sign(&message)?;
         if signature.is_empty() {
-            return Err(PkixAttestError::Signer("The signer returned an empty signature.".to_string()));
+            return Err(PkixEvidenceError::Signer("The signer returned an empty signature.".to_string()));
         }
         countersignature.signature = OctetString::from(signature);
 
@@ -257,7 +257,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
 
 /// The attributes that `countersign()` sets itself, or that a countersignature's signed attributes must not have:
 /// `content-type` and `countersignature` (RFC 5652 sections 11.1 and 11.4).
-fn check_extra_signed_attributes(attributes: &[asn1::Attribute]) -> Result<(), PkixAttestError> {
+fn check_extra_signed_attributes(attributes: &[asn1::Attribute]) -> Result<(), PkixEvidenceError> {
     for attribute in attributes {
         let reserved = [
             &*oids::ID_CONTENT_TYPE,

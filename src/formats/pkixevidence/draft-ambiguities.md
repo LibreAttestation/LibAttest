@@ -2,7 +2,7 @@
 
 Points in draft-ietf-rats-pkix-key-attestation (the CMS profile on the `cms` branch of
 `ietf-rats-wg/key-attestation`, commit `b80ef90`) that are ambiguous, contradictory, or hard to implement as written.
-They came up while planning `pkixattest`. Each entry says what LibAttest does until the draft answers.
+They came up while planning `pkixevidence`. Each entry says what LibAttest does until the draft answers.
 
 Section names refer to the draft. "Lenient" and "Strict" are LibAttest's two parsing modes; see
 `implementation_plan.md` §3.

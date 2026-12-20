@@ -22,7 +22,7 @@ pub struct PlainJsonBlob {
     // Otherwise (using HashMap), the output order of the claims is totally random (based on the hash value of the entry).
     /// An array of json (key: String, value: serde_json::Value) pairs.
     pub claims: IndexMap<String, serde_json::Value>,
-    // TODO: To support PkixAttest Entities, probably need to make an enum which contains serde_json and an IndexMap, or something.
+    // TODO: To support PkixEvidence Entities, probably need to make an enum which contains serde_json and an IndexMap, or something.
     // TODO: serde_json::Value supports the Array type, which is probably the thing I want.
     /// A detatched base64-encoded signature over the raw JSON-encoded contents of the claims.
     pub signature: Option<String>,

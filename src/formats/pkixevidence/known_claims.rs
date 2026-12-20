@@ -1,5 +1,5 @@
-use crate::formats::pkixattest::oids;
-use crate::formats::pkixattest::pkix_evidence::ClaimValueType;
+use crate::formats::pkixevidence::oids;
+use crate::formats::pkixevidence::pkix_evidence::ClaimValueType;
 use rasn::prelude::ObjectIdentifier;
 use std::sync::LazyLock;
 
@@ -487,12 +487,12 @@ impl KnownClaimTypes {
     ///
     /// Idempotent: replaces a claim config with the same OID, or adds a new one (even a built-in one).
     ///
-    /// Returns [`PkixAttestError::RegistryConflict`](super::PkixAttestError::RegistryConflict) if its canonical or alternate names
+    /// Returns [`PkixEvidenceError::RegistryConflict`](super::PkixEvidenceError::RegistryConflict) if its canonical or alternate names
     /// collide with an existing known claim.
-    pub fn add(&mut self, claim_config: ClaimConfig) -> Result<(), super::PkixAttestError> {
+    pub fn add(&mut self, claim_config: ClaimConfig) -> Result<(), super::PkixEvidenceError> {
         let replacing_index = self.configs.iter().position(|c| c.oid == claim_config.oid);
         if claim_config_names_collide(&self.configs, &claim_config, replacing_index) {
-            return Err(super::PkixAttestError::RegistryConflict(
+            return Err(super::PkixEvidenceError::RegistryConflict(
                 "The claim name conflicts with the name of another known claim.".to_string(),
             ));
         }

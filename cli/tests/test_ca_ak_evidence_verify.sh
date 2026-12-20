@@ -2,8 +2,8 @@
 # Full pipeline through the binary, one step feeding the next:
 #
 #   1. `attesttool attest create-ak --create-test-ca`   -> test CA + AK certificate (ca.crt, ak.crt)
-#   2. `attesttool attest -f pkix-attest -i <sample>`    -> PKIX Evidence over each file in
-#                                                           cli/sample_claims (incl. pkixattest/)
+#   2. `attesttool attest -f pkix-evidence -i <sample>`    -> PKIX Evidence over each file in
+#                                                           cli/sample_claims (incl. pkixevidence/)
 #   3. `attesttool verify --ca-certs ca.crt`             -> exit 0
 #
 # What is asserted is `verify`'s exit code (0 verified, 1 verification failed, 2 input error), never
@@ -93,7 +93,7 @@ test_a_second_signer_is_refused() {
     make_test_ca "$TMP/a" --sig-alg p256
     make_test_ca "$TMP/b" --sig-alg mldsa65
     expect_exit 1 "two --signer groups must be refused" \
-        "$ATTESTTOOL" attest -f pkix-attest -i "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
+        "$ATTESTTOOL" attest -f pkix-evidence -i "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
         --signer --ak-key "$TMP/a/ak.priv" --ak-cert-file "$TMP/a/ak.crt" \
         --signer --ak-key "$TMP/b/ak.priv" --ak-cert-file "$TMP/b/ak.crt"
 }

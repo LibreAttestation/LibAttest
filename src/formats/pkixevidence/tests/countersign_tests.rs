@@ -7,7 +7,7 @@ use crate::codecs::der::{decode_der_exact, encode_any};
 use crate::crypto::ak::AkSigner;
 use crate::crypto::x509::{parse_certificates, Certificate, SubjectPublicKey, TrustedKeysAndCerts};
 use crate::crypto::{digest, DigestAlgorithm, PublicKey, Signer, SigningAlg, SigningKey};
-use crate::formats::pkixattest::{
+use crate::formats::pkixevidence::{
     asn1, oids, signed_attrs, CountersignatureReport, EkTrust, PkixEvidence, PkixEvidenceBuilder, SignatureStatus,
     Unverified,
 };

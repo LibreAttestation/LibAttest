@@ -1,6 +1,6 @@
 use std::fmt;
 use crate::crypto::CryptoError;
-use crate::formats::pkixattest::parser::UnrecognizedItem;
+use crate::formats::pkixevidence::parser::UnrecognizedItem;
 
 /// An error from building, signing, encoding or decoding PKIX Evidence
 /// (draft-ietf-rats-pkix-key-attestation).
@@ -8,7 +8,7 @@ use crate::formats::pkixattest::parser::UnrecognizedItem;
 /// A variant exists only where a caller would act differently on it; the detail is in its payload.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PkixAttestError {
+pub enum PkixEvidenceError {
     /// The Evidence breaks a rule of the draft, whether it was received (the input is malformed and is rejected) or
     /// is being built (the caller's input would make it so, and is refused). This includes DER that is corrupt or
     /// not canonical.
@@ -133,27 +133,27 @@ impl fmt::Display for EvidenceValidationError {
 
 impl std::error::Error for EvidenceValidationError {}
 
-impl From<EvidenceValidationError> for PkixAttestError {
+impl From<EvidenceValidationError> for PkixEvidenceError {
     fn from(error: EvidenceValidationError) -> Self {
         Self::InvalidEvidence(error)
     }
 }
 
 /// What a Strict decoder rejects.
-impl From<UnrecognizedItem> for PkixAttestError {
+impl From<UnrecognizedItem> for PkixEvidenceError {
     fn from(item: UnrecognizedItem) -> Self {
         Self::Unrecognized(item)
     }
 }
 
 /// A cryptographic failure on the signer's key or certificate.
-impl From<CryptoError> for PkixAttestError {
+impl From<CryptoError> for PkixEvidenceError {
     fn from(error: CryptoError) -> Self {
         Self::Signer(format!("A cryptographic operation on the signer's key or certificate failed: {error}."))
     }
 }
 
-impl fmt::Display for PkixAttestError {
+impl fmt::Display for PkixEvidenceError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidEvidence(error) => write!(formatter, "invalid Evidence: {error}"),
@@ -166,4 +166,4 @@ impl fmt::Display for PkixAttestError {
     }
 }
 
-impl std::error::Error for PkixAttestError {}
+impl std::error::Error for PkixEvidenceError {}

@@ -1,5 +1,5 @@
 use ::attest::attester::ClaimValue;
-use ::attest::formats::pkixattest::PkixEvidenceBuilder;
+use ::attest::formats::pkixevidence::PkixEvidenceBuilder;
 use ::attest::formats::plainjson::PlainJsonBlob;
 
 mod hsm_sim_const_data {

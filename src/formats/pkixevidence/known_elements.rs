@@ -1,4 +1,4 @@
-use crate::formats::pkixattest::{oids, PkixAttestError};
+use crate::formats::pkixevidence::{oids, PkixEvidenceError};
 use rasn::prelude::ObjectIdentifier;
 use std::string::ToString;
 use std::sync::LazyLock;
@@ -92,9 +92,9 @@ impl KnownElementTypes {
     ///
     /// Idempotent: replaces any known or custom element type that shares the same OID.
     ///
-    /// Returns [`PkixAttestError::RegistryConflict`], leaving the registry unchanged, if its
+    /// Returns [`PkixEvidenceError::RegistryConflict`], leaving the registry unchanged, if its
     /// name is already used by an element type with a different OID.
-    pub fn add(&mut self, element_config: ElementConfig) -> Result<(), PkixAttestError> {
+    pub fn add(&mut self, element_config: ElementConfig) -> Result<(), PkixEvidenceError> {
         let replacing_index = self.configs.iter().position(|e| e.oid == element_config.oid);
         let name_taken = self
             .configs
@@ -102,7 +102,7 @@ impl KnownElementTypes {
             .enumerate()
             .any(|(index, e)| Some(index) != replacing_index && e.name == element_config.name);
         if name_taken {
-            return Err(PkixAttestError::RegistryConflict(
+            return Err(PkixEvidenceError::RegistryConflict(
                 "The element name conflicts with the name of another known element type.".to_string(),
             ));
         }

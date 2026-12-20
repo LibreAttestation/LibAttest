@@ -1,7 +1,7 @@
 use crate::{AvailableSims, OutputEncoding, hsm_sim};
 use attest::attester;
 use attest::formats::{self, EvidenceFormat};
-use attest::formats::pkixattest::{PkixEvidence, PkixEvidenceBuilder};
+use attest::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
 use attest::formats::plainjson::PlainJsonBlob;
 use attest::crypto::ak;
 use attest::crypto::x509::Certificate;
@@ -25,7 +25,7 @@ pub fn perform_sim(
             }
             match format.unwrap_or(formats::SupportedFormat::PlainJSON) {
                 formats::SupportedFormat::PlainJSON => emit_plain_json(hsm_sim::plain_json(), output_encoding, signing),
-                formats::SupportedFormat::PkixAttest => emit_pkix(hsm_sim::pkix_builder(), output_encoding, signing),
+                formats::SupportedFormat::PkixEvidence => emit_pkix(hsm_sim::pkix_builder(), output_encoding, signing),
             }
         }
     }
@@ -36,7 +36,7 @@ pub fn perform_sim(
 fn debug_perform_sim() {
     perform_sim(
         &AvailableSims::HsmSim,
-        Some(formats::SupportedFormat::PkixAttest),
+        Some(formats::SupportedFormat::PkixEvidence),
         false,
         OutputEncoding::Base64,
         SigningOptions {
@@ -224,7 +224,7 @@ fn spki_of(key: &attest::SigningKey) -> Result<Vec<u8>, String> {
 fn sign_pkix(builder: PkixEvidenceBuilder<'static, '_>, opts: &SigningOptions, pem: bool) -> Result<Vec<u8>, String> {
     let specs = build_signers(&opts.opts)?;
     let [spec] = specs.as_slice() else {
-        return Err("pkix-attest Evidence has exactly one signer: give --signer at most once".into());
+        return Err("pkix-evidence Evidence has exactly one signer: give --signer at most once".into());
     };
     let LoadedSigner { key, cert, chain, key_id } = load_signer(spec)?;
     // Declared after `key`, which it borrows.
@@ -286,7 +286,7 @@ pub fn parse_input(
             let blob = plain_json_claims(&buffer).unwrap_or_else(|e| fail(e));
             emit_plain_json(blob, output_encoding, signing);
         }
-        formats::SupportedFormat::PkixAttest => {
+        formats::SupportedFormat::PkixEvidence => {
             let builder = attester::builder_from_json(&buffer).unwrap_or_else(|e| fail(e));
             emit_pkix(builder, output_encoding, signing);
         }
@@ -313,7 +313,7 @@ fn emit_plain_json(mut blob: PlainJsonBlob, output_encoding: OutputEncoding, sig
         exit_pem_unsupported();
     }
     if signing.tbs_only {
-        eprintln!("Error: --tbs-only is only supported with --format pkix-attest.");
+        eprintln!("Error: --tbs-only is only supported with --format pkix-evidence.");
         std::process::exit(1);
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -331,7 +331,7 @@ fn emit_pkix(mut builder: PkixEvidenceBuilder<'static, '_>, output_encoding: Out
         eprintln!("Error: {e}");
         std::process::exit(1);
     }
-    let fmt = formats::SupportedFormat::PkixAttest;
+    let fmt = formats::SupportedFormat::PkixEvidence;
     if signing.tbs_only {
         return write_unsigned(EvidenceFormat::encode(&builder), fmt, output_encoding);
     }
@@ -345,7 +345,7 @@ fn emit_pkix(mut builder: PkixEvidenceBuilder<'static, '_>, output_encoding: Out
 }
 
 fn exit_pem_unsupported() -> ! {
-    eprintln!("Error: --pem is only supported for signed Evidence: use --format pkix-attest, without --tbs-only.");
+    eprintln!("Error: --pem is only supported for signed Evidence: use --format pkix-evidence, without --tbs-only.");
     std::process::exit(1);
 }
 

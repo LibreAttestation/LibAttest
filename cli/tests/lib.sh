@@ -77,7 +77,7 @@ run_all() {
 
 # Every sample claims file the CLI ships with.
 sample_claims_files() {
-    printf '%s\n' "$SAMPLE_CLAIMS"/*.json "$SAMPLE_CLAIMS"/pkixattest/*.json
+    printf '%s\n' "$SAMPLE_CLAIMS"/*.json "$SAMPLE_CLAIMS"/pkixevidence/*.json
 }
 
 # `make_test_ca DIR [OPTION...]` writes ak.priv, ak.crt, ca.priv and ca.crt into DIR using the
@@ -86,7 +86,7 @@ make_test_ca() {
     local dir=$1
     shift
     mkdir -p "$dir"
-    ( cd "$dir" && "$ATTESTTOOL" attest create-ak --create-test-ca --format pkix-attest "$@" ) \
+    ( cd "$dir" && "$ATTESTTOOL" attest create-ak --create-test-ca --format pkix-evidence "$@" ) \
         >/dev/null 2>"$LAST_STDERR" || fail "create-ak failed: $(cat "$LAST_STDERR")"
 }
 
@@ -95,7 +95,7 @@ make_test_ca() {
 attest_sample() {
     local dir=$1 claims=$2
     shift 2
-    "$ATTESTTOOL" attest --format pkix-attest --in-file "$claims" \
+    "$ATTESTTOOL" attest --format pkix-evidence --in-file "$claims" \
         --ak-key "$dir/ak.priv" --ak-cert-file "$dir/ak.crt" --cert-chain-file "$dir/ca.crt" "$@"
 }
 

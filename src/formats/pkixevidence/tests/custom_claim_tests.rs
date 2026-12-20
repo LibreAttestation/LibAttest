@@ -8,10 +8,10 @@ use attest::crypto::key_resolver::PinnedKeyResolver;
 use attest::crypto::x509::TrustedKeysAndCerts;
 use attest::crypto::PublicKey;
 use attest::crypto::{SigningAlg, SigningKey};
-use attest::formats::pkixattest::known_claims::ClaimConfig;
-use attest::formats::pkixattest::oids;
-use attest::formats::pkixattest::{
-    ClaimValueType, ElementConfig, EvidenceValidationError as Invalid, KnownClaimTypes, KnownElementTypes, PkixAttestError,
+use attest::formats::pkixevidence::known_claims::ClaimConfig;
+use attest::formats::pkixevidence::oids;
+use attest::formats::pkixevidence::{
+    ClaimValueType, ElementConfig, EvidenceValidationError as Invalid, KnownClaimTypes, KnownElementTypes, PkixEvidenceError,
     PkixEvidence, PkixEvidenceBuilder,
 };
 use attest::crypto::ak::AkSigner;
@@ -20,18 +20,18 @@ use attest::Signer;
 use rasn::prelude::{ObjectIdentifier, Oid};
 
 /// The error is `InvalidEvidence(expected)`.
-fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: Invalid) {
-    assert_eq!(result.unwrap_err(), PkixAttestError::InvalidEvidence(expected));
+fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>, expected: Invalid) {
+    assert_eq!(result.unwrap_err(), PkixEvidenceError::InvalidEvidence(expected));
 }
 
 /// The error is `UnregisteredType`, naming `what`.
-fn assert_unknown<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, what: &str) {
-    assert_eq!(result.unwrap_err(), PkixAttestError::UnregisteredType(what.to_string()));
+fn assert_unknown<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>, what: &str) {
+    assert_eq!(result.unwrap_err(), PkixEvidenceError::UnregisteredType(what.to_string()));
 }
 
 /// The error is a `RegistryConflict` whose message contains `expected`.
-fn assert_registry_conflict<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: &str) {
-    assert!(matches!(&result, Err(PkixAttestError::RegistryConflict(message)) if message.contains(expected)), "{result:?}");
+fn assert_registry_conflict<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>, expected: &str) {
+    assert!(matches!(&result, Err(PkixEvidenceError::RegistryConflict(message)) if message.contains(expected)), "{result:?}");
 }
 
 fn oid(arcs: &[u32]) -> ObjectIdentifier {
@@ -197,7 +197,7 @@ fn evidence_is_built_and_encoded_with_a_registry_started_empty() {
     // decoding rejects it.
     assert!(matches!(
         PkixEvidenceBuilder::decode(&der),
-        Err(FormatError::PkixAttestError(PkixAttestError::Unrecognized(_)))
+        Err(FormatError::PkixEvidenceError(PkixEvidenceError::Unrecognized(_)))
     ));
     // A decoder that keeps it can't render it as structured JSON.
     #[cfg(feature = "allow_lenient_parsing")]
@@ -228,7 +228,7 @@ fn evidence_is_signed_and_re_parsed_with_a_registry_started_empty() {
     assert_eq!(verified.elements(), builder_elements(&elements, &claims));
 
     // Under the built-in registries nothing in it is recognized, so Strict decoding rejects it.
-    assert!(matches!(PkixEvidence::from_der(&der, None, None), Err(PkixAttestError::Unrecognized(_))));
+    assert!(matches!(PkixEvidence::from_der(&der, None, None), Err(PkixEvidenceError::Unrecognized(_))));
     #[cfg(feature = "allow_lenient_parsing")]
     {
         use attest::formats::ParsingMode;
@@ -241,7 +241,7 @@ fn evidence_is_signed_and_re_parsed_with_a_registry_started_empty() {
 fn builder_elements<'reg>(
     elements: &'reg KnownElementTypes,
     claims: &'reg KnownClaimTypes,
-) -> Vec<attest::formats::pkixattest::Element<'reg>> {
+) -> Vec<attest::formats::pkixevidence::Element<'reg>> {
     let mut builder = PkixEvidenceBuilder::new_with_types(Some(elements), Some(claims));
     builder.add_claim_by_name("serial".into(), Some(s("A1-77"))).unwrap();
     builder.elements().clone()
@@ -259,7 +259,7 @@ fn a_claim_added_by_config_alone_is_signed_and_recognized_by_a_receiver_that_has
     builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)).unwrap();
     let der = builder.sign().unwrap().to_der().unwrap();
 
-    assert!(matches!(PkixEvidence::from_der(&der, None, None), Err(PkixAttestError::Unrecognized(_))));
+    assert!(matches!(PkixEvidence::from_der(&der, None, None), Err(PkixEvidenceError::Unrecognized(_))));
     let mut claims = KnownClaimTypes::default();
     claims.add(config).unwrap();
     assert!(PkixEvidence::from_der(&der, None, Some(&claims)).is_ok());
@@ -359,7 +359,7 @@ fn a_claim_for_an_unregistered_element_type_fails_only_when_used() {
 #[test]
 fn evidence_with_custom_claims_verifies_without_their_registries() {
     use attest::crypto::x509::TrustedKeysAndCerts;
-    use attest::formats::pkixattest::{PkixEvidence, SignatureStatus};
+    use attest::formats::pkixevidence::{PkixEvidence, SignatureStatus};
     use attest::formats::ParsingMode;
     use attest::verifier::pinned_key;
 

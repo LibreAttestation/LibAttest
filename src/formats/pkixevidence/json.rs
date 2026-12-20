@@ -1,4 +1,4 @@
-//! Parser for the PkixAttest-specific structured JSON form, in which elements are explicit:
+//! Parser for the PkixEvidence-specific structured JSON form, in which elements are explicit:
 //!
 //! ```json
 //! {
@@ -29,7 +29,7 @@ use super::asn1::{self, ReportedClaim};
 use super::known_claims::KnownClaimTypes;
 use super::known_elements::KnownElementTypes;
 use super::pkix_evidence::{ClaimValueType, PkixEvidence, PkixEvidenceBuilder};
-use super::{oids, profile, PkixAttestError, VerificationReport, VerificationState};
+use super::{oids, profile, PkixEvidenceError, VerificationReport, VerificationState};
 use crate::codecs::base64;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Utf8String};
 use crate::formats::{ClaimValue, FormatError};
@@ -112,7 +112,7 @@ fn to_claims(
         .collect()
 }
 
-/// Parses structured PkixAttest JSON and adds its elements to `evidence`, in the order
+/// Parses structured PkixEvidence JSON and adds its elements to `evidence`, in the order
 /// platform, transaction, keys.
 ///
 /// Elements can't exist outside the [`PkixEvidenceBuilder`] that defines their types, so rather than
@@ -272,7 +272,7 @@ pub(super) fn render_signed<S: VerificationState>(
     report: Option<&VerificationReport>,
 ) -> Result<String, FormatError> {
     let Some(signer_info) = evidence.signer_info() else {
-        return Err(PkixAttestError::Incomplete(
+        return Err(PkixEvidenceError::Incomplete(
             "The signer is still waiting for its signature; see add_external_signature.".to_string(),
         )
         .into());

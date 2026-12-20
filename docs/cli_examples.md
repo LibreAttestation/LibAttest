@@ -1,26 +1,26 @@
 # PKIX Evidence
 
-`--format pkix-attest` is PKIX Key Attestation Evidence: a CMS `SignedData` with exactly one signature by an
+`--format pkix-evidence` is PKIX Key Attestation Evidence: a CMS `SignedData` with exactly one signature by an
 Attestation Key (AK), which Endorsers may [countersign](#countersignatures) with an Endorsement Key (EK).
 
 Create a local test CA and attestation-key certificate, then sign simulator
 Evidence and verify it against the CA:
 
 ```bash
-attesttool attest create-ak --create-test-ca --format pkix-attest
-attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt > evidence.der
+attesttool attest create-ak --create-test-ca --format pkix-evidence
+attesttool attest --sim hsm-sim --format pkix-evidence --cert-chain-file ca.crt > evidence.der
 
 # Verify the cryptographic signature and return a verification report
-cat evidence.der| attesttool verify --format pkix-attest --ca-certs ca.crt
+cat evidence.der| attesttool verify --format pkix-evidence --ca-certs ca.crt
 
 # --display returns a full json representation of the decoded evidence
-cat evidence.der| attesttool verify --format pkix-attest --ca-certs ca.crt --display
+cat evidence.der| attesttool verify --format pkix-evidence --ca-certs ca.crt --display
 ```
 
 As with all `attesttool` commands, the verifier reads stdin by default, so the final command can also be piped:
 
 ```bash
-attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt \
+attesttool attest --sim hsm-sim --format pkix-evidence --cert-chain-file ca.crt \
   | attesttool verify --ca-certs ca.crt
 ```
 
@@ -33,8 +33,8 @@ attesttool verify --ca-certs ca.crt -i evidence.der
 `-p` writes PEM:
 
 ```bash
-attesttool attest --format pkix-attest -p --cert-chain-file ca.crt \
-  -i cli/sample_claims/pkixattest/single_key_attestation.json \
+attesttool attest --format pkix-evidence -p --cert-chain-file ca.crt \
+  -i cli/sample_claims/pkixevidence/single_key_attestation.json \
   | attesttool verify --ca-certs ca.crt
 ```
 Notice that `attesttool verify` automatically detects and decodes the PEM wrapper.
@@ -51,7 +51,7 @@ trusted as given:
 ```bash
 # The AK's public key, taken from its certificate; any DER or PEM "PUBLIC KEY" will do.
 openssl x509 -inform DER -in ak.crt -pubkey -noout > ak.pub.pem
-attesttool attest --sim hsm-sim --format pkix-attest --ak-key ak.priv --sig-alg mldsa44 > bare.der
+attesttool attest --sim hsm-sim --format pkix-evidence --ak-key ak.priv --sig-alg mldsa44 > bare.der
 attesttool verify --ak-key ak.pub.pem -i bare.der
 ```
 
@@ -61,7 +61,7 @@ chain to `--ca-certs`. A self-signed AK certificate is no exception: to trust on
 
 ```bash
 ski=$(openssl x509 -inform DER -in ak.crt -noout -ext subjectKeyIdentifier | sed -n 2p | tr -d ' :')
-attesttool attest --sim hsm-sim --format pkix-attest --ak-key ak.priv --sig-alg mldsa44 \
+attesttool attest --sim hsm-sim --format pkix-evidence --ak-key ak.priv --sig-alg mldsa44 \
   --key-id "$ski" > keyid.der
 attesttool verify --ak-cert ak.crt --ca-certs ca.crt -i keyid.der   # exit 0
 attesttool verify --ak-cert ak.crt -i keyid.der                     # exit 1: untrusted
@@ -79,11 +79,11 @@ an external signing service. Any key or certificate options are ignored:
 
 ```bash
 # From the simulator
-attesttool attest --sim hsm-sim --format pkix-attest --tbs-only > tbs.der
+attesttool attest --sim hsm-sim --format pkix-evidence --tbs-only > tbs.der
 
 # From a claims file; -b writes Base64 instead of raw DER
-attesttool attest --format pkix-attest --tbs-only -b \
-  --in-file cli/sample_claims/pkixattest/single_key_attestation.json
+attesttool attest --format pkix-evidence --tbs-only -b \
+  --in-file cli/sample_claims/pkixevidence/single_key_attestation.json
 ```
 
 Unsigned Evidence has no signatures, so it cannot be verified, but it can be displayed (see
@@ -98,14 +98,14 @@ that format, and anything else is an error (exit `2`).
 
 ```bash
 # Setup: a test CA and AK certificate, and some signed Evidence
-attesttool attest create-ak --create-test-ca --format pkix-attest --force
-attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt > evidence.der
+attesttool attest create-ak --create-test-ca --format pkix-evidence --force
+attesttool attest --sim hsm-sim --format pkix-evidence --cert-chain-file ca.crt > evidence.der
 
 # Sniffed: the format is detected from the data
 attesttool verify --ca-certs ca.crt -i evidence.der                          # exit 0
 
-# Explicit: the data must be pkix-attest
-attesttool verify --format pkix-attest --ca-certs ca.crt -i evidence.der     # exit 0
+# Explicit: the data must be pkix-evidence
+attesttool verify --format pkix-evidence --ca-certs ca.crt -i evidence.der     # exit 0
 ```
 
 ## Inspecting Evidence without verifying
@@ -117,7 +117,7 @@ What it shows **has not been verified**: it warns on stderr, and the document sa
 
 ```bash
 attesttool verify --display-no-verify -i tbs.der                  # sniffed
-attesttool verify --display-no-verify --format pkix-attest -i tbs.der   # explicit
+attesttool verify --display-no-verify --format pkix-evidence -i tbs.der   # explicit
 ```
 
 ```json
@@ -126,7 +126,7 @@ attesttool verify --display-no-verify --format pkix-attest -i tbs.der   # explic
     "platform": { "hwmodel": "QXR0ZXN0VG9vbCBIU00gU2ltdWxhdG9y", "swname": "attesttool 0.1.0" },
     "transaction": { "timestamp": 1795315329 }
   },
-  "format": { "name": "PkixAttest", "description": "..." },
+  "format": { "name": "PkixEvidence", "description": "..." },
   "verified": false
 }
 ```
@@ -170,7 +170,7 @@ example `"1.2.3.4"`). The Evidence carries every purpose as an OID. When it is d
 draft's capabilities are shown by name and any other OID stays dotted:
 
 ```bash
-attesttool attest --format pkix-attest --in-file cli/sample_claims/pkixattest/multi_key_attestation.json > keys.der
+attesttool attest --format pkix-evidence --in-file cli/sample_claims/pkixevidence/multi_key_attestation.json > keys.der
 attesttool verify --display-no-verify -i keys.der   # "key_purpose": ["sign"], ["encrypt", "decrypt"], ...
 ```
 
@@ -182,7 +182,7 @@ An unknown name is an error rather than being guessed at, and PKCS#11 attribute 
 An Endorser countersigns with its EK. Here the Endorser has a test CA of its own:
 
 ```bash
-mkdir -p ek && (cd ek && attesttool attest create-ak --create-test-ca --format pkix-attest --sig-alg p256 --ak-dn "CN=Endorser" --force)
+mkdir -p ek && (cd ek && attesttool attest create-ak --create-test-ca --format pkix-evidence --sig-alg p256 --ak-dn "CN=Endorser" --force)
 
 # Verify first, then endorse: `countersign` itself verifies nothing.
 attesttool verify --ca-certs ca.crt -i evidence.der > /dev/null \
@@ -195,7 +195,7 @@ for each Endorser. The output has the input's encoding, unless `-x`, `-b` or `-p
 
 ```bash
 # A second Endorser, with a bare key, adds its countersignature; the output is PEM.
-mkdir -p ek2 && (cd ek2 && attesttool attest create-ak --create-test-ca --format pkix-attest --sig-alg p256 --force)
+mkdir -p ek2 && (cd ek2 && attesttool attest create-ak --create-test-ca --format pkix-evidence --sig-alg p256 --force)
 attesttool countersign -i endorsed.der --ek-key ek2/ak.priv --sig-alg p256 -p > endorsed-twice.pem
 openssl x509 -inform DER -in ek2/ak.crt -pubkey -noout > ek2.pub.pem
 

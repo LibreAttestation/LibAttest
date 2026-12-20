@@ -30,4 +30,4 @@ target
 *.pem
 
 # The checked-in test PKI (see the README.md there)
-!src/formats/pkixattest/tests/fixtures/*.crt
+!src/formats/pkixevidence/tests/fixtures/*.crt

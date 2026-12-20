@@ -5,8 +5,8 @@
 
 use attest::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate};
 use attest::crypto::ak::AkSigner;
-use attest::formats::pkixattest::{EvidenceValidationError as Invalid, PkixAttestError, PkixEvidenceBuilder};
-use attest::formats::pkixattest::oids;
+use attest::formats::pkixevidence::{EvidenceValidationError as Invalid, PkixEvidenceError, PkixEvidenceBuilder};
+use attest::formats::pkixevidence::oids;
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::{Signer, SigningAlg, SigningKey};
 use rasn::prelude::{ObjectIdentifier, Oid};
@@ -20,13 +20,13 @@ fn from_json<'k>(json: &str) -> Result<PkixEvidenceBuilder<'static, 'k>, FormatE
 }
 
 /// The error is `InvalidEvidence(expected)`.
-fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: Invalid) {
-    assert_eq!(result.unwrap_err(), PkixAttestError::InvalidEvidence(expected));
+fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>, expected: Invalid) {
+    assert_eq!(result.unwrap_err(), PkixEvidenceError::InvalidEvidence(expected));
 }
 
 /// The error is `UnregisteredType`, naming `what`.
-fn assert_unknown<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, what: &str) {
-    assert_eq!(result.unwrap_err(), PkixAttestError::UnregisteredType(what.to_string()));
+fn assert_unknown<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>, what: &str) {
+    assert_eq!(result.unwrap_err(), PkixEvidenceError::UnregisteredType(what.to_string()));
 }
 
 fn signing_fixtures(dn: &str) -> (SigningKey, Certificate) {
@@ -231,19 +231,19 @@ fn test_add_signer_rejects_bad_signers_and_leaves_the_builder_unchanged() {
     let mut builder = base_builder();
     let before = payload_der(&builder);
 
-    let rejections: [(AkSigner, fn(&PkixAttestError) -> bool); 4] = [
+    let rejections: [(AkSigner, fn(&PkixEvidenceError) -> bool); 4] = [
         // A key that does not match the certificate: the crypto layer's check.
         (AkSigner::from_certificate(c2.clone(), Vec::new()).with_key(&k1), |error| {
-            matches!(error, PkixAttestError::Signer(message) if message.contains("certificate's public key does not match"))
+            matches!(error, PkixEvidenceError::Signer(message) if message.contains("certificate's public key does not match"))
         }),
         // A key that does not match the SPKI.
         (AkSigner::from_spki(spki_of(&k2)).with_key(&k1), |error| {
-            *error == PkixAttestError::InvalidEvidence(Invalid::SignerKeyMismatch)
+            *error == PkixEvidenceError::InvalidEvidence(Invalid::SignerKeyMismatch)
         }),
         (AkSigner::from_spki(spki_of(&k2)).with_key_id(Vec::new()), |error| {
-            *error == PkixAttestError::InvalidEvidence(Invalid::EmptyKeyId)
+            *error == PkixEvidenceError::InvalidEvidence(Invalid::EmptyKeyId)
         }),
-        (AkSigner::from_spki(vec![1, 2, 3]), |error| *error == PkixAttestError::InvalidEvidence(Invalid::InvalidClaimValue)),
+        (AkSigner::from_spki(vec![1, 2, 3]), |error| *error == PkixEvidenceError::InvalidEvidence(Invalid::InvalidClaimValue)),
     ];
     for (signer, expected) in rejections {
         let error = builder.add_signer(signer).unwrap_err();
@@ -283,9 +283,9 @@ fn test_add_signer_does_not_change_the_payload() {
     assert_eq!(builder.elements().len(), 1);
 
     // A builder with no transaction element in its registry can still take a signer.
-    let mut elements = attest::formats::pkixattest::KnownElementTypes::new();
+    let mut elements = attest::formats::pkixevidence::KnownElementTypes::new();
     elements
-        .add(attest::formats::pkixattest::ElementConfig::new("device", oid(&[1, 3, 6, 1, 4, 1, 99999, 1]), false))
+        .add(attest::formats::pkixevidence::ElementConfig::new("device", oid(&[1, 3, 6, 1, 4, 1, 99999, 1]), false))
         .unwrap();
     let mut custom = PkixEvidenceBuilder::new_with_types(Some(&elements), None);
     custom.add_signer(AkSigner::from_spki(spki_of(&key)).with_key(&key)).unwrap();

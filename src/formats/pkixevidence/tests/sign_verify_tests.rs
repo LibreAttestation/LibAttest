@@ -10,8 +10,8 @@ mod common;
 use attest::crypto::ak::{Ak, AkSigner};
 use attest::crypto::key_resolver::{KeyIdResolver, PinnedKeyResolver, ResolvedKey};
 use attest::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
-use attest::formats::pkixattest::{
-    oids, Attribute, CountersignatureReport, EkTrust, EvidenceValidationError as Invalid, PkixAttestError,
+use attest::formats::pkixevidence::{
+    oids, Attribute, CountersignatureReport, EkTrust, EvidenceValidationError as Invalid, PkixEvidenceError,
     PkixEvidence, PkixEvidenceBuilder, SignatureStatus, SignerIdentifier, Unverified, VerificationReport,
 };
 use attest::formats::{EvidenceFormat, FormatError};
@@ -24,16 +24,16 @@ fn builder<'ak>() -> PkixEvidenceBuilder<'static, 'ak> {
     PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap()
 }
 
-fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: Invalid) {
-    assert_eq!(result.unwrap_err(), PkixAttestError::InvalidEvidence(expected));
+fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>, expected: Invalid) {
+    assert_eq!(result.unwrap_err(), PkixEvidenceError::InvalidEvidence(expected));
 }
 
-fn assert_signer_error<T: std::fmt::Debug>(result: Result<T, PkixAttestError>) {
-    assert!(matches!(result, Err(PkixAttestError::Signer(_))), "{result:?}");
+fn assert_signer_error<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>) {
+    assert!(matches!(result, Err(PkixEvidenceError::Signer(_))), "{result:?}");
 }
 
-fn assert_incomplete<T: std::fmt::Debug>(result: Result<T, PkixAttestError>) {
-    assert!(matches!(result, Err(PkixAttestError::Incomplete(_))), "{result:?}");
+fn assert_incomplete<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>) {
+    assert!(matches!(result, Err(PkixEvidenceError::Incomplete(_))), "{result:?}");
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn a_pending_signer_blocks_encoding_until_its_signature_is_attached() {
     assert_incomplete(evidence.evidence());
     assert!(matches!(
         EvidenceFormat::encode(&evidence),
-        Err(FormatError::PkixAttestError(PkixAttestError::Incomplete(_)))
+        Err(FormatError::PkixEvidenceError(PkixEvidenceError::Incomplete(_)))
     ));
 
     let message = evidence.to_be_signed().unwrap();
@@ -390,8 +390,8 @@ fn an_rsa_pss_hash_other_than_the_digest_algorithm_is_malformed() {
 #[cfg(feature = "allow_lenient_parsing")]
 #[test]
 fn the_report_says_how_the_evidence_was_decoded() {
-    use attest::formats::pkixattest::known_claims::ClaimConfig;
-    use attest::formats::pkixattest::{oids, ClaimValueType};
+    use attest::formats::pkixevidence::known_claims::ClaimConfig;
+    use attest::formats::pkixevidence::{oids, ClaimValueType};
     use attest::formats::{ClaimValue, ParsingMode};
 
     let unknown = rasn::prelude::Oid::new(&[1u32, 3, 6, 1, 4, 1, 32473, 1]).unwrap().to_owned();
@@ -789,12 +789,12 @@ fn decode_as_covers_signed_evidence_and_its_payload() {
     use attest::formats::{decode_as, AttestationData, SupportedFormat};
 
     let signed = certified_evidence(Vec::new()).to_pem().unwrap();
-    let data = decode_as(signed.as_bytes(), SupportedFormat::PkixAttest).unwrap();
+    let data = decode_as(signed.as_bytes(), SupportedFormat::PkixEvidence).unwrap();
     assert!(matches!(data, AttestationData::SignedPkixEvidence(_)));
-    assert_eq!(data.format_metadata().name, "PkixAttest");
+    assert_eq!(data.format_metadata().name, "PkixEvidence");
 
     let payload = EvidenceFormat::encode(&builder()).unwrap();
-    let data = decode_as(&payload, SupportedFormat::PkixAttest).unwrap();
+    let data = decode_as(&payload, SupportedFormat::PkixEvidence).unwrap();
     assert!(matches!(data, AttestationData::PkixEvidence(_)));
 
     assert!(decode_as(signed.as_bytes(), SupportedFormat::PlainJSON).is_err());
@@ -852,8 +852,8 @@ fn verified_evidence_has_its_report_in_its_json_form() {
 /// Signed Evidence may hold what the registries don't know, which the structured form can't name.
 #[test]
 fn the_json_form_shows_an_unregistered_claim_by_its_oid() {
-    use attest::formats::pkixattest::known_claims::ClaimConfig;
-    use attest::formats::pkixattest::ClaimValueType;
+    use attest::formats::pkixevidence::known_claims::ClaimConfig;
+    use attest::formats::pkixevidence::ClaimValueType;
 
     let claim = ClaimConfig {
         oid: rasn::prelude::Oid::new(&[1, 3, 6, 1, 4, 1, 32473, 1]).unwrap().to_owned(),

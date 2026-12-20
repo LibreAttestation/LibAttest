@@ -44,14 +44,14 @@
 //! ~~~
 //!
 //! The module doesn't wrap the formats. An Attester builds its Evidence with the format's own builder, for PKIX
-//! Evidence [`PkixEvidenceBuilder`] (see [`crate::formats::pkixattest`]), registers its signer there and signs.
+//! Evidence [`PkixEvidenceBuilder`] (see [`crate::formats::pkixevidence`]), registers its signer there and signs.
 //! What is here are utilities for that: [`builder_from_json`] reads claims from JSON, and [`add_timestamp`] records
 //! the time. [`ClaimValue`], the value of a claim, is re-exported from [`crate::formats`].
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::formats::pkixattest::{
-    oids, ClaimValueType, KnownClaimTypes, PkixAttestError, PkixEvidenceBuilder,
+use crate::formats::pkixevidence::{
+    oids, ClaimValueType, KnownClaimTypes, PkixEvidenceError, PkixEvidenceBuilder,
 };
 use crate::formats::plainjson::PlainJsonBlob;
 pub use crate::formats::ClaimValue;
@@ -102,7 +102,7 @@ pub fn builder_from_json<'ak>(json: &str) -> Result<PkixEvidenceBuilder<'static,
         let config = claim_types
             .get_by_name(name)
             .or_else(|| claim_types.get_by_oid(&oids::parse_oid(name).ok()?))
-            .ok_or_else(|| PkixAttestError::UnregisteredType(format!("claim \"{name}\"")))?;
+            .ok_or_else(|| PkixEvidenceError::UnregisteredType(format!("claim \"{name}\"")))?;
         let value = match value {
             serde_json::Value::String(value) => ClaimValue::String(value.clone()),
             serde_json::Value::Bool(value) => ClaimValue::Bool(*value),
@@ -120,7 +120,7 @@ pub fn builder_from_json<'ak>(json: &str) -> Result<PkixEvidenceBuilder<'static,
 }
 
 /// Adds the current time as the `transaction.timestamp` claim, unless `builder` already has that claim.
-pub fn add_timestamp(builder: &mut PkixEvidenceBuilder<'_, '_>) -> Result<(), PkixAttestError> {
+pub fn add_timestamp(builder: &mut PkixEvidenceBuilder<'_, '_>) -> Result<(), PkixEvidenceError> {
     let claim = &oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP;
     if builder.has_claim(claim) {
         return Ok(());

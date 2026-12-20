@@ -225,13 +225,13 @@ fn rsa_pss_hash_follows_the_modulus_size() {
     }
     check::<sha2::Sha384>(
         3072,
-        include_str!("../../formats/pkixattest/tests/fixtures/ak-rsa3072.key"),
+        include_str!("../../formats/pkixevidence/tests/fixtures/ak-rsa3072.key"),
         "304106092a864886f70d01010a3034a00f300d06096086480165030402020500a11c301a06092a864886f70d010108300d0609\
          6086480165030402020500a203020130",
     );
     check::<sha2::Sha512>(
         4096,
-        include_str!("../../formats/pkixattest/tests/fixtures/ak-rsa4096.key"),
+        include_str!("../../formats/pkixevidence/tests/fixtures/ak-rsa4096.key"),
         "304106092a864886f70d01010a3034a00f300d06096086480165030402030500a11c301a06092a864886f70d010108300d0609\
          6086480165030402030500a203020140",
     );
@@ -507,11 +507,11 @@ fn pinned_key_resolver_finds_a_key_by_derived_or_mapped_key_id() {
         let spki = der::pem::decode_vec(pem.as_bytes()).unwrap().1;
         PublicKey::from_spki_der(&spki).unwrap()
     };
-    let key = pinned(include_str!("../../formats/pkixattest/tests/fixtures/uncertified-ak.spki"));
+    let key = pinned(include_str!("../../formats/pkixevidence/tests/fixtures/uncertified-ak.spki"));
     let other = PublicKey::from_spki_der(&rsa_2048_key().subject_public_key_info_der().unwrap()).unwrap();
     let expected = Some(ResolvedKey::Uncertified(key.spki_der().to_vec()));
     let resolver = PinnedKeyResolver::new(&[other, pinned(include_str!(
-        "../../formats/pkixattest/tests/fixtures/uncertified-ak.spki"
+        "../../formats/pkixevidence/tests/fixtures/uncertified-ak.spki"
     ))])
     .with_mapping(b"serial 1", &key);
 

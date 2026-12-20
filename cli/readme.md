@@ -16,14 +16,14 @@ curve-specific SHA-2 digest.
 Signed Evidence is checked before it is written: `attest` decodes its own output with the library's Strict
 `PkixEvidence::from_der` and fails, writing nothing, if that is rejected.
 
-`--format` is `plain-json` (the default) or `pkix-attest`, PKIX Key Attestation Evidence in the draft's CMS
+`--format` is `plain-json` (the default) or `pkix-evidence`, PKIX Key Attestation Evidence in the draft's CMS
 envelope. That Evidence has exactly one signer, so there is at most one `--signer`. `attest create-ak --format
-pkix-attest` selects its AK certificate profile.
+pkix-evidence` selects its AK certificate profile.
 
 The output is raw DER by default. `-x` writes it as lowercase hex, `-b` as Base64, and
 `-p` / `--pem` as PEM: one block labelled `EVIDENCE` (RFC 7468: 64-column lines, LF
 line endings, a final newline). These three options exclude each other. Only signed
-pkix-attest Evidence has a PEM form, so `--pem` is an error with `--tbs-only` or with
+pkix-evidence Evidence has a PEM form, so `--pem` is an error with `--tbs-only` or with
 plain JSON.
 
 Private-key files are unencrypted PKCS#8 DER. ML-DSA imports also accept an
@@ -35,7 +35,7 @@ key files must be converted to RFC 9881 PKCS#8 or replaced.
 ## Verifier
 
 ```text
-attesttool verify [-f pkix-attest] [-i FILE]
+attesttool verify [-f pkix-evidence] [-i FILE]
   [--ca-certs FILE]... [--ak-cert FILE]... [--ak-key FILE]...
   [--ek-ca-certs FILE]... [--ek-cert FILE]... [--ek-key FILE]...
   [--at-time TIME] [--display | --display-no-verify] [-v]
@@ -102,8 +102,8 @@ attesttool verify [-f pkix-attest] [-i FILE]
 ### Example
 
 ```bash
-attesttool attest create-ak --create-test-ca --format pkix-attest
-attesttool attest --sim hsm-sim --format pkix-attest --cert-chain-file ca.crt > evidence.der
+attesttool attest create-ak --create-test-ca --format pkix-evidence
+attesttool attest --sim hsm-sim --format pkix-evidence --cert-chain-file ca.crt > evidence.der
 attesttool verify --ca-certs ca.crt -i evidence.der
 ```
 
@@ -119,7 +119,7 @@ attesttool countersign --ek-key FILE (--ek-cert-file FILE | --sig-alg ALG) [-i F
   [--key-id HEX] [--cert-chain-file FILE]... [--attr OID=HEX]... [-x | -b | -p]
 ```
 
-Adds a countersignature, made with an Endorsement Key, to signed pkix-attest Evidence; countersignatures already
+Adds a countersignature, made with an Endorsement Key, to signed pkix-evidence Evidence; countersignatures already
 there are kept. The input's encoding is detected as for `verify`, and the output has the same encoding unless `-x`,
 `-b` or `-p` is given. The input is decoded Strict. Nothing is verified. `--cert-chain-file` needs `--ek-cert-file`.
 Errors exit with `1` (`2` for command-line usage errors). See [docs/cli_examples.md](../docs/cli_examples.md).

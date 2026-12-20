@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use crate::codecs::der::encode;
 use crate::crypto::ak::AkSigner;
 use crate::crypto::x509::parse_certificates;
-use crate::formats::pkixattest::{oids, PkixEvidence, PkixEvidenceBuilder, Unverified};
+use crate::formats::pkixevidence::{oids, PkixEvidence, PkixEvidenceBuilder, Unverified};
 
 /// Evidence with a pending signer: the fixture AK, certified or not.
 fn pending(certified: bool) -> PkixEvidence<'static, Unverified> {

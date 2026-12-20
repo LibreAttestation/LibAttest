@@ -1,11 +1,11 @@
 use crate::attester::{add_timestamp, builder_from_json, ClaimValue};
-use crate::formats::pkixattest::{oids, EvidenceValidationError as Invalid, PkixAttestError, PkixEvidenceBuilder};
+use crate::formats::pkixevidence::{oids, EvidenceValidationError as Invalid, PkixEvidenceError, PkixEvidenceBuilder};
 use crate::formats::{EvidenceFormat, FormatError};
 
 fn assert_invalid<T>(result: Result<T, FormatError>, expected: Invalid) {
     assert_eq!(
         result.map(|_| ()),
-        Err(FormatError::PkixAttestError(PkixAttestError::InvalidEvidence(expected)))
+        Err(FormatError::PkixEvidenceError(PkixEvidenceError::InvalidEvidence(expected)))
     );
 }
 
@@ -62,7 +62,7 @@ fn unknown_and_invalid_flat_claims_are_errors() {
         assert!(
             matches!(
                 result,
-                Err(FormatError::PkixAttestError(PkixAttestError::UnregisteredType(what))) if what.contains(name)
+                Err(FormatError::PkixEvidenceError(PkixEvidenceError::UnregisteredType(what))) if what.contains(name)
             ),
             "{name}"
         );

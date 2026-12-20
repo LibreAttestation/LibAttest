@@ -13,8 +13,8 @@ use rasn::prelude::{Any, Integer, ObjectIdentifier, Oid, Utf8String};
 use super::EvidenceValidationError as Invalid;
 
 /// The error is `InvalidEvidence(expected)`.
-fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixAttestError>, expected: Invalid) {
-    assert_eq!(result.unwrap_err(), PkixAttestError::InvalidEvidence(expected));
+fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>, expected: Invalid) {
+    assert_eq!(result.unwrap_err(), PkixEvidenceError::InvalidEvidence(expected));
 }
 
 const SPKI_DER: &[u8] = &[0x30, 0x0a, 0x30, 0x04, 0x06, 0x02, 0x2a, 0x03, 0x03, 0x02, 0x00, 0xaa];
@@ -251,11 +251,11 @@ fn the_reserved_ak_spki_oid_is_an_ordinary_unrecognized_claim() {
     let mut builder = PkixEvidenceBuilder::new();
     assert!(matches!(
         builder.add_claim_by_name("ak-spki".into(), Some(ClaimValue::Bytes(SPKI_DER.to_vec()))),
-        Err(PkixAttestError::UnregisteredType(_))
+        Err(PkixEvidenceError::UnregisteredType(_))
     ));
     assert!(matches!(
         builder.add_claim_by_oid(&reserved, Some(ClaimValue::Bytes(SPKI_DER.to_vec()))),
-        Err(PkixAttestError::UnregisteredType(_))
+        Err(PkixEvidenceError::UnregisteredType(_))
     ));
     assert!(builder.elements().is_empty());
 
@@ -552,9 +552,9 @@ fn payload_validation_rejects_invalid_structure() {
 
 // ---- claim names and registry collisions ----------------------------------------------------
 
-fn assert_conflict<T: std::fmt::Debug>(result: Result<T, PkixAttestError>) {
+fn assert_conflict<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>) {
     assert!(
-        matches!(&result, Err(PkixAttestError::RegistryConflict(message)) if message.contains("name conflicts")),
+        matches!(&result, Err(PkixEvidenceError::RegistryConflict(message)) if message.contains("name conflicts")),
         "{result:?}"
     );
 }
@@ -683,7 +683,7 @@ fn claim_config_registration_uses_shared_name_collision_checker() {
         let new_oid = config.oid.clone();
         let result = claims.add(config);
         assert!(
-            matches!(&result, Err(PkixAttestError::RegistryConflict(message)) if message.contains("name conflicts")),
+            matches!(&result, Err(PkixEvidenceError::RegistryConflict(message)) if message.contains("name conflicts")),
             "{name} {aliases:?}: {result:?}"
         );
         assert!(claims.get_by_oid(&new_oid).is_none(), "{name} {aliases:?} was added anyway");

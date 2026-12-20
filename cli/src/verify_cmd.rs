@@ -9,7 +9,7 @@ use attest::crypto;
 use attest::crypto::x509::{SubjectPublicKey, TrustedKeysAndCerts};
 use attest::formats::format_sniffer::decode_with_sniffer;
 use attest::formats::{decode_as_with, AttestationData, FormatError, ParsingMode, SupportedFormat};
-use attest::formats::pkixattest::{
+use attest::formats::pkixevidence::{
     Attribute, CountersignatureReport, EkTrust, SignatureStatus, SignerIdentifier, VerificationReport,
 };
 use attest::verifier;
@@ -90,7 +90,7 @@ fn run_inner(
         AttestationData::SignedPkixEvidence(evidence) => evidence,
         _ => {
             let what = match data {
-                AttestationData::PkixEvidence(_) => "unsigned PkixAttest PkixEvidence".to_string(),
+                AttestationData::PkixEvidence(_) => "unsigned PkixEvidence PkixEvidence".to_string(),
                 _ => format!("{} data", data.format_metadata().name),
             };
             return Err(format!("{what} cannot be verified; use --display-no-verify to display it"));

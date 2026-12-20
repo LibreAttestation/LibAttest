@@ -49,7 +49,7 @@ All roles are included in the full library and CLI builds. Custom builds can cho
 
 ## Attestation Data Formats
 
-While RATS Roles are generic across different remote attestation technologies, the actual attestation data format will vary by application; for example a network Hardware Security Module may attest cryptographic keys that it contains using the PKIXAttestation, whereas a FIDO2 token used for authenticating to a website may use a proprietary format wrapped in the Webauthn protocol.
+While RATS Roles are generic across different remote attestation technologies, the actual attestation data format will vary by application; for example a network Hardware Security Module may attest cryptographic keys that it contains using the PKIXEvidence, whereas a FIDO2 token used for authenticating to a website may use a proprietary format wrapped in the Webauthn protocol.
 
 This library aims to support a wide range of publicly standardized formats as well as a selection of proprietary formats.
 

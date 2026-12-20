@@ -8,7 +8,7 @@
 //! PKIX Attestation.
 //!
 //! ```
-//! use attest::formats::pkixattest::PkixEvidenceBuilder;
+//! use attest::formats::pkixevidence::PkixEvidenceBuilder;
 //! use attest::formats::EvidenceFormat;
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let json = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"k1"}]}"#;
@@ -27,7 +27,7 @@
 //!
 //! ```
 //! use attest::crypto::ak::AkSigner;
-//! use attest::formats::pkixattest::{PkixEvidence, PkixEvidenceBuilder};
+//! use attest::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
 //! use attest::{Signer, SigningAlg, SigningKey};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
@@ -60,13 +60,13 @@
 //! version 3, no `crls`, only `certificate` choices, exactly one `SignerInfo`, a `version` that fits the `sid`,
 //! `content-type` and `message-digest` signed attributes, and an `eContent` that is a valid `PkixEvidence`. A
 //! violation of one of those, or input that is not DER or does not decode as the type it should be, is
-//! [`PkixAttestError::InvalidEvidence`], with the [`EvidenceValidationError`] that says which. **Decoding does not
+//! [`PkixEvidenceError::InvalidEvidence`], with the [`EvidenceValidationError`] that says which. **Decoding does not
 //! verify the signature**; see "Verifying" below.
 //!
 //! What the draft lets a receiver skip, `from_der` rejects: signed attributes beyond `content-type`,
 //! `message-digest` and `signing-certificate-v2` (the forbidden `signing-time` is one) and unsigned attributes other
 //! than `countersignature`; and elements and claims that the registries given to `from_der` do not have. Each is
-//! [`PkixAttestError::Unrecognized`], carrying the [`UnrecognizedItem`]. Custom elements and claims are an
+//! [`PkixEvidenceError::Unrecognized`], carrying the [`UnrecognizedItem`]. Custom elements and claims are an
 //! extension point of the draft, so ones that the given registries do recognize are accepted. A `countersignature` is recognized by its attribute type, and its value is
 //! not decoded. An entry in `digestAlgorithms` beyond the `SignerInfo`'s is ignored: the set is not signed.
 //!
@@ -76,11 +76,11 @@
 //!
 #![cfg_attr(feature = "allow_lenient_parsing", doc = r##"
 ```
-use attest::formats::pkixattest::{PkixEvidence, UnrecognizedItem};
+use attest::formats::pkixevidence::{PkixEvidence, UnrecognizedItem};
 use attest::formats::ParsingMode;
 # use attest::crypto::ak::AkSigner;
-# use attest::formats::pkixattest::known_claims::ClaimConfig;
-# use attest::formats::pkixattest::{oids, ClaimValueType, PkixAttestError, PkixEvidenceBuilder};
+# use attest::formats::pkixevidence::known_claims::ClaimConfig;
+# use attest::formats::pkixevidence::{oids, ClaimValueType, PkixEvidenceError, PkixEvidenceBuilder};
 # use attest::{Signer, SigningAlg, SigningKey};
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
@@ -99,7 +99,7 @@ use attest::formats::ParsingMode;
 
 // This Evidence has a claim that the built-in registries don't know, so Strict decoding rejects it.
 let rejected = PkixEvidence::from_der(&received, None, None);
-assert!(matches!(rejected, Err(PkixAttestError::Unrecognized(_))));
+assert!(matches!(rejected, Err(PkixEvidenceError::Unrecognized(_))));
 
 // Accepting such claims is the caller's choice, and what was accepted is listed.
 let evidence = PkixEvidence::from_der_with(&received, ParsingMode::StrictIgnoreUnrecognized, None, None)?;
@@ -123,7 +123,7 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //! use attest::crypto::key_resolver::PinnedKeyResolver;
 //! use attest::crypto::x509::TrustedKeysAndCerts;
 //! use attest::crypto::PublicKey;
-//! use attest::formats::pkixattest::{PkixEvidence, PkixEvidenceBuilder};
+//! use attest::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
 //! use attest::{Signer, SigningAlg, SigningKey};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
@@ -159,7 +159,7 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //! use attest::crypto::ak::AkSigner;
 //! use attest::crypto::x509::{SubjectPublicKey, TrustedKeysAndCerts};
 //! use attest::crypto::PublicKey;
-//! use attest::formats::pkixattest::{EkTrust, PkixEvidence, PkixEvidenceBuilder, SignatureStatus};
+//! use attest::formats::pkixevidence::{EkTrust, PkixEvidence, PkixEvidenceBuilder, SignatureStatus};
 //! use attest::{Signer, SigningAlg, SigningKey};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
@@ -245,7 +245,7 @@ pub(crate) mod asn1;
 //   `PkixEvidence::signer_info` and `PkixEvidence::evidence` return, and those needed to name and match their fields.
 pub use asn1::{Attribute, ContentInfo, IssuerAndSerialNumber, SignerIdentifier, SignerInfo};
 pub mod errors;
-pub use errors::{EvidenceValidationError, PkixAttestError};
+pub use errors::{EvidenceValidationError, PkixEvidenceError};
 mod json;
 pub mod known_claims;
 pub use known_claims::KnownClaimTypes;

@@ -14,11 +14,11 @@ use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate as CryptoCertificate, TrustedKeysAndCerts};
 use crate::crypto::{digest, signature_algorithm_name, CryptoError, DigestAlgorithm, PublicKey};
 use crate::crypto::signature_hash_algorithm;
-use crate::formats::pkixattest::{
+use crate::formats::pkixevidence::{
     asn1, oids, profile, signed_attrs, validate_ak_certificate, CountersignatureReport, EkTrust, PkixEvidence,
 };
 #[cfg(feature = "allow_lenient_parsing")]
-use crate::formats::pkixattest::UnrecognizedItem;
+use crate::formats::pkixevidence::UnrecognizedItem;
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::ParsingMode;
 

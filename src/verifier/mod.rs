@@ -45,40 +45,10 @@
 //! ~~~
 //!
 //! [`verify`] verifies decoded Evidence of any format, as from [`decode_as`](crate::formats::decode_as). A Verifier
-//! that knows the format can instead call the format's own type, for PKIX Evidence
-//! [`PkixEvidence::verify`](crate::formats::pkixevidence::PkixEvidence::verify) (see
-//! [`crate::formats::pkixevidence`]). Verification checks
-//! signatures, signer identity, AK certificate key usage and EKU, and certification paths. It does not evaluate
-//! nonces or appraise claims, and does not check revocation (CRL or OCSP). [`pinned_key`] and [`add_distinct`] help
-//! build the trust that verification takes.
-//!
-//! The `id-kp-attestationKey` EKU is still a placeholder OID (see [`crate::formats::pkixevidence`]), which limits
-//! interoperability until the draft assigns it.
-//!
-//! ```
-//! use attest::crypto::x509::TrustedKeysAndCerts;
-//! use attest::formats::pkixevidence::PkixEvidence;
-//! use attest::verifier::pinned_key;
-//! # use attest::crypto::ak::AkSigner;
-//! # use attest::formats::pkixevidence::PkixEvidenceBuilder;
-//! # use attest::{Signer, SigningAlg, SigningKey};
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! # let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
-//! # let spki = ak.subject_public_key_info_der()?;
-//! # let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None)?;
-//! # builder.add_signer(AkSigner::from_spki(spki.clone()).with_key(&ak))?;
-//! # let received = builder.sign()?.to_der()?;
-//! # let time = 0;
-//! let ak_keys = [pinned_key(&spki)?];
-//! let trust = TrustedKeysAndCerts { ak_keys: &ak_keys, ak_certificates: &[], trust_anchors: &[] };
-//! let verified = PkixEvidence::from_der(&received, None, None)?
-//!     .verify(&trust, None, None, time)
-//!     .map_err(|failed| format!("{:?}", failed.report))?;
-//! // The "key" element, and "transaction", which holds the time that signing added.
-//! assert_eq!(verified.elements().len(), 2);
-//! # Ok(())
-//! # }
-//! ```
+//! that knows the format can instead call the format's own type directly for more control over the verification.
+//! Verification checks signatures, signer identity, AK certificate key usage and EKU, and certification paths.
+//! It does not evaluate nonces or appraise claims, and does not check revocation (CRL or OCSP). [`pinned_key`]
+//! and [`add_distinct`] help build the trust that verification takes.
 
 use bouncycastle_utils::ct;
 
@@ -158,5 +128,5 @@ pub fn add_distinct(list: &mut Vec<Certificate>, certificates: Vec<Certificate>)
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
-mod tests;
+#[path = "tests/mod.rs"]
+mod r#mod;

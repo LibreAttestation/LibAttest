@@ -2,7 +2,7 @@
 //!
 //! ```sh
 //! cargo run --example pkixevidence_sample > evidence.pem
-//! attesttool verify --format pkix-evidence --ak-key ak.spki -i evidence.pem --display
+//! attesttool verify --format pkix-evidence --ak-key ak_spki.der -i evidence.pem --display
 //! ```
 
 use std::error::Error;
@@ -70,5 +70,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Sign and encode.
     let evidence = builder.sign()?;
     print!("{}", evidence.to_pem()?);
+    // The AK public key, for verifying the evidence with `attesttool verify --ak-key`.
+    std::fs::write("ak_spki.der", ak_spki)?;
     Ok(())
 }

@@ -184,7 +184,7 @@ An Endorser countersigns with its EK. Here the Endorser has a test CA of its own
 ```bash
 mkdir -p ek && (cd ek && attesttool attest create-ak --create-test-ca --format pkix-evidence --sig-alg p256 --ak-dn "CN=Endorser" --force)
 
-# Verify first, then endorse: `countersign` itself verifies nothing.
+# Verify first to ensure that the evidence you're counter-signing is correct and trusted, then endorse: `countersign` itself verifies nothing.
 attesttool verify --ca-certs ca.crt -i evidence.der > /dev/null \
   && attesttool countersign -i evidence.der --ek-key ek/ak.priv --ek-cert-file ek/ak.crt \
        --cert-chain-file ek/ca.crt --attr 1.3.6.1.4.1.32473.1=0c026869 > endorsed.der

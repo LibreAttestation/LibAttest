@@ -1,8 +1,8 @@
 use super::*;
 use crate::crypto::x509::parse_certificates;
 
-const CERTIFICATE: &[u8] = include_bytes!("../formats/pkixevidence/tests/fixtures/ak-ecdsa.crt");
-const INTERMEDIATE: &[u8] = include_bytes!("../formats/pkixevidence/tests/fixtures/int.crt");
+const CERTIFICATE: &[u8] = include_bytes!("../../formats/pkixevidence/tests/fixtures/ak-ecdsa.crt");
+const INTERMEDIATE: &[u8] = include_bytes!("../../formats/pkixevidence/tests/fixtures/int.crt");
 
 #[test]
 fn a_pinned_key_must_be_a_bare_key() {

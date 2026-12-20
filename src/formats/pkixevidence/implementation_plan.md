@@ -34,8 +34,8 @@ Last updated 2026-12-20. Update this section at the end of every phase, along wi
 | 9 to 12 | not started | |
 
 **Code review progress** (working outside to inside): reviewed so far are the CLI changes, the sample code
-(`docs/sample_code/pkixevidence`) and the `attester` module. **Start the next review session with the `verifier`
-module.**
+(`docs/sample_code/pkixevidence`), and the `attester` and `verifier` modules. **Next: `formats/mod.rs` (the
+`EvidenceFormat` trait and the format sniffer), then `pkixevidence/pkix_evidence.rs`.**
 
 **What works today.** `pkixevidence` is the only PKIX Evidence format (`SupportedFormat::PkixEvidence`, CLI
 `--format pkix-evidence`): it is sniffed, built, signed, decoded, verified and countersigned through the library and the

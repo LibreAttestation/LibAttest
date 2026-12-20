@@ -16,15 +16,14 @@ curve-specific SHA-2 digest.
 Signed Evidence is checked before it is written: `attest` decodes its own output with the library's Strict
 `PkixEvidence::from_der` and fails, writing nothing, if that is rejected.
 
-`--format` is `plain-json` (the default) or `pkix-evidence`, PKIX Key Attestation Evidence in the draft's CMS
-envelope. That Evidence has exactly one signer, so there is at most one `--signer`. `attest create-ak --format
-pkix-evidence` selects its AK certificate profile.
+`--format` is `pkix-evidence` (the default, and the only format), PKIX Key Attestation Evidence in the draft's CMS
+envelope. That Evidence has exactly one signer. `attest create-ak --format pkix-evidence`
+selects its AK certificate profile.
 
 The output is raw DER by default. `-x` writes it as lowercase hex, `-b` as Base64, and
 `-p` / `--pem` as PEM: one block labelled `EVIDENCE` (RFC 7468: 64-column lines, LF
 line endings, a final newline). These three options exclude each other. Only signed
-pkix-evidence Evidence has a PEM form, so `--pem` is an error with `--tbs-only` or with
-plain JSON.
+Evidence has a PEM form, so `--pem` is an error with `--tbs-only`.
 
 Private-key files are unencrypted PKCS#8 DER. ML-DSA imports also accept an
 exact 32-byte raw seed for the selected parameter set; standalone raw expanded
@@ -103,7 +102,7 @@ attesttool verify [-f pkix-evidence] [-i FILE]
 
 ```bash
 attesttool attest create-ak --create-test-ca --format pkix-evidence
-attesttool attest --sim hsm-sim --format pkix-evidence --cert-chain-file ca.crt > evidence.der
+attesttool attest --format pkix-evidence -i cli/sample_claims/pkixevidence/single_key_attestation.json --cert-chain-file ca.crt > evidence.der
 attesttool verify --ca-certs ca.crt -i evidence.der
 ```
 

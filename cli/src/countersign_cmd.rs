@@ -8,7 +8,8 @@ use attest::formats::{EvidenceFormat, SupportedFormat};
 use rasn::prelude::{Any, ObjectIdentifier, SetOf};
 
 use crate::OutputEncoding;
-use crate::attest_cmd::{decode_hex_arg, output};
+use crate::attest_cmd::output;
+use attest::codecs;
 use crate::verify_cmd::{InputEncoding, read_input, sniff_encoding_and_decode};
 
 pub(super) struct Options<'a> {
@@ -31,7 +32,7 @@ pub(super) fn run(options: &Options<'_>) -> Result<(), String> {
             return Err(format!("--attr {} is given more than once", attribute.attr_type));
         }
     }
-    let key_id = options.key_id.map(decode_hex_arg).transpose()?;
+    let key_id = options.key_id.map(codecs::hex::decode).transpose().map_err(|e| format!("--key-id: {e}"))?;
 
     let (input, input_encoding) = sniff_encoding_and_decode(read_input(options.in_file)?)?;
     let output_encoding = options.output_encoding.unwrap_or_else(|| match input_encoding {
@@ -76,7 +77,7 @@ pub(super) fn run(options: &Options<'_>) -> Result<(), String> {
         _ => evidence.to_der(),
     }
     .map_err(|error| error.to_string())?;
-    output(data, &SupportedFormat::PkixEvidence, output_encoding);
+    output(data, output_encoding);
     Ok(())
 }
 
@@ -91,6 +92,6 @@ fn parse_attribute(text: &str) -> Result<Attribute, String> {
     let (oid, value) = text.split_once('=').ok_or_else(invalid)?;
     let arcs = oid.split('.').map(str::parse).collect::<Result<Vec<u32>, _>>().map_err(|_| invalid())?;
     let oid = ObjectIdentifier::new(arcs).ok_or_else(invalid)?;
-    let value = decode_hex_arg(value).map_err(|_| invalid())?;
+    let value = codecs::hex::decode(value).map_err(|_| invalid())?;
     Ok(Attribute { attr_type: oid, attr_values: SetOf::from_vec(vec![Any::new(value)]) })
 }

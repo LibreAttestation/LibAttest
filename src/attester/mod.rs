@@ -43,22 +43,85 @@
 //!                                           Result
 //! ~~~
 //!
-//! The module doesn't wrap the formats. An Attester builds its Evidence with the format's own builder, for PKIX
-//! Evidence [`PkixEvidenceBuilder`] (see [`crate::formats::pkixevidence`]), registers its signer there and signs.
-//! What is here are utilities for that: [`builder_from_json`] reads claims from JSON, and [`add_timestamp`] records
-//! the time. [`ClaimValue`], the value of a claim, is re-exported from [`crate::formats`].
+//! [`attest`] turns claims in JSON into Evidence of a chosen [`SupportedFormat`]. An Attester that wants more control
+//! uses the format's own builder, for PKIX Evidence [`PkixEvidenceBuilder`] (see [`crate::formats::pkixevidence`]),
+//! with the utilities here: [`builder_from_json`] reads claims from JSON, and [`add_timestamp`] records the time.
+//! [`ClaimValue`], the value of a claim, is re-exported from [`crate::formats`].
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use indexmap::IndexMap;
+use serde::Deserialize;
+
+use crate::crypto::ak::AkSigner;
 use crate::formats::pkixevidence::{
-    oids, ClaimValueType, KnownClaimTypes, PkixEvidenceError, PkixEvidenceBuilder,
+    oids, ClaimValueType, KnownClaimTypes, PkixEvidence, PkixEvidenceBuilder, PkixEvidenceError,
 };
-use crate::formats::plainjson::PlainJsonBlob;
 pub use crate::formats::ClaimValue;
-use crate::formats::{EvidenceFormat, FormatError};
+use crate::formats::{EvidenceFormat, FormatError, SupportedFormat};
 
 #[cfg(test)]
 mod tests;
+
+/// Why [`attest`] failed.
+#[derive(Debug, PartialEq)]
+pub enum AttesterError {
+    /// The claims could not be read.
+    Claims(FormatError),
+    /// The claims were read, but the Evidence could not be produced.
+    Evidence(FormatError),
+}
+
+/// Turns the claims in `claims_json` into Evidence of `format`, adding the time if the claims have none.
+///
+/// With a `signer` the result is signed Evidence: DER, or with `pem` its PEM form. Without one it is the unsigned,
+/// to-be-signed payload, which has no PEM form, so `pem` is then an error. See [`builder_from_json`] for the forms
+/// the claims may take.
+pub fn attest<'ak>(
+    format: SupportedFormat,
+    claims_json: &str,
+    signer: Option<AkSigner<'ak>>,
+    pem: bool,
+) -> Result<Vec<u8>, AttesterError> {
+    match format {
+        SupportedFormat::PkixEvidence => {
+            let builder = builder_from_json(claims_json).map_err(AttesterError::Claims)?;
+            pkix_evidence(builder, signer, pem).map_err(AttesterError::Evidence)
+        }
+    }
+}
+
+fn pkix_evidence<'ak>(
+    mut builder: PkixEvidenceBuilder<'static, 'ak>,
+    signer: Option<AkSigner<'ak>>,
+    pem: bool,
+) -> Result<Vec<u8>, FormatError> {
+    add_timestamp(&mut builder)?;
+    let Some(signer) = signer else {
+        if pem {
+            return Err(FormatError::InvalidEncoding("unsigned Evidence has no PEM form".to_string()));
+        }
+        return EvidenceFormat::encode(&builder);
+    };
+    builder.add_signer(signer)?;
+    let signed = builder.sign()?;
+    let der = signed.to_der()?;
+    // Act as the draft's Presenter check: what is returned must pass a Strict decoder.
+    PkixEvidence::from_der(&der, None, None).map_err(|e| {
+        FormatError::InvalidEncoding(format!("the Evidence that was just generated fails Strict decoding: {e}"))
+    })?;
+    if pem {
+        return Ok(signed.to_pem()?.into_bytes());
+    }
+    Ok(der)
+}
+
+/// The flat form of claims.
+#[derive(Deserialize)]
+struct FlatClaims {
+    /// In the order given.
+    claims: IndexMap<String, serde_json::Value>,
+}
 
 /// Reads claims from JSON, in either of two forms, into a builder with the built-in types:
 ///
@@ -82,9 +145,10 @@ mod tests;
 /// # }
 /// ```
 pub fn builder_from_json<'ak>(json: &str) -> Result<PkixEvidenceBuilder<'static, 'ak>, FormatError> {
-    let flat = match PlainJsonBlob::from_json(json) {
+    let flat = match serde_json::from_str::<FlatClaims>(json) {
         Ok(flat) => flat,
         Err(flat_error) => {
+            let flat_error = FormatError::InvalidEncoding(flat_error.to_string());
             return PkixEvidenceBuilder::from_json(json).map_err(|structured_error| {
                 let has_claims = serde_json::from_str::<serde_json::Value>(json)
                     .map_or(true, |value| value.get("claims").is_some());

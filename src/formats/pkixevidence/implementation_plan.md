@@ -419,7 +419,7 @@ pub enum ParsingMode {
 | `formats::decode_as` (moved out of the sniffer) | `decode_as(bytes, format)` | `decode_as_with(bytes, format, parsing_mode)` |
 | `format_sniffer` | — (the module isn't compiled) | `decode_with_sniffer(bytes)`, unchanged; decodes Lenient |
 | CLI (own crate, Phase 0.8) | — | always `ParsingMode::Lenient`; `verify` prints the unrecognized items. No parsing mode option |
-| Generation (`sign()`, `add_external_signature`, `encode()`) | once nothing is pending, the complete Evidence is re-decoded in debug builds (`cfg(debug_assertions)`), with every check of `from_der` except that its elements and claims are in the registries (§3.1). The check sits in the format module, which does the signing. CLI `attest`, the HSM simulation, also decodes its output with `from_der` before writing it, acting as the draft's Presenter check | — |
+| Generation (`sign()`, `add_external_signature`, `encode()`) | once nothing is pending, the complete Evidence is re-decoded in debug builds (`cfg(debug_assertions)`), with every check of `from_der` except that its elements and claims are in the registries (§3.1). The check sits in the format module, which does the signing. CLI `attest` also decodes its output with `from_der` before writing it, acting as the draft's Presenter check | — |
 | CLI `countersign` | decodes its input with `from_der` (Phase 5): out-of-profile input is refused | — |
 | `plainjson`, structured JSON input (`from_json`) | not affected | not affected |
 
@@ -671,6 +671,9 @@ to producing and to verifying Evidence.
   report is what the IETF RATS WG calls Attestation Results, which has standardized and other formats, and building
   that out is a later project.
 - The two modules hold nothing beyond what the CLI and tests need. No new traits.
+
+**Later, 2026-12-19:** plain JSON was removed from the library, leaving `pkixevidence` as the only format, and
+`attester::attest` and `verifier::verify` now dispatch on the format, for callers that only know it at run time.
 
 ### Phase 8: Sample corpus
 

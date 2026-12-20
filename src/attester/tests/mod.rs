@@ -83,3 +83,34 @@ fn claim_values_can_be_added_to_the_builder_that_was_read() {
     builder.add_claim_by_name("hwmodel".into(), Some(ClaimValue::String("model-1".into()))).unwrap();
     assert_eq!(builder.elements().len(), 1);
 }
+
+#[test]
+fn attest_and_verify_dispatch_on_the_format() {
+    use crate::attester::{attest, AttesterError};
+    use crate::crypto::ak::AkSigner;
+    use crate::crypto::x509::TrustedKeysAndCerts;
+    use crate::crypto::{Signer, SigningAlg, SigningKey};
+    use crate::formats::{decode_as, SupportedFormat};
+    use crate::verifier::{pinned_key, verify};
+
+    const CLAIMS: &str = r#"{"key":[{"key_identifier":"k1"}]}"#;
+    let format = SupportedFormat::PkixEvidence;
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    let spki = key.subject_public_key_info_der().unwrap();
+    let signer = || Some(AkSigner::from_spki(spki.clone()).with_key(&key));
+    let ak_keys = [pinned_key(&spki).unwrap()];
+    let trust = TrustedKeysAndCerts { ak_keys: &ak_keys, ak_certificates: &[], trust_anchors: &[] };
+    let nothing = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &[] };
+
+    let signed = decode_as(&attest(format, CLAIMS, signer(), false).unwrap(), format).unwrap();
+    let outcome = verify(&signed, &trust, None, None, 0).unwrap();
+    assert!(outcome.passed() && outcome.verified_json().is_some());
+    assert!(!verify(&signed, &nothing, None, None, 0).unwrap().passed());
+    assert!(attest(format, CLAIMS, signer(), true).unwrap().starts_with(b"-----BEGIN EVIDENCE-----"));
+
+    // Without a signer: the unsigned payload, which has nothing to verify and no PEM form.
+    let unsigned = decode_as(&attest(format, CLAIMS, None, false).unwrap(), format).unwrap();
+    assert!(verify(&unsigned, &trust, None, None, 0).is_none());
+    assert!(matches!(attest(format, CLAIMS, None, true), Err(AttesterError::Evidence(_))));
+    assert!(matches!(attest(format, "{", None, false), Err(AttesterError::Claims(_))));
+}

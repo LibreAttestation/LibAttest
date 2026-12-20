@@ -59,10 +59,6 @@ path = "src/formats/pkixevidence/tests/sign_verify_tests.rs"
 name = "cms_crate_tests"
 path = "src/formats/pkixevidence/tests/cms_crate_tests.rs"
 
-[[test]]
-name = "plainjson_tests"
-path = "src/formats/plainjson/tests/plainjson_tests.rs"
-
 [[example]]
 name = "pkixevidence_sample"
 path = "docs/sample_code/pkixevidence/main.rs"

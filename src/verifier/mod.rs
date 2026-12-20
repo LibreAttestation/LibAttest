@@ -44,12 +44,13 @@
 //!                                           Result
 //! ~~~
 //!
-//! The module doesn't wrap the formats. A Verifier decodes the Evidence with the format's own type, for PKIX
-//! Evidence [`PkixEvidence`](crate::formats::pkixevidence::PkixEvidence) (see [`crate::formats::pkixevidence`]), and
-//! verifies it with [`PkixEvidence::verify`](crate::formats::pkixevidence::PkixEvidence::verify), which checks
+//! [`verify`] verifies decoded Evidence of any format, as from [`decode_as`](crate::formats::decode_as). A Verifier
+//! that knows the format can instead call the format's own type, for PKIX Evidence
+//! [`PkixEvidence::verify`](crate::formats::pkixevidence::PkixEvidence::verify) (see
+//! [`crate::formats::pkixevidence`]). Verification checks
 //! signatures, signer identity, AK certificate key usage and EKU, and certification paths. It does not evaluate
-//! nonces or appraise claims, and does not check revocation (CRL or OCSP). What is here are utilities for building
-//! the trust that verification takes: [`pinned_key`] and [`add_distinct`].
+//! nonces or appraise claims, and does not check revocation (CRL or OCSP). [`pinned_key`] and [`add_distinct`] help
+//! build the trust that verification takes.
 //!
 //! The `id-kp-attestationKey` EKU is still a placeholder OID (see [`crate::formats::pkixevidence`]), which limits
 //! interoperability until the draft assigns it.
@@ -80,11 +81,60 @@
 
 use bouncycastle_utils::ct;
 
-use crate::crypto::x509::{public_key_spki_der, Certificate, SubjectPublicKey};
+use crate::crypto::x509::{public_key_spki_der, Certificate, SubjectPublicKey, TrustedKeysAndCerts};
 use crate::crypto::{CryptoError, PublicKey};
 pub use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
 #[cfg(feature = "allow_lenient_parsing")]
 pub use crate::formats::ParsingMode;
+use crate::formats::pkixevidence::{EkTrust, PkixEvidence, VerificationReport, Verified};
+use crate::formats::{AttestationData, FormatError};
+
+/// What [`verify`] found, by format.
+pub enum Outcome<'a> {
+    /// The verified Evidence, which holds its report, or the report of the failed attempt.
+    PkixEvidence(Result<PkixEvidence<'a, Verified>, VerificationReport>),
+}
+
+impl Outcome<'_> {
+    pub fn passed(&self) -> bool {
+        match self {
+            Self::PkixEvidence(result) => result.is_ok(),
+        }
+    }
+
+    /// The format's verification report, as pretty JSON.
+    pub fn report_json(&self) -> Result<String, serde_json::Error> {
+        match self {
+            Self::PkixEvidence(Ok(evidence)) => serde_json::to_string_pretty(evidence.report()),
+            Self::PkixEvidence(Err(report)) => serde_json::to_string_pretty(report),
+        }
+    }
+
+    /// The verified Evidence as JSON; `None` if it did not pass.
+    pub fn verified_json(&self) -> Option<Result<String, FormatError>> {
+        match self {
+            Self::PkixEvidence(result) => result.as_ref().ok().map(|evidence| evidence.to_json()),
+        }
+    }
+}
+
+/// Verifies `data` against the trust given, at `time` (Unix seconds). `ek_trust` is for countersignatures.
+///
+/// `None` if `data` has nothing to verify: only signed Evidence does.
+pub fn verify<'a>(
+    data: &AttestationData<'a>,
+    trust: &TrustedKeysAndCerts<'_>,
+    resolver: Option<&KeyIdResolver>,
+    ek_trust: Option<&EkTrust<'_>>,
+    time: u64,
+) -> Option<Outcome<'a>> {
+    match data {
+        AttestationData::SignedPkixEvidence(evidence) => Some(Outcome::PkixEvidence(
+            evidence.clone().verify(trust, resolver, ek_trust, time).map_err(|failed| failed.report),
+        )),
+        AttestationData::PkixEvidence(_) => None,
+    }
+}
 
 /// Parses a bare public key to pin (DER `SubjectPublicKeyInfo` or PEM `PUBLIC KEY`; certificates are rejected), for
 /// [`TrustedKeysAndCerts::ak_keys`](crate::crypto::x509::TrustedKeysAndCerts) or

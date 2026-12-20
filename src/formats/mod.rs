@@ -5,7 +5,6 @@
 //!
 //! - [`pkixevidence`]: PKIX Key Attestation Evidence (draft-ietf-rats-pkix-key-attestation), a CMS `SignedData`
 //!   with one signer and optional countersignatures ([`SupportedFormat::PkixEvidence`]).
-//! - [`plainjson`]: a format proprietary to this library, for debugging and testing.
 //!
 //! `format_sniffer` decodes input whose format isn't known in advance. Only available with the
 //! `allow_lenient_parsing` feature.
@@ -23,7 +22,7 @@
 //! that the draft's profile does not list. With the `allow_lenient_parsing` feature, each of
 //! them has a `*_with` twin that takes a `ParsingMode` and can accept and report such items instead:
 //! `EvidenceFormat::decode_with` and `decode_as_with`. See "Feature flags" in the crate
-//! documentation. [`plainjson`] has no unrecognized items, so the parsing mode doesn't affect it.
+//! documentation.
 // TODO: compile formats out with Cargo features (conditional compilation) rather than making each one
 // a separate crate. Probably wants a string-factory pattern, so that callers aren't hard-coded
 // against details of this library that might be compiled out.
@@ -41,10 +40,8 @@
 
 use crate::codecs::CodecError;
 use crate::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder, Unverified};
-use crate::formats::plainjson::PlainJsonBlob;
 
 pub mod pkixevidence;
-pub mod plainjson;
 #[cfg(feature = "allow_lenient_parsing")]
 pub mod format_sniffer;
 mod errors;
@@ -95,9 +92,6 @@ pub fn unwrap_evidence_pem(input: &[u8]) -> Result<Vec<u8>, CodecError> {
 /// (see [`EvidenceFormat::decode`]), and an unsigned payload is DER only.
 pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationData<'static>, FormatError> {
     match format {
-        SupportedFormat::PlainJSON => {
-            PlainJsonBlob::decode(bytes).map(AttestationData::PlainJSON)
-        }
         SupportedFormat::PkixEvidence => match PkixEvidence::decode(bytes) {
             Ok(evidence) => Ok(AttestationData::SignedPkixEvidence(evidence)),
             Err(signed_error) => PkixEvidenceBuilder::decode(bytes)
@@ -117,9 +111,6 @@ pub fn decode_as_with(
     parsing_mode: ParsingMode,
 ) -> Result<AttestationData<'static>, FormatError> {
     match format {
-        SupportedFormat::PlainJSON => {
-            PlainJsonBlob::decode_with(bytes, parsing_mode).map(AttestationData::PlainJSON)
-        }
         SupportedFormat::PkixEvidence => match PkixEvidence::decode_with(bytes, parsing_mode) {
             Ok(evidence) => Ok(AttestationData::SignedPkixEvidence(evidence)),
             Err(signed_error) => PkixEvidenceBuilder::decode_with(bytes, parsing_mode)
@@ -156,7 +147,7 @@ pub trait EvidenceFormat: Sized {
     fn decode(data: &[u8]) -> Result<Self, FormatError>;
 
     /// Like [`EvidenceFormat::decode`], with the caller's choice of [`ParsingMode`]. A format that has nothing to
-    /// skip (such as plain JSON) ignores it.
+    /// skip ignores it.
     ///
     /// Only available with the `allow_lenient_parsing` feature.
     #[cfg(feature = "allow_lenient_parsing")]
@@ -174,7 +165,6 @@ pub trait EvidenceFormat: Sized {
 /// creating keys, CSRs or certificates; see [`EvidenceFormat::x509_ak_extensions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SupportedFormat {
-    PlainJSON,
     /// PKIX Key Attestation Evidence in the draft's CMS envelope; see [`pkixevidence`].
     PkixEvidence,
 }
@@ -185,7 +175,6 @@ pub enum SupportedFormat {
 /// are added.
 #[non_exhaustive]
 pub enum AttestationData<'a> {
-    PlainJSON(PlainJsonBlob),
     /// The unsigned payload of PKIX Evidence.
     PkixEvidence(pkixevidence::PkixEvidenceBuilder<'a, 'a>),
     /// Signed PKIX Evidence, as decoded: not verified, so it has no claim accessors. See
@@ -197,7 +186,6 @@ impl<'a> AttestationData<'a> {
     /// Metadata describing the format of this data.
     pub fn format_metadata(&self) -> FormatMetadata<'static> {
         match self {
-            Self::PlainJSON(_) => PlainJsonBlob::format_metadata(),
             Self::PkixEvidence(_) => PkixEvidenceBuilder::format_metadata(),
             Self::SignedPkixEvidence(_) => PkixEvidence::<Unverified>::format_metadata(),
         }
@@ -206,7 +194,6 @@ impl<'a> AttestationData<'a> {
     /// The JSON representation of the contained data; see [`EvidenceFormat::to_json`].
     pub fn to_json(&self) -> Result<String, FormatError> {
         match self {
-            Self::PlainJSON(data) => data.to_json(),
             Self::PkixEvidence(data) => data.to_json(),
             Self::SignedPkixEvidence(data) => data.to_json(),
         }
@@ -271,7 +258,6 @@ mod tests {
             .unwrap();
         let signed = builder.sign().unwrap();
         let evidence_der = EvidenceFormat::encode(&signed).unwrap();
-        let blob = br#"{"claims":{"hwmodel":"m"},"signature":null}"#;
 
         // PkixEvidence covers both the signed Evidence and the bare payload.
         assert!(matches!(
@@ -282,12 +268,9 @@ mod tests {
             decode_as(&payload_der, SupportedFormat::PkixEvidence),
             Ok(AttestationData::PkixEvidence(_))
         ));
-        assert!(matches!(decode_as(blob, SupportedFormat::PlainJSON), Ok(AttestationData::PlainJSON(_))));
 
         // Anything else is an error, even though the sniffer would have recognized it.
-        assert!(decode_as(blob, SupportedFormat::PkixEvidence).is_err());
-        assert!(decode_as(&evidence_der, SupportedFormat::PlainJSON).is_err());
-        assert!(decode_as(&payload_der, SupportedFormat::PlainJSON).is_err());
+        assert!(decode_as(br#"{"claims":{}}"#, SupportedFormat::PkixEvidence).is_err());
         assert!(decode_as(b"", SupportedFormat::PkixEvidence).is_err());
     }
 }

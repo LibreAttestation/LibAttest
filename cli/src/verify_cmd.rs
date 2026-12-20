@@ -5,14 +5,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
 
 use attest::codecs;
-use attest::crypto;
-use attest::crypto::x509::{SubjectPublicKey, TrustedKeysAndCerts};
+use attest::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
 use attest::formats::format_sniffer::decode_with_sniffer;
+use attest::formats::pkixevidence::{Attribute, CountersignatureReport, EkTrust, SignatureStatus, SignerIdentifier};
 use attest::formats::{decode_as_with, AttestationData, FormatError, ParsingMode, SupportedFormat};
-use attest::formats::pkixevidence::{
-    Attribute, CountersignatureReport, EkTrust, SignatureStatus, SignerIdentifier, VerificationReport,
-};
-use attest::verifier;
+use attest::verifier::{self, Outcome};
 
 /// Files that configure trust. AK and EK trust are separate.
 pub(super) struct TrustedKeyFiles<'a> {
@@ -35,24 +32,10 @@ pub(super) enum Mode {
     DisplayNoVerify,
 }
 
+/// Collects all the needed cli inputs, then calls the library's [`verifier::verify`].
+/// Returns the exit code: 0 for passed (or only displayed), 1 for failed verification. An `Err` is a usage or input
+/// error.
 pub(super) fn run(
-    mode: Mode,
-    input_file: Option<&str>,
-    format: Option<SupportedFormat>,
-    trust_files: &TrustedKeyFiles<'_>,
-    verification_time: Option<u64>,
-    verbose: bool,
-) -> i32 {
-    match run_inner(mode, input_file, format, trust_files, verification_time, verbose) {
-        Ok(code) => code,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            2
-        }
-    }
-}
-
-fn run_inner(
     mode: Mode,
     input_file: Option<&str>,
     format: Option<SupportedFormat>,
@@ -85,16 +68,12 @@ fn run_inner(
         println!("{}", display_json(&data, None, None, marker)?);
         return Ok(0);
     }
-    // Only signed PKIX Evidence has signatures to verify.
+
+    // Checked before any trust is read, so that a mismatch is what gets reported.
     let evidence = match &data {
         AttestationData::SignedPkixEvidence(evidence) => evidence,
-        _ => {
-            let what = match data {
-                AttestationData::PkixEvidence(_) => "unsigned PkixEvidence PkixEvidence".to_string(),
-                _ => format!("{} data", data.format_metadata().name),
-            };
-            return Err(format!("{what} cannot be verified; use --display-no-verify to display it"));
-        }
+        AttestationData::PkixEvidence(_) => return Err(cannot_verify_err_string("unsigned PKIX Evidence")),
+        _ => return Err(cannot_verify_err_string(&format!("{} data", data.format_metadata().name))),
     };
     if let (true, Some(signer_info)) = (verbose, evidence.signer_info()) {
         eprintln!("Signer: {}", describe_sid(&signer_info.sid));
@@ -129,44 +108,24 @@ fn run_inner(
         );
     }
 
-    // The Evidence decoded above is what is verified. `data` is kept for display.
-    let (verified, report) = match evidence.clone().verify(&trust, None, Some(&ek_trust), time) {
-        Ok(verified) => {
-            let report = verified.report().clone();
-            (Some(verified), report)
-        }
-        Err(failed) => (None, failed.report),
-    };
-    let passed = verified.is_some();
-    // The Evidence was decoded Lenient, so say what it contained that this tool does not recognize. The same
-    // items are in the JSON report, under "ignored".
-    for item in &report.ignored {
-        eprintln!("Warning: ignored unrecognized {item}");
-    }
-    for (index, countersignature) in report.countersignatures.iter().enumerate() {
-        print_countersignature(index + 1, countersignature);
-    }
+    let outcome = verifier::verify(&data, &trust, None, Some(&ek_trust), time)
+        .ok_or_else(|| cannot_verify_err_string(data.format_metadata().name))?;
+    print_findings(&outcome);
+    let passed = outcome.passed();
     if verbose {
         eprintln!(
             "Verification result: {}",
             if passed { "passed" } else { "failed" }
         );
     }
+    let report = outcome.report_json().map_err(|error| format!("cannot serialize verification report: {error}"))?;
     if mode == Mode::Display {
         // Verified Evidence says so itself; take it from what `verify` returned.
-        let verified_json = verified.map(|evidence| evidence.to_json());
-        println!("{}", display_json(&data, verified_json, Some(&report), None)?);
+        println!("{}", display_json(&data, outcome.verified_json(), Some(&report), None)?);
         return Ok(if passed { 0 } else { 1 });
     }
-    let output = serde_json::to_vec_pretty(&report)
-        .map_err(|error| format!("cannot serialize verification report: {error}"))?;
     let mut stdout = io::stdout().lock();
-    stdout
-        .write_all(&output)
-        .map_err(|error| format!("cannot write verification report: {error}"))?;
-    stdout
-        .write_all(b"\n")
-        .map_err(|error| format!("cannot write verification report: {error}"))?;
+    writeln!(stdout, "{report}").map_err(|error| format!("cannot write verification report: {error}"))?;
     Ok(if passed { 0 } else { 1 })
 }
 
@@ -181,6 +140,26 @@ pub(super) fn read_input(input_file: Option<&str>) -> Result<Vec<u8>, String> {
                 .map_err(|error| format!("cannot read Evidence from stdin: {error}"))?;
             Ok(input)
         }
+    }
+}
+
+fn cannot_verify_err_string(what: &str) -> String {
+    format!("{what} cannot be verified; use --display-no-verify to display it")
+}
+
+/// Writes to stderr what a person should see of the outcome. All of it is in the JSON report too.
+fn print_findings(outcome: &Outcome<'_>) {
+    let Outcome::PkixEvidence(result) = outcome;
+    let report = match result {
+        Ok(evidence) => evidence.report(),
+        Err(report) => report,
+    };
+    // The Evidence was decoded Lenient, so say what it contained that this tool does not recognize.
+    for item in &report.ignored {
+        eprintln!("Warning: ignored unrecognized {item}");
+    }
+    for (index, countersignature) in report.countersignatures.iter().enumerate() {
+        print_countersignature(index + 1, countersignature);
     }
 }
 
@@ -235,7 +214,7 @@ fn describe_attribute(attribute: &Attribute) -> String {
 fn display_json(
     data: &AttestationData<'static>,
     evidence: Option<Result<String, FormatError>>,
-    report: Option<&VerificationReport>,
+    report: Option<&str>,
     verified: Option<bool>,
 ) -> Result<String, String> {
     let mut document = serde_json::Map::new();
@@ -256,10 +235,7 @@ fn display_json(
         document.insert("verified".into(), verified.into());
     }
     if let Some(report) = report {
-        document.insert(
-            "verification".into(),
-            serde_json::to_value(report).map_err(|e| format!("cannot serialize verification report: {e}"))?,
-        );
+        document.insert("verification".into(), serde_json::from_str(report).map_err(|e| e.to_string())?);
     }
     serde_json::to_string_pretty(&serde_json::Value::Object(document)).map_err(|e| e.to_string())
 }
@@ -277,11 +253,11 @@ fn read_pinned_keys(paths: &[String], who: &str, option: &str) -> Result<Vec<Sub
 }
 
 /// Read all the provided certificate files.
-fn read_certificates(paths: &[String], what: &str) -> Result<Vec<crypto::x509::Certificate>, String> {
+fn read_certificates(paths: &[String], what: &str) -> Result<Vec<Certificate>, String> {
     let mut certificates = Vec::new();
     for path in paths {
         let encoded = fs::read(path).map_err(|error| format!("cannot read {what} {path}: {error}"))?;
-        let parsed = crypto::x509::parse_certificates(&encoded).map_err(|error| format!("{path}: {error}"))?;
+        let parsed = attest::crypto::x509::parse_certificates(&encoded).map_err(|error| format!("{path}: {error}"))?;
         if parsed.is_empty() {
             return Err(format!("{path}: no certificates found"));
         }

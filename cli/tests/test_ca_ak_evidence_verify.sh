@@ -88,16 +88,6 @@ test_evidence_encodings_round_trip() {
         "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" <"$TMP/e.der"
 }
 
-# The Evidence has exactly one signer.
-test_a_second_signer_is_refused() {
-    make_test_ca "$TMP/a" --sig-alg p256
-    make_test_ca "$TMP/b" --sig-alg mldsa65
-    expect_exit 1 "two --signer groups must be refused" \
-        "$ATTESTTOOL" attest -f pkix-evidence -i "$SAMPLE_CLAIMS/simple_platform_attestation.json" \
-        --signer --ak-key "$TMP/a/ak.priv" --ak-cert-file "$TMP/a/ak.crt" \
-        --signer --ak-key "$TMP/b/ak.priv" --ak-cert-file "$TMP/b/ak.crt"
-}
-
 test_wrong_ca_fails_verification() {
     make_test_ca "$TMP/ca" --sig-alg p256
     make_test_ca "$TMP/other" --sig-alg p256

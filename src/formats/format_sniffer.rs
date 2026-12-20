@@ -5,7 +5,6 @@
 //! Only available with the `allow_lenient_parsing` feature.
 
 use crate::formats::{AttestationData, EvidenceFormat, ParsingMode};
-use crate::formats::plainjson::PlainJsonBlob;
 use crate::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
 
 /// Tries every supported format in [`AttestationData`], returning the first one that decodes successfully,
@@ -32,9 +31,6 @@ pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<AttestationData<'static>> {
     }
     if let Ok(evidence) = PkixEvidenceBuilder::decode_with(&bytes, ParsingMode::Lenient) {
         return Some(AttestationData::PkixEvidence(evidence));
-    }
-    if let Ok(blob) = PlainJsonBlob::decode_with(&bytes, ParsingMode::Lenient) {
-        return Some(AttestationData::PlainJSON(blob));
     }
     None
 }

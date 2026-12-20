@@ -17,7 +17,7 @@ fn run_pkix(args: &[&str]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("attesttool should start");
-    // With --sim, or on an early usage error, attesttool may exit without reading stdin; the
+    // On an early usage error, attesttool may exit without reading stdin; the
     // write then fails with a broken pipe, which is not an error for these tests.
     let written = child
         .stdin
@@ -43,39 +43,21 @@ fn decode_hex(encoded: &str) -> Vec<u8> {
 }
 
 #[test]
-fn plain_json_output_remains_json() {
-    let output = Command::new(env!("CARGO_BIN_EXE_attesttool"))
-        .args(["attest", "--sim", "hsm-sim", "--format", "plain-json"])
-        .output()
-        .expect("attesttool should start");
+fn hex_encoding_applies_to_output() {
+    let output = run_pkix(&["attest", "--tbs-only", "-x"]);
 
-    assert!(output.status.success());
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("output should be JSON");
-    assert_eq!(json["claims"]["hwmodel"], "AttestTool HSM Simulator");
-}
-
-#[test]
-fn hex_encoding_applies_to_simulator_json_output() {
-    let output = Command::new(env!("CARGO_BIN_EXE_attesttool"))
-        .args(["attest", "--sim", "hsm-sim", "--format", "plain-json", "-x"])
-        .output()
-        .expect("attesttool should start");
-
-    assert!(output.status.success());
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let decoded = decode_hex(
         std::str::from_utf8(&output.stdout)
             .expect("hex output should be UTF-8")
             .trim(),
     );
-    let json: serde_json::Value = serde_json::from_slice(&decoded).expect("decoded output should be JSON");
-    assert_eq!(json["claims"]["hwmodel"], "AttestTool HSM Simulator");
+    assert_eq!(decoded[0], 0x30, "a DER SEQUENCE");
 }
 
 #[test]
 fn hex_and_base64_flags_are_mutually_exclusive() {
-    let cases: [&[&str]; 4] = [
-        &["attest", "--sim", "hsm-sim", "--verbose", "-x", "-b"],
-        &["attest", "--sim", "hsm-sim", "--verbose", "-b", "-x"],
+    let cases: [&[&str]; 2] = [
         &[
             "attest",
             "--in-file",
@@ -104,10 +86,6 @@ fn hex_and_base64_flags_are_mutually_exclusive() {
         assert!(output.stdout.is_empty(), "args should not produce output: {args:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("cannot be used with"), "unexpected error: {stderr}");
-        assert!(
-            !stderr.contains("Generating simulated output"),
-            "simulator ran before validation"
-        );
         assert!(
             !stderr.contains("Parsing input with format:"),
             "input parsing ran before validation"
@@ -230,10 +208,12 @@ fn tool(dir: &std::path::Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-fn sim_sign(dir: &std::path::Path, extra: &[&str]) -> Output {
-    let mut args = vec!["attest", "--sim", "hsm-sim", "--format", "pkix-evidence"];
+const CLAIMS: &[u8] = br#"{"claims":{"hwmodel":"Test HSM"}}"#;
+
+fn sign_claims(dir: &std::path::Path, extra: &[&str]) -> Output {
+    let mut args = vec!["attest", "--format", "pkix-evidence"];
     args.extend_from_slice(extra);
-    tool(dir, &args)
+    tool_with_stdin(dir, &args, CLAIMS)
 }
 
 fn create_test_ca(dir: &std::path::Path, extra: &[&str]) {
@@ -252,13 +232,16 @@ fn tool_with_stdin(dir: &std::path::Path, args: &[&str], input: &[u8]) -> Output
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    // An early usage error may close stdin before it is all written.
+    if let Err(error) = child.stdin.take().unwrap().write_all(input) {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "input should be written: {error}");
+    }
     child.wait_with_output().unwrap()
 }
 
 fn signed_test_evidence(dir: &std::path::Path) -> Vec<u8> {
     create_test_ca(dir, &["--format", "pkix-evidence"]);
-    let output = sim_sign(dir, &["--cert-chain-file", "ca.crt"]);
+    let output = sign_claims(dir, &["--cert-chain-file", "ca.crt"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     output.stdout
 }
@@ -295,10 +278,10 @@ fn verify_ak_key_and_ak_cert_inputs() {
     let ski: String = certificate_der[at..at + 20].iter().map(|byte| format!("{byte:02x}")).collect();
     let sign = |extra: &[&str]| {
         let mut args = vec![
-            "attest", "--sim", "hsm-sim", "--format", "pkix-evidence", "--sig-alg", "mldsa44", "--ak-key", "ak.priv",
+            "attest", "--format", "pkix-evidence", "--sig-alg", "mldsa44", "--ak-key", "ak.priv",
         ];
         args.extend_from_slice(extra);
-        let output = tool(&dir, &args);
+        let output = tool_with_stdin(&dir, &args, CLAIMS);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         output
     };
@@ -463,7 +446,7 @@ fn ak_crt_conflicting_with_key_is_an_error() {
     let other = temp_dir("conflict_other");
     create_test_ca(&other, &[]);
     std::fs::copy(other.join("ak.priv"), dir.join("ak.priv")).unwrap();
-    let out = sim_sign(&dir, &[]);
+    let out = sign_claims(&dir, &[]);
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("conflicts with signing key"));
@@ -477,18 +460,10 @@ fn malformed_or_missing_explicit_certificate_is_an_error_even_with_key_id() {
     create_test_ca(&dir, &[]);
     std::fs::write(dir.join("bad.crt"), b"not a certificate").unwrap();
     for cert in ["bad.crt", "missing.crt"] {
-        let out = sim_sign(&dir, &["--ak-cert-file", cert, "--key-id", "00"]);
+        let out = sign_claims(&dir, &["--ak-cert-file", cert, "--key-id", "00"]);
         assert!(!out.status.success() && out.stdout.is_empty(), "{cert}");
     }
     std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn plain_json_ignores_signing_options_and_tbs_only_is_pkix_only() {
-    let out = run_pkix(&["attest", "--sim", "hsm-sim", "--format", "plain-json", "--ak-key", "missing"]);
-    assert!(out.status.success());
-    let out = run_pkix(&["attest", "--sim", "hsm-sim", "--format", "plain-json", "--tbs-only"]);
-    assert!(!out.status.success());
 }
 
 fn run_with_input(args: &[&str], input: &[u8]) -> Output {
@@ -522,12 +497,6 @@ fn invalid_json_reports_parse_error_without_panic() {
     assert!(!stderr.contains("unknown field"), "stderr: {stderr}");
 }
 
-fn plain_json_evidence(dir: &std::path::Path) -> Vec<u8> {
-    let output = tool(dir, &["attest", "--sim", "hsm-sim", "--format", "plain-json"]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    output.stdout
-}
-
 fn json(output: &Output) -> serde_json::Value {
     serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
         panic!("stdout is not JSON ({e}): {}", String::from_utf8_lossy(&output.stdout))
@@ -553,27 +522,15 @@ fn verify_display_verifies_and_shows_the_evidence() {
     let output = tool_with_stdin(&dir, &["verify", "--display"], &signed);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(json(&output)["verification"]["signature"]["status"], "valid_but_untrusted");
-
-    // Formats that cannot be verified are refused.
-    let output = tool_with_stdin(&dir, &["verify", "--display"], &plain_json_evidence(&dir));
-    assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--display-no-verify"));
     std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
-fn verify_display_no_verify_shows_any_format_without_verifying() {
+fn verify_display_no_verify_shows_evidence_without_verifying() {
     let dir = temp_dir("verify_display_no_verify");
 
-    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], &plain_json_evidence(&dir));
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let document = json(&output);
-    assert_eq!(document["format"]["name"], "PlainJson");
-    assert_eq!(document["evidence"]["claims"]["hwmodel"], "AttestTool HSM Simulator");
-    assert!(document.get("verification").is_none());
-
     // The unsigned payload.
-    let tbs = sim_sign(&dir, &["--tbs-only"]);
+    let tbs = sign_claims(&dir, &["--tbs-only"]);
     assert!(tbs.status.success(), "{}", String::from_utf8_lossy(&tbs.stderr));
     let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], &tbs.stdout);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -648,19 +605,6 @@ fn api_encoded_payload_round_trips_through_the_cli() {
     assert!(cli_tbs.status.success(), "{}", String::from_utf8_lossy(&cli_tbs.stderr));
     assert_eq!(cli_tbs.stdout, tbs_der);
     std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn flat_claims_are_written_as_plain_json_with_a_timestamp() {
-    let claims = |input: &str| json(&run_with_input(&["attest"], input.as_bytes()));
-    let input = r#"{"claims":{"hwmodel":"m","flag":true,"list":[1],"iat":42},"signature":"x"}"#;
-    assert_eq!(claims(input), serde_json::json!({"claims":{"hwmodel":"m","flag":true,"iat":42},"signature":null}));
-    assert!(claims(r#"{"claims":{}}"#)["claims"]["iat"].is_u64());
-
-    let output = run_with_input(&["attest"], br#"{"platform":{"vendor":"Acme"}}"#);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot be encoded as plain JSON"));
 }
 
 /// A claims file with a fixed timestamp, so that `attest` adds none and the payload is deterministic.
@@ -745,11 +689,7 @@ fn pkix_countersign_and_verify() {
     std::fs::write(dir.join("ak.spki"), certificate_spki(&dir.join("ak.crt"))).unwrap();
 
     // An uncertified signer, identified by a key ID derived from its key.
-    let signed = succeed(tool(
-        &dir,
-        &["attest", "--sim", "hsm-sim", "--format", "pkix-evidence", "--sig-alg", "mldsa44", "--ak-key", "ak.priv"],
-    ))
-    .stdout;
+    let signed = succeed(sign_claims(&dir, &["--sig-alg", "mldsa44", "--ak-key", "ak.priv"])).stdout;
     let countersign = |input: &[u8], extra: &[&str]| {
         let mut args = vec!["countersign", "--ek-key", "ek/ak.priv"];
         args.extend_from_slice(extra);
@@ -794,18 +734,20 @@ fn pkix_countersign_and_verify() {
 fn pkix_usage_errors() {
     let dir = temp_dir("pkix_usage");
     succeed(tool(&dir, &["attest", "create-ak", "--create-test-ca", "--format", "pkix-evidence"]));
-    let cms = ["attest", "--sim", "hsm-sim", "--format", "pkix-evidence"];
-    let with = |extra: &[&str]| {
-        let mut args = cms.to_vec();
-        args.extend_from_slice(extra);
-        tool(&dir, &args)
-    };
+    let with = |extra: &[&str]| sign_claims(&dir, extra);
     assert_eq!(with(&["-p", "-x"]).status.code(), Some(2));
-    let signer = ["--signer", "--ak-key", "ak.priv", "--sig-alg", "mldsa44"];
-    let two = with(&[signer, signer].concat());
-    assert_eq!(two.status.code(), Some(1));
-    assert!(two.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&two.stderr).contains("exactly one signer"));
+    // There is one signer: a repeated option is refused, as is an algorithm beside a certificate.
+    let refused: [&[&str]; 3] = [
+        &["--sig-alg", "mldsa44", "--sig-alg", "mldsa44"],
+        &["--ak-key", "ak.priv", "--ak-key", "ak.priv"],
+        &["--sig-alg", "mldsa44", "--ak-cert-file", "ak.crt"],
+    ];
+    for args in refused {
+        let out = with(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be used"), "{args:?}");
+    }
     std::fs::remove_dir_all(&dir).ok();
 }
 

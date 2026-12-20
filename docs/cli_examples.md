@@ -3,12 +3,12 @@
 `--format pkix-evidence` is PKIX Key Attestation Evidence: a CMS `SignedData` with exactly one signature by an
 Attestation Key (AK), which Endorsers may [countersign](#countersignatures) with an Endorsement Key (EK).
 
-Create a local test CA and attestation-key certificate, then sign simulator
-Evidence and verify it against the CA:
+Create a local test CA and attestation-key certificate, then sign the sample
+claims and verify it against the CA:
 
 ```bash
 attesttool attest create-ak --create-test-ca --format pkix-evidence
-attesttool attest --sim hsm-sim --format pkix-evidence --cert-chain-file ca.crt > evidence.der
+attesttool attest --format pkix-evidence -i cli/sample_claims/pkixevidence/single_key_attestation.json --cert-chain-file ca.crt > evidence.der
 
 # Verify the cryptographic signature and return a verification report
 cat evidence.der| attesttool verify --format pkix-evidence --ca-certs ca.crt
@@ -20,7 +20,7 @@ cat evidence.der| attesttool verify --format pkix-evidence --ca-certs ca.crt --d
 As with all `attesttool` commands, the verifier reads stdin by default, so the final command can also be piped:
 
 ```bash
-attesttool attest --sim hsm-sim --format pkix-evidence --cert-chain-file ca.crt \
+attesttool attest --format pkix-evidence -i cli/sample_claims/pkixevidence/single_key_attestation.json --cert-chain-file ca.crt \
   | attesttool verify --ca-certs ca.crt
 ```
 
@@ -51,7 +51,7 @@ trusted as given:
 ```bash
 # The AK's public key, taken from its certificate; any DER or PEM "PUBLIC KEY" will do.
 openssl x509 -inform DER -in ak.crt -pubkey -noout > ak.pub.pem
-attesttool attest --sim hsm-sim --format pkix-evidence --ak-key ak.priv --sig-alg mldsa44 > bare.der
+attesttool attest --format pkix-evidence -i cli/sample_claims/pkixevidence/single_key_attestation.json --ak-key ak.priv --sig-alg mldsa44 > bare.der
 attesttool verify --ak-key ak.pub.pem -i bare.der
 ```
 
@@ -61,7 +61,7 @@ chain to `--ca-certs`. A self-signed AK certificate is no exception: to trust on
 
 ```bash
 ski=$(openssl x509 -inform DER -in ak.crt -noout -ext subjectKeyIdentifier | sed -n 2p | tr -d ' :')
-attesttool attest --sim hsm-sim --format pkix-evidence --ak-key ak.priv --sig-alg mldsa44 \
+attesttool attest --format pkix-evidence -i cli/sample_claims/pkixevidence/single_key_attestation.json --ak-key ak.priv --sig-alg mldsa44 \
   --key-id "$ski" > keyid.der
 attesttool verify --ak-cert ak.crt --ca-certs ca.crt -i keyid.der   # exit 0
 attesttool verify --ak-cert ak.crt -i keyid.der                     # exit 1: untrusted
@@ -78,10 +78,10 @@ been signed. It needs no key or certificate, so it is useful for debugging, or f
 an external signing service. Any key or certificate options are ignored:
 
 ```bash
-# From the simulator
-attesttool attest --sim hsm-sim --format pkix-evidence --tbs-only > tbs.der
+attesttool attest --format pkix-evidence --tbs-only \
+  --in-file cli/sample_claims/pkixevidence/single_key_attestation.json > tbs.der
 
-# From a claims file; -b writes Base64 instead of raw DER
+# -b writes Base64 instead of raw DER
 attesttool attest --format pkix-evidence --tbs-only -b \
   --in-file cli/sample_claims/pkixevidence/single_key_attestation.json
 ```
@@ -92,14 +92,14 @@ Unsigned Evidence has no signatures, so it cannot be verified, but it can be dis
 ## Verifying with the format sniffer, or with an explicit format
 
 Without `--format`, `verify` sniffs the format of the input: signed PKIX Evidence,
-the unsigned `PkixEvidence` payload, or plain JSON. A PEM block is unwrapped first, and holds signed Evidence only.
+or the unsigned `PkixEvidence` payload. A PEM block is unwrapped first, and holds signed Evidence only.
 With `--format`, the input must be in exactly
 that format, and anything else is an error (exit `2`).
 
 ```bash
 # Setup: a test CA and AK certificate, and some signed Evidence
 attesttool attest create-ak --create-test-ca --format pkix-evidence --force
-attesttool attest --sim hsm-sim --format pkix-evidence --cert-chain-file ca.crt > evidence.der
+attesttool attest --format pkix-evidence -i cli/sample_claims/pkixevidence/single_key_attestation.json --cert-chain-file ca.crt > evidence.der
 
 # Sniffed: the format is detected from the data
 attesttool verify --ca-certs ca.crt -i evidence.der                          # exit 0

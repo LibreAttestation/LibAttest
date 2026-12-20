@@ -797,7 +797,6 @@ fn decode_as_covers_signed_evidence_and_its_payload() {
     let data = decode_as(&payload, SupportedFormat::PkixEvidence).unwrap();
     assert!(matches!(data, AttestationData::PkixEvidence(_)));
 
-    assert!(decode_as(signed.as_bytes(), SupportedFormat::PlainJSON).is_err());
 }
 
 fn json(text: String) -> serde_json::Value {

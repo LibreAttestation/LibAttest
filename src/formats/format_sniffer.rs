@@ -4,15 +4,14 @@
 //!
 //! Only available with the `allow_lenient_parsing` feature.
 
-use crate::formats::{AttestationData, EvidenceFormat, ParsingMode};
-use crate::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
+use crate::formats::{EvidenceData, EvidenceFormat, ParsingMode};
+use crate::formats::pkixevidence::PkixEvidence;
 
-/// Tries every supported format in [`AttestationData`], returning the first one that decodes successfully,
+/// Tries every supported format in [`EvidenceData`], returning the first one that decodes successfully,
 /// or None if none do.
 ///
-/// Signed PKIX Evidence ([`SignedPkixEvidence`](AttestationData::SignedPkixEvidence)) may be DER or PEM; its
-/// decoder unwraps its own PEM. An unsigned payload ([`PkixEvidence`](AttestationData::PkixEvidence)) is DER
-/// only. Sniffing does not verify anything.
+/// PKIX Evidence ([`PkixEvidence`](EvidenceData::PkixEvidence)) may be DER or PEM; its decoder unwraps its own
+/// PEM. Sniffing does not verify anything.
 ///
 /// Decodes with [`ParsingMode::Lenient`], so unrecognized elements and claims are accepted. To check the parsing mode
 /// after sniffing, decode again with [`decode_as`](crate::formats::decode_as) or
@@ -25,12 +24,9 @@ use crate::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
 /// [`EvidenceFormat::decode_with`] directly.
 ///
 /// Only available with the `allow_lenient_parsing` feature.
-pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<AttestationData<'static>> {
+pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<EvidenceData<'static>> {
     if let Ok(evidence) = PkixEvidence::decode_with(&bytes, ParsingMode::Lenient) {
-        return Some(AttestationData::SignedPkixEvidence(evidence));
-    }
-    if let Ok(evidence) = PkixEvidenceBuilder::decode_with(&bytes, ParsingMode::Lenient) {
-        return Some(AttestationData::PkixEvidence(evidence));
+        return Some(EvidenceData::PkixEvidence(evidence));
     }
     None
 }

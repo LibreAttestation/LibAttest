@@ -1,9 +1,7 @@
 //! LibAttest's signed output, read by the independent `cms` crate (through
-//! `src/test-framework/cms/cms_checks.rs`): one round trip each for ML-DSA-44, ECDSA P-256 and RSA-PSS with a
+//! `test_framework/src/cms_checks.rs`): one round trip each for ML-DSA-44, ECDSA P-256 and RSA-PSS with a
 //! certified AK, one for an uncertified AK, and one for an external signature.
 
-#[path = "../../../test-framework/cms/cms_checks.rs"]
-mod cms_checks;
 mod common;
 
 use attest::crypto::ak::AkSigner;
@@ -13,7 +11,7 @@ use attest::crypto::x509::{Certificate, TrustedKeysAndCerts};
 use attest::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
 use attest::formats::EvidenceFormat;
 use attest::{Signer, SigningKey};
-use cms_checks::{assert_countersignatures_parse_as_cms, assert_parses_as_cms, ExpectedShape, ExpectedSid};
+use attest_test_framework::cms_checks::{assert_countersignatures_parse_as_cms, assert_parses_as_cms, ExpectedShape, ExpectedSid};
 
 const JSON: &str = r#"{
     "platform": { "vendor": "Acme" },

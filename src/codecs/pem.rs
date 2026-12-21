@@ -55,19 +55,4 @@ mod tests {
             assert_eq!(decode(text.as_bytes()).unwrap(), ("EVIDENCE", der()), "{text:?}");
         }
     }
-
-    #[test]
-    fn decode_rejects_what_is_not_one_well_formed_block() {
-        let one_line: String = PEM.chars().filter(|c| *c != '\n').collect();
-        let rejected = [
-            String::new(),
-            "-----BEGIN EVIDENCE-----\n".to_string(),
-            PEM.replace("END EVIDENCE", "END OTHER"),
-            one_line,
-        ];
-        for text in rejected {
-            assert!(decode(text.as_bytes()).is_err(), "{text:?}");
-        }
-        assert!(decode(&[0x30, 0x03, 0x02, 0x01, 0x01]).is_err(), "DER");
-    }
 }

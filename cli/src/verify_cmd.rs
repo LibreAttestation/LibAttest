@@ -7,8 +7,10 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use attest::codecs;
 use attest::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
 use attest::formats::format_sniffer::decode_with_sniffer;
-use attest::formats::pkixevidence::{Attribute, CountersignatureReport, EkTrust, SignatureStatus, SignerIdentifier};
-use attest::formats::{decode_as_with, AttestationData, FormatError, ParsingMode, SupportedFormat};
+use attest::formats::pkixevidence::{
+    Attribute, CountersignatureReport, EkTrust, PkixEvidence, SignatureStatus, SignerIdentifier, Unverified,
+};
+use attest::formats::{decode_as_with, EvidenceData, EvidenceFormat, FormatError, ParsingMode, SupportedFormat};
 use attest::verifier::{self, Outcome};
 
 /// Files that configure trust. AK and EK trust are separate.
@@ -56,25 +58,21 @@ pub(super) fn run(
         None => decode_with_sniffer(input)
             .ok_or_else(|| "the input is not in any recognized evidence format".to_string())?,
     };
+    // Every format in `EvidenceData` that this tool knows is PKIX Evidence.
+    let EvidenceData::PkixEvidence(evidence) = &data else {
+        return Err("this format is not supported by `verify`".to_string());
+    };
+    let format_name = PkixEvidence::<Unverified>::format_metadata().name;
     if verbose {
-        eprintln!("Format: {}", data.format_metadata().name);
+        eprintln!("Format: {format_name}");
     }
     if mode == Mode::DisplayNoVerify {
-        // The unsigned payload has no marker of its own; signed Evidence says `"verified": false` itself.
-        let marker = matches!(data, AttestationData::PkixEvidence(_)).then_some(false);
-        if matches!(data, AttestationData::PkixEvidence(_) | AttestationData::SignedPkixEvidence(_)) {
-            eprintln!("Warning: NOT VERIFIED. Do not rely on anything shown here.");
-        }
-        println!("{}", display_json(&data, None, None, marker)?);
+        eprintln!("Warning: NOT VERIFIED. Do not rely on anything shown here.");
+        // The Evidence says `"verified": false` itself.
+        println!("{}", display_json(evidence, None, None)?);
         return Ok(0);
     }
 
-    // Checked before any trust is read, so that a mismatch is what gets reported.
-    let evidence = match &data {
-        AttestationData::SignedPkixEvidence(evidence) => evidence,
-        AttestationData::PkixEvidence(_) => return Err(cannot_verify_err_string("unsigned PKIX Evidence")),
-        _ => return Err(cannot_verify_err_string(&format!("{} data", data.format_metadata().name))),
-    };
     if let (true, Some(signer_info)) = (verbose, evidence.signer_info()) {
         eprintln!("Signer: {}", describe_sid(&signer_info.sid));
     }
@@ -102,14 +100,14 @@ pub(super) fn run(
     if verbose {
         eprintln!(
             "Parsed {} Evidence; loaded  {} AK certificates, and {} CA certificates",
-            data.format_metadata().name,
+            format_name,
             ak_certificates.len(),
             trust_anchors.len(),
         );
     }
 
     let outcome = verifier::verify(&data, &trust, None, Some(&ek_trust), time)
-        .ok_or_else(|| cannot_verify_err_string(data.format_metadata().name))?;
+        .ok_or_else(|| cannot_verify_err_string(format_name))?;
     print_findings(&outcome);
     let passed = outcome.passed();
     if verbose {
@@ -121,7 +119,7 @@ pub(super) fn run(
     let report = outcome.report_json().map_err(|error| format!("cannot serialize verification report: {error}"))?;
     if mode == Mode::Display {
         // Verified Evidence says so itself; take it from what `verify` returned.
-        println!("{}", display_json(&data, outcome.verified_json(), Some(&report), None)?);
+        println!("{}", display_json(evidence, outcome.verified_json(), Some(&report))?);
         return Ok(if passed { 0 } else { 1 });
     }
     let mut stdout = io::stdout().lock();
@@ -209,21 +207,19 @@ fn describe_attribute(attribute: &Attribute) -> String {
 }
 
 /// Pretty JSON of `{"format": ..., "evidence": ..., "verification": ...}`; the last is present only
-/// when a report is given. `evidence` replaces the rendering of `data` if given, and `verified`, if given, is added
-/// to the document.
+/// when a report is given. `evidence_json` replaces the rendering of `evidence` if given.
 fn display_json(
-    data: &AttestationData<'static>,
-    evidence: Option<Result<String, FormatError>>,
+    evidence: &PkixEvidence<'_, Unverified>,
+    evidence_json: Option<Result<String, FormatError>>,
     report: Option<&str>,
-    verified: Option<bool>,
 ) -> Result<String, String> {
     let mut document = serde_json::Map::new();
     document.insert(
         "format".into(),
-        serde_json::from_str(&data.format_metadata().to_json()).map_err(|e| e.to_string())?,
+        serde_json::from_str(&PkixEvidence::<Unverified>::format_metadata().to_json()).map_err(|e| e.to_string())?,
     );
-    let evidence = evidence
-        .unwrap_or_else(|| data.to_json())
+    let evidence = evidence_json
+        .unwrap_or_else(|| evidence.to_json())
         .map_err(|e| format!("cannot render the Evidence as JSON: {e}"))?;
     let mut evidence: serde_json::Value = serde_json::from_str(&evidence).map_err(|e| e.to_string())?;
     // Verified Evidence holds its report. It is shown once, under "verification", whether or not it passed.
@@ -231,9 +227,6 @@ fn display_json(
         object.remove("report");
     }
     document.insert("evidence".into(), evidence);
-    if let Some(verified) = verified {
-        document.insert("verified".into(), verified.into());
-    }
     if let Some(report) = report {
         document.insert("verification".into(), serde_json::from_str(report).map_err(|e| e.to_string())?);
     }

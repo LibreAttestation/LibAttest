@@ -58,7 +58,7 @@ pub use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
 #[cfg(feature = "allow_lenient_parsing")]
 pub use crate::formats::ParsingMode;
 use crate::formats::pkixevidence::{EkTrust, PkixEvidence, VerificationReport, Verified};
-use crate::formats::{AttestationData, FormatError};
+use crate::formats::{EvidenceData, FormatError};
 
 /// What [`verify`] found, by format.
 pub enum Outcome<'a> {
@@ -91,19 +91,18 @@ impl Outcome<'_> {
 
 /// Verifies `data` against the trust given, at `time` (Unix seconds). `ek_trust` is for countersignatures.
 ///
-/// `None` if `data` has nothing to verify: only signed Evidence does.
+/// `None` if `data` is in a format that has nothing to verify. Every format supported so far can be verified.
 pub fn verify<'a>(
-    data: &AttestationData<'a>,
+    data: &EvidenceData<'a>,
     trust: &TrustedKeysAndCerts<'_>,
     resolver: Option<&KeyIdResolver>,
     ek_trust: Option<&EkTrust<'_>>,
     time: u64,
 ) -> Option<Outcome<'a>> {
     match data {
-        AttestationData::SignedPkixEvidence(evidence) => Some(Outcome::PkixEvidence(
+        EvidenceData::PkixEvidence(evidence) => Some(Outcome::PkixEvidence(
             evidence.clone().verify(trust, resolver, ek_trust, time).map_err(|failed| failed.report),
         )),
-        AttestationData::PkixEvidence(_) => None,
     }
 }
 

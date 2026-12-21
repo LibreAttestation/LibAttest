@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # `attesttool verify` and its format handling. Without --format the format is sniffed from the
 # data; with --format the data must be in exactly that format, and any mismatch is a usage/input
-# error (exit 2) that prints nothing on stdout. Only signed PKIX Evidence can be verified, so
-# --display needs it too; --display-no-verify shows any format. The cases below mix the formats
-# that `attesttool attest` can produce -- signed Evidence and the unsigned payload (--tbs-only) --
-# with every --format value, and with the three modes of `verify`.
+# error (exit 2) that prints nothing on stdout. The cases below mix signed Evidence and the unsigned
+# payload (--tbs-only), which `attesttool attest` makes only for external signers and which `verify`
+# does not accept in any mode, with every --format value, and with the three modes of `verify`.
 #
 # Like the other suites, these assert on exit codes, and on consistency between invocations; never
 # on the wording or layout of what is printed. Two things follow:
@@ -23,7 +22,7 @@ claim_value() {
     sed -n "s/.*\"$2\": *\"\\([^\"]*\\)\".*/\\1/p" "$1" | head -n 1
 }
 
-# Makes the two kinds of evidence, once per test, under $TMP: signed.der and tbs.der,
+# Makes the two kinds of input, once per test, under $TMP: signed.der and tbs.der,
 # a test CA in $TMP/ca, and the values to look for in what is displayed: $TMP/vendor and
 # $TMP/hwmodel, read from the files the evidence was made from.
 make_inputs() {
@@ -83,15 +82,13 @@ test_display_no_verify_accepts_each_matching_format() {
     make_inputs
     expect_accepted "$TMP/signed.der" "signed, sniffed" --display-no-verify
     expect_accepted "$TMP/signed.der" "signed as pkix-evidence" --format pkix-evidence --display-no-verify
-    expect_accepted "$TMP/tbs.der" "tbs, sniffed" --display-no-verify
-    expect_accepted "$TMP/tbs.der" "tbs as pkix-evidence" --format pkix-evidence --display-no-verify
 }
 
 # Sniffing the format and being told it must give the same answer.
 test_sniffed_and_explicit_formats_agree() {
     local file format
     make_inputs
-    for file in signed.der:pkix-evidence tbs.der:pkix-evidence; do
+    for file in signed.der:pkix-evidence; do
         format=${file#*:}
         file=${file%%:*}
         "$ATTESTTOOL" verify --display-no-verify <"$TMP/$file" >"$TMP/sniffed.out"
@@ -104,10 +101,8 @@ test_sniffed_and_explicit_formats_agree() {
 # What was attested is what is displayed: values read from the files the data was made from.
 test_display_shows_the_attested_claims() {
     make_inputs
-    for file in signed.der tbs.der; do
-        "$ATTESTTOOL" verify --display-no-verify <"$TMP/$file" >"$TMP/shown.out"
-        contains_value "$TMP/shown.out" "$TMP/vendor" "$file --display-no-verify shows the vendor claim"
-    done
+    "$ATTESTTOOL" verify --display-no-verify <"$TMP/signed.der" >"$TMP/shown.out"
+    contains_value "$TMP/shown.out" "$TMP/vendor" "--display-no-verify shows the vendor claim"
     "$ATTESTTOOL" verify --display --ca-certs "$TMP/ca/ca.crt" <"$TMP/signed.der" >"$TMP/shown.out"
     contains_value "$TMP/shown.out" "$TMP/vendor" "--display shows the vendor claim"
 }
@@ -121,11 +116,13 @@ test_garbage_matches_no_format() {
     expect_rejected "$TMP/garbage" "garbage as pkix-evidence" --format pkix-evidence
 }
 
-# ---- data that has the right format but cannot be verified ---------------------------------------
+# ---- the unsigned payload is not Evidence ------------------------------------------------------
 
-test_unsigned_payload_cannot_be_verified() {
+test_unsigned_payload_is_not_accepted_in_any_mode() {
     make_inputs
-    expect_accepted "$TMP/tbs.der" "control: the same data is fine to display" --display-no-verify
+    expect_accepted "$TMP/signed.der" "control: signed Evidence is accepted" --display-no-verify
+    expect_rejected "$TMP/tbs.der" "display the unsigned payload, sniffed" --display-no-verify
+    expect_rejected "$TMP/tbs.der" "display the unsigned payload as pkix-evidence" --format pkix-evidence --display-no-verify
     expect_rejected "$TMP/tbs.der" "verify the unsigned payload, sniffed" --ca-certs "$TMP/ca/ca.crt"
     expect_rejected "$TMP/tbs.der" "verify the unsigned payload as pkix-evidence" --format pkix-evidence
     expect_rejected "$TMP/tbs.der" "--display the unsigned payload" --format pkix-evidence --display

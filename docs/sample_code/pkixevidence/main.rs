@@ -7,7 +7,7 @@
 
 use std::error::Error;
 
-use attest::attester::ClaimValue;
+use attest::formats::ClaimValue;
 use attest::crypto::ak::AkSigner;
 use attest::formats::pkixevidence::PkixEvidenceBuilder;
 use attest::{Signer, SigningAlg, SigningKey};

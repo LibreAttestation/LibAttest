@@ -1,5 +1,5 @@
 [workspace]
-members = ["cli"]
+members = ["cli", "test_framework"]
 # No `default-members`: building the whole workspace unifies features, so including the CLI (which enables
 # `allow_lenient_parsing`) would turn the feature on in `cargo test --no-default-features`.
 
@@ -37,8 +37,9 @@ chrono = "0.4.42"
 indexmap = {version = "2.11.4", features = ["serde"]}
 
 [dev-dependencies]
-# An independent CMS implementation; imported only by src/test-framework/cms/cms_checks.rs.
-cms = "0.2"
+# Shared test helpers; see test_framework/src/lib.rs. Without default features, so that it follows this crate's
+# own `allow_lenient_parsing` (see [features] below).
+libattest-test-framework = { path = "test_framework", default-features = false }
 
 [lib]
 name = "attest"
@@ -56,6 +57,10 @@ name = "sign_verify_tests"
 path = "src/formats/pkixevidence/tests/sign_verify_tests.rs"
 
 [[test]]
+name = "evidence_format_tests"
+path = "src/formats/pkixevidence/tests/evidence_format_tests.rs"
+
+[[test]]
 name = "cms_crate_tests"
 path = "src/formats/pkixevidence/tests/cms_crate_tests.rs"
 
@@ -68,7 +73,7 @@ default = ["allow_lenient_parsing"]
 # Lenient parsers are more complex and often hide vulnerabilities. Disabling this feature yields a build
 # with smaller compiled code, less complex internal logic, and fewer footguns in the public API.
 # See "Feature flags" in the crate documentation.
-allow_lenient_parsing = []
+allow_lenient_parsing = ["libattest-test-framework/allow_lenient_parsing"]
 # TODO: go tag the formats with features
 # TODO: a feature 'json' that removes the serde_json import and all code that uses it.
 # TODO: a feature 'alloc'

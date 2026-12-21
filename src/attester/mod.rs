@@ -45,14 +45,12 @@
 //!
 //! [`attest_json_claims`] turns claims in JSON into Evidence of a chosen [`SupportedFormat`]. An Attester that wants more control
 //! uses the format's own builder, for PKIX Evidence [`PkixEvidenceBuilder`] (see [`crate::formats::pkixevidence`]).
-//! [`ClaimValue`], the value of a claim, is re-exported from [`crate::formats`].
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
 use crate::crypto::ak::AkSigner;
 use crate::formats::pkixevidence::PkixEvidenceBuilder;
-pub use crate::formats::ClaimValue;
 use crate::formats::{EvidenceFormat, FormatError, SupportedFormat};
 
 #[cfg(test)]

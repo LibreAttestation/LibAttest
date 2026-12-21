@@ -86,13 +86,11 @@ attesttool attest --format pkix-evidence --tbs-only -b \
   --in-file cli/sample_claims/pkixevidence/single_key_attestation.json
 ```
 
-Unsigned Evidence has no signatures, so it cannot be verified, but it can be displayed (see
-[Inspecting Evidence without verifying](#inspecting-evidence-without-verifying)).
+The unsigned `PkixEvidence` payload made by `attest --tbs-only` is not Evidence, and `verify` rejects it in every mode.
 
 ## Verifying with the format sniffer, or with an explicit format
 
-Without `--format`, `verify` sniffs the format of the input: signed PKIX Evidence,
-or the unsigned `PkixEvidence` payload. A PEM block is unwrapped first, and holds signed Evidence only.
+Without `--format`, `verify` sniffs the format of the input: signed PKIX Evidence, as DER or PEM.
 With `--format`, the input must be in exactly
 that format, and anything else is an error (exit `2`).
 
@@ -111,13 +109,13 @@ attesttool verify --format pkix-evidence --ca-certs ca.crt -i evidence.der     #
 ## Inspecting Evidence without verifying
 
 `--display-no-verify` prints the detected format and the entire Evidence as JSON, and does
-not verify anything. It works for any recognized format, including an unsigned payload. The
+not verify anything. The
 trust options (`--ca-certs`, `--ak-cert`, `--ak-key`, the `--ek` options and `--at-time`) are not accepted with it.
 What it shows **has not been verified**: it warns on stderr, and the document says `"verified": false`.
 
 ```bash
-attesttool verify --display-no-verify -i tbs.der                  # sniffed
-attesttool verify --display-no-verify --format pkix-evidence -i tbs.der   # explicit
+attesttool verify --display-no-verify -i evidence.der                  # sniffed
+attesttool verify --display-no-verify --format pkix-evidence -i evidence.der   # explicit
 ```
 
 ```json

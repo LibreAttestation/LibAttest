@@ -210,7 +210,7 @@ fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
     assert_eq!(evidence.encode().unwrap(), der);
     let pem = evidence.to_pem().unwrap();
     assert_eq!(PkixEvidence::decode(pem.as_bytes()).unwrap().encode().unwrap(), der);
-    assert_eq!(PkixEvidence::format_metadata().pem_label, Some(crate::formats::EVIDENCE_PEM_LABEL));
+    assert_eq!(PkixEvidence::format_metadata().pem_label, Some(crate::formats::pkixevidence::EVIDENCE_PEM_LABEL));
 
     assert!(matches!(PkixEvidence::from_json(JSON), Err(FormatError::InvalidEncoding(_))));
     let json: serde_json::Value = serde_json::from_str(&evidence.to_json().unwrap()).unwrap();
@@ -220,7 +220,7 @@ fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
     assert!(matches!(PkixEvidence::decode(relabelled.as_bytes()), Err(FormatError::InvalidEncoding(_))));
 
     let payload = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap().encode().unwrap();
-    let bare = crate::codecs::pem::encode(crate::formats::EVIDENCE_PEM_LABEL, &payload).unwrap();
+    let bare = crate::codecs::pem::encode(crate::formats::pkixevidence::EVIDENCE_PEM_LABEL, &payload).unwrap();
     assert!(PkixEvidence::decode(bare.as_bytes()).is_err());
 }
 

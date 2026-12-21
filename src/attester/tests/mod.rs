@@ -1,4 +1,4 @@
-use crate::attester::ClaimValue;
+use crate::formats::ClaimValue;
 use crate::crypto::ak::AkSigner;
 use crate::crypto::{Signer, SigningAlg, SigningKey};
 use crate::formats::pkixevidence::PkixEvidenceBuilder;
@@ -81,9 +81,9 @@ fn attest_and_verify_dispatch_on_the_format() {
     assert!(!verify(&signed, &nothing, None, None, 0).unwrap().passed());
     assert!(attest_json_claims(format, CLAIMS, signer(), true).unwrap().starts_with(b"-----BEGIN EVIDENCE-----"));
 
-    // Without a signer: the unsigned payload, which has nothing to verify and no PEM form.
-    let unsigned = decode_as(&attest_json_claims(format, CLAIMS, None, false).unwrap(), format).unwrap();
-    assert!(verify(&unsigned, &trust, None, None, 0).is_none());
+    // Without a signer: the unsigned payload, which is not Evidence and has no PEM form.
+    let unsigned = attest_json_claims(format, CLAIMS, None, false).unwrap();
+    assert!(decode_as(&unsigned, format).is_err());
     assert!(matches!(attest_json_claims(format, CLAIMS, None, true), Err(AttesterError::Evidence(_))));
     assert!(matches!(attest_json_claims(format, "{", None, false), Err(AttesterError::Claims(_))));
 }

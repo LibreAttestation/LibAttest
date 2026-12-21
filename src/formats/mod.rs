@@ -1,7 +1,7 @@
 //! # Formats
 //!
-//! Encoders and decoders for the supported attestation data formats, shared by every other module.
-//! Each format implements [`EvidenceFormat`].
+//! The core Encoders, decoders and processing rules for the supported attestation data formats,
+//! shared by every other module. Each format implements [`EvidenceFormat`].
 //!
 //! - [`pkixevidence`]: PKIX Key Attestation Evidence (draft-ietf-rats-pkix-key-attestation), a CMS `SignedData`
 //!   with one signer and optional countersignatures ([`SupportedFormat::PkixEvidence`]).
@@ -9,13 +9,10 @@
 //! `format_sniffer` decodes input whose format isn't known in advance. Only available with the
 //! `allow_lenient_parsing` feature.
 //!
-//! Signed Evidence also has a PEM form where its format defines one: a single block labelled
-//! [`EVIDENCE_PEM_LABEL`], written by the signed type's own `to_pem`. PEM is a transport encoding: the decoders
-//! that take input of any encoding ([`decode_as`] and `format_sniffer::decode_with_sniffer`) get it unwrapped by the
-//! format's own decoder, which tries PEM
-//! first and decodes the input as DER if it isn't PEM.
-//!
 //! ## Parsing mode
+//!
+//! [`ParsingMode`]
+//!
 //!
 //! Every decoder is Strict: [`EvidenceFormat::decode`], [`decode_as`] and the formats' `from_der` / `from_pem`
 //! reject elements and claims that the decoder does not recognize, and for [`pkixevidence`] also CMS attributes
@@ -23,30 +20,17 @@
 //! them has a `*_with` twin that takes a `ParsingMode` and can accept and report such items instead:
 //! `EvidenceFormat::decode_with` and `decode_as_with`. See "Feature flags" in the crate
 //! documentation.
-// TODO: compile formats out with Cargo features (conditional compilation) rather than making each one
-// a separate crate. Probably wants a string-factory pattern, so that callers aren't hard-coded
-// against details of this library that might be compiled out.
-//
-// Formats that could be implemented:
-// - Entity Attestation Token (EAT), draft-ietf-rats-eat
-// - Conceptual Message Wrapper (CMW), draft-ietf-rats-msg-wrap
-// - Crypto4A QASM Attest
-// - nShield Warrants
-// - CSR Attestation, draft-ietf-lamps-csr-attestation
-// - tpm2_attest_certify, per the TPM2 spec
-// - WebAuthn, a framework whose proprietary payload formats also need support: Android, Passkey, Yubico
-// - Windows Hello
-// - AR4SI, draft-ietf-rats-ar4si-08
 
-use crate::codecs::CodecError;
-use crate::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder, Unverified};
+use crate::formats::pkixevidence::{PkixEvidence, Unverified};
 
-pub mod pkixevidence;
+mod claim_value;
+mod errors;
 #[cfg(feature = "allow_lenient_parsing")]
 pub mod format_sniffer;
-mod errors;
+pub mod pkixevidence;
 
 pub use errors::FormatError;
+pub use claim_value::{ClaimValue, TimeConversionError};
 
 /// How much a decoder tolerates in its input. It is chosen per decode call; there is no `Default`, and no global
 /// setting.
@@ -69,35 +53,14 @@ pub enum ParsingMode {
     Lenient,
 }
 
-/// The PEM label of signed Evidence: `-----BEGIN EVIDENCE-----`. It means signed Evidence in every format that has
-/// a PEM form; the unsigned payload has none.
-pub const EVIDENCE_PEM_LABEL: &str = "EVIDENCE";
-
-/// Unwraps one PEM block, which must be labelled [`EVIDENCE_PEM_LABEL`], to the DER it holds.
-pub fn unwrap_evidence_pem(input: &[u8]) -> Result<Vec<u8>, CodecError> {
-    let (label, der) = crate::codecs::pem::decode(input)?;
-    if label != EVIDENCE_PEM_LABEL {
-        return Err(CodecError(format!("the PEM block is labelled {label}, expected {EVIDENCE_PEM_LABEL}")));
-    }
-    Ok(der)
-}
-
 /// Decodes `bytes` strictly as `format`; data in any other format is an error. Unrecognized elements and claims are
 /// an error too.
 ///
-/// `SupportedFormat::PkixEvidence` covers both signed Evidence, which is not verified by decoding it, and the
-/// unsigned `PkixEvidence` payload.
-///
 /// Each format's decoder accepts whatever encodings that format has: signed PKIX Evidence may be DER or PEM
-/// (see [`EvidenceFormat::decode`]), and an unsigned payload is DER only.
-pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<AttestationData<'static>, FormatError> {
+/// (see [`EvidenceFormat::decode`]). Decoding does not verify anything.
+pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<EvidenceData<'static>, FormatError> {
     match format {
-        SupportedFormat::PkixEvidence => match PkixEvidence::decode(bytes) {
-            Ok(evidence) => Ok(AttestationData::SignedPkixEvidence(evidence)),
-            Err(signed_error) => PkixEvidenceBuilder::decode(bytes)
-                .map(AttestationData::PkixEvidence)
-                .map_err(|_| signed_error),
-        },
+        SupportedFormat::PkixEvidence => PkixEvidence::decode(bytes).map(EvidenceData::PkixEvidence),
     }
 }
 
@@ -109,14 +72,11 @@ pub fn decode_as_with(
     bytes: &[u8],
     format: SupportedFormat,
     parsing_mode: ParsingMode,
-) -> Result<AttestationData<'static>, FormatError> {
+) -> Result<EvidenceData<'static>, FormatError> {
     match format {
-        SupportedFormat::PkixEvidence => match PkixEvidence::decode_with(bytes, parsing_mode) {
-            Ok(evidence) => Ok(AttestationData::SignedPkixEvidence(evidence)),
-            Err(signed_error) => PkixEvidenceBuilder::decode_with(bytes, parsing_mode)
-                .map(AttestationData::PkixEvidence)
-                .map_err(|_| signed_error),
-        },
+        SupportedFormat::PkixEvidence => {
+            PkixEvidence::decode_with(bytes, parsing_mode).map(EvidenceData::PkixEvidence)
+        }
     }
 }
 
@@ -142,8 +102,8 @@ pub trait EvidenceFormat: Sized {
     /// will vary from one format to another. For finer control over the parsing behaviour, see
     /// intrinsic functions on the appropriate evidence format object.
     ///
-    /// This is always Strict: data with elements or claims that the format's registries don't recognize is an
-    /// error. For finer control over parser leniency, see `decode_with` (only available with the `allow_lenient_parsing` feature).
+    /// This is always Strict: decodes the same as [`ParsingMode::Strict`], in other words, this must produce the same
+    /// `decode_as_with(bytes, format, ParsingMode::Strict`.
     fn decode(data: &[u8]) -> Result<Self, FormatError>;
 
     /// Like [`EvidenceFormat::decode`], with the caller's choice of [`ParsingMode`]. A format that has nothing to
@@ -165,71 +125,21 @@ pub trait EvidenceFormat: Sized {
 /// creating keys, CSRs or certificates; see [`EvidenceFormat::x509_ak_extensions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SupportedFormat {
-    /// PKIX Key Attestation Evidence in the draft's CMS envelope; see [`pkixevidence`].
+    /// PKIX Key Attestation Evidence as standardized by the IETF in draft-ietf-rats-pkix-key-attestation;
+    /// see [`pkixevidence`].
     PkixEvidence,
 }
 
-/// A container for holding data in any supported format.
+/// A container for holding evidence data in any supported format.
 /// 
 /// Marked `#[non_exhaustive]` because this list will grow over time as more supported formats
 /// are added.
 #[non_exhaustive]
-pub enum AttestationData<'a> {
-    /// The unsigned payload of PKIX Evidence.
-    PkixEvidence(pkixevidence::PkixEvidenceBuilder<'a, 'a>),
-    /// Signed PKIX Evidence, as decoded: not verified, so it has no claim accessors. See
-    /// [`PkixEvidence::verify`](pkixevidence::PkixEvidence::verify).
-    SignedPkixEvidence(pkixevidence::PkixEvidence<'a, pkixevidence::Unverified>),
-}
-
-impl<'a> AttestationData<'a> {
-    /// Metadata describing the format of this data.
-    pub fn format_metadata(&self) -> FormatMetadata<'static> {
-        match self {
-            Self::PkixEvidence(_) => PkixEvidenceBuilder::format_metadata(),
-            Self::SignedPkixEvidence(_) => PkixEvidence::<Unverified>::format_metadata(),
-        }
-    }
-
-    /// The JSON representation of the contained data; see [`EvidenceFormat::to_json`].
-    pub fn to_json(&self) -> Result<String, FormatError> {
-        match self {
-            Self::PkixEvidence(data) => data.to_json(),
-            Self::SignedPkixEvidence(data) => data.to_json(),
-        }
-    }
-}
-
-/// General abstract data types supported by attestation formats.
-/// Not all types will be supported by all
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClaimValue {
-    String(String),
-    Bytes(Vec<u8>),
-    Bool(bool),
-    Int(i64),
-
-    /// unix time -- is there a more rust-native way to handle time?
-    Time(u64),
-
-    Array(Vec<ClaimValue>),
-
-    /// A measurement value of NULL means that this measurement carries no value;
-    /// IE it is a flag.
-    /// The exact semantic will vary depending on the format being encoded.
-    Null,
-}
-
-impl From<&str> for ClaimValue {
-    fn from(value: &str) -> Self {
-        Self::String(value.to_string())
-    }
-}
-
-impl From<String> for ClaimValue {
-    fn from(value: String) -> Self {
-        Self::String(value)
-    }
+pub enum EvidenceData<'reg> {
+    /// Signed PKIX Evidence, as decoded: not verified, so it has no claim accessors.
+    /// The PkixEvidence is carried here as [`Unverified`], so in order to appraise
+    /// the claims, it first needs to be verified; see [`PkixEvidence::verify`](PkixEvidence::verify).
+    PkixEvidence(PkixEvidence<'reg, Unverified>),
 }
 
 pub struct FormatMetadata<'a> {
@@ -239,7 +149,7 @@ pub struct FormatMetadata<'a> {
     /// Human-readable description.
     pub description: &'a str,
 
-    /// The PEM label of this format's PEM form ([`EVIDENCE_PEM_LABEL`]), or `None` if the data has no PEM form.
+    /// The PEM label of this format's PEM form, or `None` if the data has no PEM form.
     pub pem_label: Option<&'a str>,
 }
 
@@ -254,6 +164,7 @@ impl FormatMetadata<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formats::pkixevidence::PkixEvidenceBuilder;
     use crate::crypto::{Signer, SigningAlg, SigningKey};
     use crate::crypto::ak::AkSigner;
 
@@ -271,15 +182,12 @@ mod tests {
         let signed = builder.sign().unwrap();
         let evidence_der = EvidenceFormat::encode(&signed).unwrap();
 
-        // PkixEvidence covers both the signed Evidence and the bare payload.
         assert!(matches!(
             decode_as(&evidence_der, SupportedFormat::PkixEvidence),
-            Ok(AttestationData::SignedPkixEvidence(_))
+            Ok(EvidenceData::PkixEvidence(_))
         ));
-        assert!(matches!(
-            decode_as(&payload_der, SupportedFormat::PkixEvidence),
-            Ok(AttestationData::PkixEvidence(_))
-        ));
+        // The unsigned payload is not Evidence.
+        assert!(decode_as(&payload_der, SupportedFormat::PkixEvidence).is_err());
 
         // Anything else is an error, even though the sniffer would have recognized it.
         assert!(decode_as(br#"{"claims":{}}"#, SupportedFormat::PkixEvidence).is_err());

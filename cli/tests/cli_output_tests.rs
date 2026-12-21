@@ -4,10 +4,8 @@ use bouncycastle_pqc::mldsa::{MLDSA44, MLDSA44_SK_LEN, MLDSATrait};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-/// Checks of CMS output by the `cms` crate, shared with the library's tests.
-#[path = "../../src/test-framework/cms/cms_checks.rs"]
-#[allow(dead_code)] // Not every expectation it offers is used here.
-mod cms_checks;
+// Checks of CMS output by the `cms` crate, shared with the library's tests.
+use attest_test_framework::cms_checks;
 
 fn run_pkix(args: &[&str]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_attesttool"))
@@ -529,13 +527,12 @@ fn verify_display_verifies_and_shows_the_evidence() {
 fn verify_display_no_verify_shows_evidence_without_verifying() {
     let dir = temp_dir("verify_display_no_verify");
 
-    // The unsigned payload.
+    // The unsigned payload is not Evidence.
     let tbs = sign_claims(&dir, &["--tbs-only"]);
     assert!(tbs.status.success(), "{}", String::from_utf8_lossy(&tbs.stderr));
     let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], &tbs.stdout);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(json(&output)["evidence"]["platform"].is_object());
-    assert_eq!(json(&output)["verified"], false);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
 
     // Signed evidence is displayed even though it would not verify (no trust configured).
     let signed = signed_test_evidence(&dir);
@@ -561,7 +558,7 @@ fn verify_inspection_flags_are_mutually_exclusive() {
 }
 
 #[test]
-fn api_encoded_payload_round_trips_through_the_cli() {
+fn api_encoded_payload_matches_the_cli_tbs_only_output() {
     use attest::formats::EvidenceFormat;
     use attest::formats::pkixevidence::PkixEvidenceBuilder;
 
@@ -575,30 +572,15 @@ fn api_encoded_payload_round_trips_through_the_cli() {
     // Create an unsigned payload through the library APIs.
     let builder: PkixEvidenceBuilder<'_, '_> = PkixEvidenceBuilder::from_json(INPUT).unwrap();
     let tbs_der = EvidenceFormat::encode(&builder).unwrap();
-    let expected_evidence: serde_json::Value = serde_json::from_str(&builder.to_json().unwrap()).unwrap();
 
     let dir = temp_dir("api_tbs_round_trip");
 
-    // The CLI recognizes it as PkixEvidence, and it is displayed with exactly the content the API rendered, with no verification section...
-    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], &tbs_der);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let document = json(&output);
-    assert_eq!(document["format"]["name"], "PkixEvidence");
-    assert_eq!(document["evidence"], expected_evidence);
-    assert!(document.get("verification").is_none());
-
-    // ...and also when the input is hex or Base64 encoded, as `verify` detects those.
-    let hex: String = tbs_der.iter().map(|byte| format!("{byte:02x}")).collect();
-    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], hex.as_bytes());
-    assert_eq!(json(&output)["evidence"], expected_evidence);
-    let output = tool_with_stdin(&dir, &["verify", "--display-no-verify"], base64::encode(&tbs_der).as_bytes());
-    assert_eq!(json(&output)["evidence"], expected_evidence);
-
-    // `--display` performs verification, which an unsigned payload cannot undergo.
-    let output = tool_with_stdin(&dir, &["verify", "--display"], &tbs_der);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--display-no-verify"));
+    // `verify` does not accept the payload, in either mode: it is not Evidence.
+    for mode in ["--display-no-verify", "--display"] {
+        let output = tool_with_stdin(&dir, &["verify", mode], &tbs_der);
+        assert_eq!(output.status.code(), Some(2), "{mode}");
+        assert!(output.stdout.is_empty(), "{mode}");
+    }
 
     // The same bytes come out of the CLI's `attest --tbs-only` for the same input.
     let cli_tbs = tool_with_stdin(&dir, &["attest", "--format", "pkix-evidence", "--tbs-only"], INPUT.as_bytes());
@@ -671,8 +653,9 @@ fn pkix_evidence_and_verify_round_trip() {
     assert_eq!(json(&unverified)["evidence"]["verified"], false);
     assert!(String::from_utf8_lossy(&unverified.stderr).contains("NOT VERIFIED"));
     let payload = attest(&["--tbs-only"]);
+    // The payload is not Evidence.
     let args = ["verify", "--display-no-verify", "--format", "pkix-evidence"];
-    assert_eq!(json(&succeed(tool_with_stdin(&dir, &args, &payload)))["verified"], false);
+    assert_eq!(tool_with_stdin(&dir, &args, &payload).status.code(), Some(2));
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -769,7 +752,7 @@ fn pkix_verify_prints_unrecognized_items() {
         allow_duplicates: false,
         valuetype: ClaimValueType::Bool,
     };
-    builder.add_claim_by_config(&custom, attest::attester::ClaimValue::Bool(true), false).unwrap();
+    builder.add_claim_by_config(&custom, attest::formats::ClaimValue::Bool(true), false).unwrap();
     builder
         .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key))
         .unwrap();

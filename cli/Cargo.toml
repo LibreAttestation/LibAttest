@@ -25,14 +25,4 @@ rasn = "0.27.3"
 bouncycastle-core = { path = "../../../bouncycastle/bc-rust/crypto/core" }
 bouncycastle-pqc = { path = "../../../bouncycastle/bc-rust/crypto/pqc" }
 bouncycastle-rng = { path = "../../../bouncycastle/bc-rust/crypto/rng" }
-# What src/test-framework/cms/cms_checks.rs needs, to read CLI output with the independent `cms` crate. As in the library.
-cms = "0.2"
-der = { version = "0.7.9", features = ["alloc", "pem"] }
-spki = { version = "0.7.3", features = ["alloc"] }
-x509-cert = { version = "0.2.5", default-features = false, features = ["std", "pem"] }
-sha2 = "0.10.9"
-signature = "2.2.0"
-rsa = { version = "0.9.8", features = ["sha2"] }
-p256 = { version = "0.13.2", features = ["ecdsa"] }
-p384 = { version = "0.13.1", features = ["ecdsa"] }
-p521 = { version = "0.13.3", features = ["ecdsa"] }
+libattest-test-framework = { path = "../test_framework", features = ["allow_lenient_parsing"] }

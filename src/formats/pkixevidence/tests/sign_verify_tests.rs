@@ -771,35 +771,33 @@ fn a_bad_countersignature_whose_sid_names_a_pinned_ek_is_an_invalid_signature() 
 
 #[cfg(feature = "allow_lenient_parsing")]
 #[test]
-fn the_sniffer_recognizes_signed_evidence_as_der_and_pem_and_a_payload_as_der() {
+fn the_sniffer_recognizes_evidence_as_der_and_pem_but_not_a_payload() {
     use attest::formats::format_sniffer::decode_with_sniffer;
-    use attest::formats::AttestationData;
+    use attest::formats::EvidenceData;
 
     let evidence = certified_evidence(Vec::new());
     for input in [evidence.to_der().unwrap(), evidence.to_pem().unwrap().into_bytes()] {
-        assert!(matches!(decode_with_sniffer(input), Some(AttestationData::SignedPkixEvidence(_))));
+        assert!(matches!(decode_with_sniffer(input), Some(EvidenceData::PkixEvidence(_))));
     }
 
     let payload = EvidenceFormat::encode(&builder()).unwrap();
-    assert!(matches!(decode_with_sniffer(payload.clone()), Some(AttestationData::PkixEvidence(_))));
-    // A payload has no PEM form. The library won't write one, so bc-rust does.
+    // The unsigned payload is not Evidence.
+    assert!(decode_with_sniffer(payload.clone()).is_none());
+    // Nor is it in a PEM block. The library won't write one, so bc-rust does.
     let bare = bouncycastle_pkix::pem::encode("EVIDENCE", &payload).unwrap().into_bytes();
     assert!(decode_with_sniffer(bare).is_none());
 }
 
 #[test]
-fn decode_as_covers_signed_evidence_and_its_payload() {
-    use attest::formats::{decode_as, AttestationData, SupportedFormat};
+fn decode_as_covers_evidence_but_not_its_payload() {
+    use attest::formats::{decode_as, EvidenceData, SupportedFormat};
 
     let signed = certified_evidence(Vec::new()).to_pem().unwrap();
     let data = decode_as(signed.as_bytes(), SupportedFormat::PkixEvidence).unwrap();
-    assert!(matches!(data, AttestationData::SignedPkixEvidence(_)));
-    assert_eq!(data.format_metadata().name, "PkixEvidence");
+    assert!(matches!(data, EvidenceData::PkixEvidence(_)));
 
     let payload = EvidenceFormat::encode(&builder()).unwrap();
-    let data = decode_as(&payload, SupportedFormat::PkixEvidence).unwrap();
-    assert!(matches!(data, AttestationData::PkixEvidence(_)));
-
+    assert!(decode_as(&payload, SupportedFormat::PkixEvidence).is_err());
 }
 
 fn json(text: String) -> serde_json::Value {
@@ -867,7 +865,7 @@ fn the_json_form_shows_an_unregistered_claim_by_its_oid() {
     };
     let (key, spki) = common::uncertified_ak();
     let mut builder = builder();
-    builder.add_claim_by_config(&claim, attest::attester::ClaimValue::Bool(true), false).unwrap();
+    builder.add_claim_by_config(&claim, attest::formats::ClaimValue::Bool(true), false).unwrap();
     builder.add_signer(AkSigner::from_spki(spki).with_key(&key)).unwrap();
     let value = json(EvidenceFormat::to_json(&builder.sign().unwrap()).unwrap());
 

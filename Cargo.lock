@@ -70,19 +70,10 @@ dependencies = [
  "bouncycastle-rng",
  "chrono",
  "clap",
- "cms",
- "der",
  "libattest",
- "p256",
- "p384",
- "p521",
+ "libattest-test-framework",
  "rasn",
- "rsa",
  "serde_json",
- "sha2",
- "signature",
- "spki",
- "x509-cert",
 ]
 
 [[package]]
@@ -172,6 +163,7 @@ version = "0.1.5"
 dependencies = [
  "bouncycastle-core",
  "bouncycastle-digest",
+ "bouncycastle-symmetric",
  "bouncycastle-utils",
 ]
 
@@ -183,6 +175,15 @@ dependencies = [
  "bouncycastle-digest",
  "bouncycastle-utils",
  "getrandom 0.4.3",
+]
+
+[[package]]
+name = "bouncycastle-symmetric"
+version = "0.1.5"
+dependencies = [
+ "bouncycastle-core",
+ "bouncycastle-digest",
+ "bouncycastle-utils",
 ]
 
 [[package]]
@@ -615,9 +616,9 @@ dependencies = [
  "bouncycastle-rng",
  "bouncycastle-utils",
  "chrono",
- "cms",
  "der",
  "indexmap",
+ "libattest-test-framework",
  "p224",
  "p256",
  "p384",
@@ -628,6 +629,24 @@ dependencies = [
  "rasn-pkix",
  "rsa",
  "serde",
+ "serde_json",
+ "sha2",
+ "signature",
+ "spki",
+ "x509-cert",
+]
+
+[[package]]
+name = "libattest-test-framework"
+version = "0.1.0"
+dependencies = [
+ "cms",
+ "der",
+ "libattest",
+ "p256",
+ "p384",
+ "p521",
+ "rsa",
  "serde_json",
  "sha2",
  "signature",

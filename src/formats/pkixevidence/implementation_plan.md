@@ -34,8 +34,8 @@ Last updated 2026-12-20. Update this section at the end of every phase, along wi
 | 9 to 12 | not started | |
 
 **Code review progress** (working outside to inside): reviewed so far are the CLI changes, the sample code
-(`docs/sample_code/pkixevidence`), and the `attester` and `verifier` modules. **Next: `formats/mod.rs` (the
-`EvidenceFormat` trait and the format sniffer), then `pkixevidence/pkix_evidence.rs`.**
+(`docs/sample_code/pkixevidence`), and the `attester`, `verifier` and `formats/mod.rs` modules. **Next:
+`pkixevidence/pkix_evidence.rs` (1,300 lines; could be split into building, signing and decoding).**
 
 **What works today.** `pkixevidence` is the only PKIX Evidence format (`SupportedFormat::PkixEvidence`, CLI
 `--format pkix-evidence`): it is sniffed, built, signed, decoded, verified and countersigned through the library and the
@@ -347,7 +347,7 @@ Confirmed 2026-11-27 unless dated. The numbers are cited elsewhere.
 
 7. **`from_der` is always Strict; Lenient is opt-in and can be compiled out** (§3).
 8. **Independent CMS parser in tests:** RustCrypto's `cms` crate, a dev-dependency only. All Evidence LibAttest produces
-   must parse with it (§6.2). It is imported only in `src/test-framework/cms/cms_checks.rs`, and in Phase 8's sample generator.
+   must parse with it (§6.2). It is imported only in the `test_framework` crate (`libattest-test-framework`), and in Phase 8's sample generator.
 9. **PEM:** label `EVIDENCE`, through `codecs::pem` (bc-rust). Each signed type's decoder accepts PEM or DER.
 10. **Few error types:** a new variant only when the caller would act differently (§8.1).
 11. **Sample generators are Phase 8;** the corpus test is deferred (§5.2).
@@ -473,7 +473,7 @@ and are not test inputs.
 
 Decided for Phase 8:
 - **CMS library:** the `cms` crate that is already a dev-dependency (decision 8). The generator of out-of-profile
-  samples imports it as well as `test-framework/cms/cms_checks.rs`, and adds no new dependency.
+  samples imports it as well as `test_framework/src/cms_checks.rs`, and adds no new dependency.
 - **PEM:** `generate_rfc_samples.sh` uses `openssl` for its keys and certificates, in PEM. The Rust generator uses
   existing dependencies.
 - **EK certificates:** how the CLI and library handle them is settled in Phases 4 and 5.
@@ -502,7 +502,7 @@ The rows for Phases 0 to 4 are done; their tests are in the code.
 
 ### 6.2 Parsing LibAttest output with the `cms` crate
 
-`assert_parses_as_cms(der, expected)` and `assert_countersignatures_parse_as_cms` in `src/test-framework/cms/cms_checks.rs`, which
+`assert_parses_as_cms(der, expected)` and `assert_countersignatures_parse_as_cms` in the `test_framework` crate (`libattest-test-framework`), which
 integration tests include with `#[path]`. Phase 5 calls it once on CLI output.
 
 ## 7. Phases

@@ -1,7 +1,6 @@
 //! Checks of CMS output against the RustCrypto `cms` crate, an implementation independent of LibAttest.
 //!
-//! This file is not a module of the library. Integration tests include it with `#[path]`; it is the only place that
-//! uses the `cms` crate. It never calls into LibAttest.
+//! This crate is the only place that uses the `cms` crate. This module never calls into LibAttest.
 
 use cms::cert::CertificateChoices;
 use cms::content_info::{CmsVersion, ContentInfo};

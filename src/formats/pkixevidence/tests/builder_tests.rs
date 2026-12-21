@@ -5,7 +5,7 @@
 
 use attest::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate};
 use attest::crypto::ak::AkSigner;
-use attest::formats::pkixevidence::{EvidenceValidationError as Invalid, PkixEvidenceError, PkixEvidenceBuilder};
+use attest::formats::pkixevidence::{EvidenceValidationError as Invalid, PkixEvidence, PkixEvidenceError, PkixEvidenceBuilder};
 use attest::formats::pkixevidence::oids;
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::{Signer, SigningAlg, SigningKey};
@@ -33,7 +33,7 @@ fn signing_fixtures(dn: &str) -> (SigningKey, Certificate) {
     let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
     let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let cert = issue_certificate(&ca, &ca_key, dn, &key.subject_public_key_info_der().unwrap(), &PkixEvidenceBuilder::x509_ak_extensions(), CERT_LIFETIME)
+    let cert = issue_certificate(&ca, &ca_key, dn, &key.subject_public_key_info_der().unwrap(), &PkixEvidence::x509_ak_extensions(), CERT_LIFETIME)
         .unwrap();
     (key, cert)
 }
@@ -52,7 +52,10 @@ fn spki_of(key: &SigningKey) -> Vec<u8> {
 
 /// The DER of the builder's payload: what a `SignedData` would encapsulate.
 fn payload_der(builder: &PkixEvidenceBuilder<'_, '_>) -> Vec<u8> {
-    EvidenceFormat::encode(builder).unwrap()
+    // Without the timestamp that `get_tbs` adds, which is not in what the tests compare it to.
+    let mut builder = builder.clone();
+    builder.auto_add_timestamp = false;
+    builder.get_tbs().unwrap()
 }
 
 // ---- claims ---------------------------------------------------------------------------------
@@ -133,7 +136,7 @@ fn evidence_format_json_round_trip() {
     let b: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(a, b);
 
-    assert!(!PkixEvidenceBuilder::x509_ak_extensions().extended_key_usage.is_empty());
+    assert!(!PkixEvidence::x509_ak_extensions().extended_key_usage.is_empty());
     assert!(PkixEvidenceBuilder::from_json("{\"bogus\":{}}").is_err());
 }
 
@@ -157,7 +160,7 @@ fn from_json_parses_time_claims() {
     assert!(from_json(r#"{ "transaction": { "iat": 1763726400 } }"#).is_ok());
 
     // to_json writes integer seconds, which round-trips.
-    let out = EvidenceFormat::to_json(&a).unwrap();
+    let out = a.to_json().unwrap();
     assert_eq!(out, r#"{"transaction":{"timestamp":1763726400}}"#);
     let again = from_json(&out).unwrap();
     assert_eq!(again.elements(), a.elements());
@@ -199,11 +202,11 @@ fn key_purpose_takes_capability_names_asn1_names_and_dotted_oids() {
     assert_eq!(purposes, expected);
 
     // On the way out the draft's names are used, and OIDs the draft does not define stay dotted.
-    let out: serde_json::Value = serde_json::from_str(&EvidenceFormat::to_json(&builder).unwrap()).unwrap();
+    let out: serde_json::Value = serde_json::from_str(&builder.to_json().unwrap()).unwrap();
     assert_eq!(out["key"][0]["key_purpose"], serde_json::json!(["sign", "verify", "derive", "sign", "1.2.3.4"]));
 
     // ... and what comes out can be read back to the same evidence.
-    let again = from_json(&EvidenceFormat::to_json(&builder).unwrap()).unwrap();
+    let again = from_json(&builder.to_json().unwrap()).unwrap();
     assert_eq!(again.elements(), builder.elements());
 }
 
@@ -300,19 +303,31 @@ fn oid(arcs: &[u32]) -> ObjectIdentifier {
 }
 
 #[test]
-fn evidence_format_encode_decode_round_trips() {
+fn get_tbs_is_the_payload_that_would_be_signed() {
     let json = r#"{"platform":{"vendor":"Acme"},"transaction":{"nonce":"AAEC"},"key":[{"key_identifier":"1"}]}"#;
+    let mut builder = from_json(json).unwrap();
+    builder.auto_add_timestamp = false;
 
-    // Builder <-> PkixEvidence payload DER.
-    let builder = from_json(json).unwrap();
-    let payload_der = EvidenceFormat::encode(&builder).unwrap();
-    assert_eq!(payload_der, rasn::der::encode(&builder.to_payload_evidence().unwrap()).unwrap());
-    let decoded = PkixEvidenceBuilder::decode(&payload_der).unwrap();
-    assert_eq!(decoded.elements(), builder.elements());
-    assert!(PkixEvidenceBuilder::decode(&payload_der[..payload_der.len() - 1]).is_err());
-    let mut trailing = payload_der.clone();
-    trailing.push(0);
-    assert!(PkixEvidenceBuilder::decode(&trailing).is_err());
-    // Empty evidence can't be encoded.
-    assert!(EvidenceFormat::encode(&PkixEvidenceBuilder::new()).is_err());
+    // Without a timestamp it is exactly the payload structure, and the builder is unchanged.
+    let tbs = builder.get_tbs().unwrap();
+    assert_eq!(tbs, rasn::der::encode(&builder.to_payload_evidence().unwrap()).unwrap());
+    assert_eq!(builder.get_tbs().unwrap(), tbs);
+
+    // With `auto_add_timestamp` it holds the timestamp that `sign()` would add, but the builder still has none.
+    builder.auto_add_timestamp = true;
+    let with_time = builder.get_tbs().unwrap();
+    assert_ne!(with_time, tbs);
+    assert!(with_time.len() > tbs.len());
+    assert!(!builder.to_json().unwrap().contains("timestamp"));
+    // A timestamp that was given is kept, so the output is the same every time.
+    let mut given = from_json(r#"{"transaction":{"timestamp":1763726400},"key":[{"key_identifier":"1"}]}"#).unwrap();
+    assert_eq!(given.get_tbs().unwrap(), given.get_tbs().unwrap());
+    given.auto_add_timestamp = false;
+    assert_eq!(given.get_tbs().unwrap(), given.get_tbs().unwrap());
+
+    // Empty evidence can't be encoded, unless the timestamp that `sign()` would add makes it not empty.
+    let mut empty = PkixEvidenceBuilder::new();
+    assert!(empty.get_tbs().is_ok());
+    empty.auto_add_timestamp = false;
+    assert!(empty.get_tbs().is_err());
 }

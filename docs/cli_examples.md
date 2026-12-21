@@ -74,8 +74,9 @@ matched from the command line.
 ## Producing unsigned (to-be-signed) PKIX Evidence
 
 `--tbs-only` skips the signing step and outputs the `PkixEvidence` payload that would have
-been signed. It needs no key or certificate, so it is useful for debugging, or for handing to
-an external signing service. Any key or certificate options are ignored:
+been signed, with the timestamp that signing would add. It needs no key or certificate, so it is useful
+for debugging your claims JSON. It is not Evidence: nothing signs it, and `verify` rejects it. Any key or
+certificate options are ignored:
 
 ```bash
 attesttool attest --format pkix-evidence --tbs-only \

@@ -15,7 +15,7 @@ use attest::formats::pkixevidence::{
     PkixEvidence, PkixEvidenceBuilder,
 };
 use attest::crypto::ak::AkSigner;
-use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
+use attest::formats::{ClaimValue, FormatError};
 use attest::Signer;
 use rasn::prelude::{ObjectIdentifier, Oid};
 
@@ -180,33 +180,19 @@ fn evidence_is_built_and_encoded_with_a_registry_started_empty() {
     assert_eq!(builder.elements().len(), 1);
     assert_eq!(builder.elements()[0].oid(), &device());
 
-    // The trait works for a builder that borrows a non-builtin registry.
-    let json = EvidenceFormat::to_json(&builder).unwrap();
+    // Works for a builder that borrows a non-builtin registry.
+    let json = builder.to_json().unwrap();
     let expected = serde_json::json!({"device": {"serial": "A1-77", "battery": 87, "provisioned": true}});
     assert_eq!(json_value(&json), expected);
-    let der = EvidenceFormat::encode(&builder).unwrap();
+    builder.auto_add_timestamp = false;
+    let der = builder.get_tbs().unwrap();
 
     // A signer needs nothing from the registries: the AK is not named in a claim.
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
     builder
         .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key_id(b"kid".to_vec()).with_key(&key))
         .unwrap();
-    assert_eq!(EvidenceFormat::encode(&builder).unwrap(), der);
-
-    // Decoding uses the built-in types, under which nothing in the payload is recognized, so Strict
-    // decoding rejects it.
-    assert!(matches!(
-        PkixEvidenceBuilder::decode(&der),
-        Err(FormatError::PkixEvidenceError(PkixEvidenceError::Unrecognized(_)))
-    ));
-    // A decoder that keeps it can't render it as structured JSON.
-    #[cfg(feature = "allow_lenient_parsing")]
-    {
-        use attest::formats::ParsingMode;
-        let plain = PkixEvidenceBuilder::decode_with(&der, ParsingMode::StrictIgnoreUnrecognized).unwrap();
-        assert_eq!(plain.elements().len(), 1);
-        assert!(matches!(EvidenceFormat::to_json(&plain), Err(FormatError::InvalidEncoding(_))));
-    }
+    assert_eq!(builder.get_tbs().unwrap(), der);
 }
 
 // ---- signing it ----------------------------------------------------------------------------
@@ -301,9 +287,9 @@ fn a_custom_claim_on_a_builtin_element_works_in_structured_json() {
     .unwrap();
     // Rendered JSON can be read back under the same registries. (Compared as JSON values: the
     // rendered object lists claims alphabetically, not in the order they were added.)
-    let json = EvidenceFormat::to_json(&builder).unwrap();
+    let json = builder.to_json().unwrap();
     let again = PkixEvidenceBuilder::from_json_with_types(&json, Some(&elements), Some(&claims)).unwrap();
-    assert_eq!(json_value(&EvidenceFormat::to_json(&again).unwrap()), json_value(&json));
+    assert_eq!(json_value(&again.to_json().unwrap()), json_value(&json));
     assert_eq!(json_value(&json)["platform"]["my_claim"], "hello");
 
     // Without the registry the claim is not known, so strict JSON refuses it.
@@ -340,7 +326,7 @@ fn a_custom_claim_can_hold_an_oid() {
     claims.add(ClaimConfig::new("class", device_claim(12), device(), ClaimValueType::Oid, false)).unwrap();
     let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
     builder.add_claim_by_name("class", s("1.2.3.4")).unwrap();
-    let rendered = json_value(&EvidenceFormat::to_json(&builder).unwrap());
+    let rendered = json_value(&builder.to_json().unwrap());
     assert_eq!(rendered["device"]["class"], "1.2.3.4");
     assert_invalid(builder.add_claim_by_name("class", s("not an oid")), Invalid::InvalidClaimValue);
 }

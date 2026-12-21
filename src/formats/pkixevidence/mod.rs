@@ -9,16 +9,14 @@
 //!
 //! ```
 //! use attest::formats::pkixevidence::PkixEvidenceBuilder;
-//! use attest::formats::EvidenceFormat;
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let json = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"k1"}]}"#;
 //! let builder: PkixEvidenceBuilder<'static, 'static> =
 //!     PkixEvidenceBuilder::from_json_with_types(json, None, None)?;
 //!
-//! // The DER of the `PkixEvidence` that a `SignedData` would encapsulate.
-//! let payload = EvidenceFormat::encode(&builder)?;
-//! let decoded = PkixEvidenceBuilder::decode(&payload)?;
-//! assert_eq!(decoded.elements(), builder.elements());
+//! // The DER of the `PkixEvidence` that a `SignedData` would encapsulate, for debugging the claims.
+//! let tbs = builder.get_tbs()?;
+//! assert!(!tbs.is_empty());
 //! # Ok(())
 //! # }
 //! ```

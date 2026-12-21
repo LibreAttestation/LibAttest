@@ -9,7 +9,6 @@ use attest::codecs;
 use attest::crypto::key_resolver::PinnedKeyResolver;
 use attest::crypto::x509::{Certificate, TrustedKeysAndCerts};
 use attest::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
-use attest::formats::EvidenceFormat;
 use attest::{Signer, SigningKey};
 use attest_test_framework::cms_checks::{assert_countersignatures_parse_as_cms, assert_parses_as_cms, ExpectedShape, ExpectedSid};
 
@@ -41,7 +40,7 @@ fn check(der: &[u8], expected: ExpectedShape) {
 
 fn certified((key, certificate): (SigningKey, Certificate)) {
     let mut builder = builder();
-    let payload_der = builder.encode().unwrap();
+    let payload_der = builder.get_tbs().unwrap();
     builder
         .add_signer(AkSigner::from_certificate(certificate.clone(), vec![common::int_ca()]).with_key(&key))
         .unwrap();
@@ -77,7 +76,7 @@ fn rsa_pss_hash_follows_the_modulus_size() {
     for (bits, digest_oid) in [(3072, "2.16.840.1.101.3.4.2.2"), (4096, "2.16.840.1.101.3.4.2.3")] {
         let (key, spki) = common::uncertified_rsa_ak(bits);
         let mut builder = builder();
-        let payload_der = builder.encode().unwrap();
+        let payload_der = builder.get_tbs().unwrap();
         builder.add_signer(AkSigner::from_spki(spki.clone()).with_key_id(b"kid".to_vec()).with_key(&key)).unwrap();
         let der = builder.sign().unwrap().to_der().unwrap();
         let evidence = PkixEvidence::from_der(&der, None, None).unwrap();
@@ -92,7 +91,7 @@ fn rsa_pss_hash_follows_the_modulus_size() {
 fn uncertified_signer_with_a_derived_key_id() {
     let (key, spki) = common::uncertified_ak();
     let mut builder = builder();
-    let payload_der = builder.encode().unwrap();
+    let payload_der = builder.get_tbs().unwrap();
     builder.add_signer(AkSigner::from_spki(spki.clone()).with_key(&key)).unwrap();
     let der = builder.sign().unwrap().to_der().unwrap();
     // From OpenSSL, for the fixture:
@@ -106,7 +105,7 @@ fn uncertified_signer_with_a_derived_key_id() {
 fn external_signature() {
     let (key, certificate) = common::ecdsa_ak();
     let mut builder = builder();
-    let payload_der = builder.encode().unwrap();
+    let payload_der = builder.get_tbs().unwrap();
     builder.add_signer(AkSigner::from_certificate(certificate.clone(), vec![common::int_ca()])).unwrap();
     let mut evidence = builder.sign().unwrap();
 
@@ -130,7 +129,7 @@ fn countersigned_evidence() {
     let (key, certificate) = common::ecdsa_ak();
     let (ek, ek_certificate) = common::countersigner();
     let mut builder = builder();
-    let payload_der = builder.encode().unwrap();
+    let payload_der = builder.get_tbs().unwrap();
     builder
         .add_signer(AkSigner::from_certificate(certificate.clone(), vec![common::int_ca()]).with_key(&key))
         .unwrap();

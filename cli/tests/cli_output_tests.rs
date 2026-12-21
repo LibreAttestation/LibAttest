@@ -559,7 +559,6 @@ fn verify_inspection_flags_are_mutually_exclusive() {
 
 #[test]
 fn api_encoded_payload_matches_the_cli_tbs_only_output() {
-    use attest::formats::EvidenceFormat;
     use attest::formats::pkixevidence::PkixEvidenceBuilder;
 
     // Fixed timestamp, so the attester does not add one and the bytes are deterministic.
@@ -571,7 +570,7 @@ fn api_encoded_payload_matches_the_cli_tbs_only_output() {
 
     // Create an unsigned payload through the library APIs.
     let builder: PkixEvidenceBuilder<'_, '_> = PkixEvidenceBuilder::from_json(INPUT).unwrap();
-    let tbs_der = EvidenceFormat::encode(&builder).unwrap();
+    let tbs_der = builder.get_tbs().unwrap();
 
     let dir = temp_dir("api_tbs_round_trip");
 

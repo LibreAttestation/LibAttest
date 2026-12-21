@@ -84,8 +84,8 @@ enum Subcommands {
 
         #[arg(long)]
         /// Do not perform the signing step, instead output the to-be-signed structure that would have been signed.
-        /// This is intended for debugging or chaining to an external signing service.
-        /// Any provided key or certificate inputs are ignored.
+        /// This is intended for debugging claims without needing a signing key or certificate; it is not Evidence, and
+        /// `verify` rejects it. Any provided key or certificate inputs are ignored.
         tbs_only: bool,
 
         #[arg(long, conflicts_with = "ak_cert_file")]

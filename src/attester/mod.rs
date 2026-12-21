@@ -51,7 +51,7 @@ use std::fmt::{self, Display, Formatter};
 
 use crate::crypto::ak::AkSigner;
 use crate::formats::pkixevidence::PkixEvidenceBuilder;
-use crate::formats::{EvidenceFormat, FormatError, SupportedFormat};
+use crate::formats::{FormatError, SupportedFormat};
 
 #[cfg(test)]
 mod tests;
@@ -102,13 +102,10 @@ fn pkix_evidence<'ak>(
 ) -> Result<Vec<u8>, FormatError> {
     let Some(signer) = signer else {
         // The payload as it would be signed.
-        if builder.auto_add_timestamp {
-            builder.add_timestamp(false)?;
-        }
         if pem {
             return Err(FormatError::InvalidEncoding("unsigned Evidence has no PEM form".to_string()));
         }
-        return EvidenceFormat::encode(&builder);
+        return Ok(builder.get_tbs()?);
     };
     builder.add_signer(signer)?;
     let signed = builder.sign()?;

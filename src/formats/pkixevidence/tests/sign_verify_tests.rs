@@ -14,7 +14,7 @@ use attest::formats::pkixevidence::{
     oids, Attribute, CountersignatureReport, EkTrust, EvidenceValidationError as Invalid, PkixEvidenceError,
     PkixEvidence, PkixEvidenceBuilder, SignatureStatus, SignerIdentifier, Unverified, VerificationReport,
 };
-use attest::formats::{EvidenceFormat, FormatError};
+use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::crypto::CryptoError;
 use attest::{Signer, SigningAlg, SigningKey};
 
@@ -174,6 +174,20 @@ fn signed_by(key: &SigningKey, signer: AkSigner<'_>) -> PkixEvidence<'static, Un
 fn certified_evidence(chain: Vec<Certificate>) -> PkixEvidence<'static, Unverified> {
     let (key, certificate) = common::ecdsa_ak();
     signed_by(&key, AkSigner::from_certificate(certificate, chain))
+}
+
+/// `sign()` signs what `get_tbs()` gives, so the payload that `get_tbs()` shows is the one inside the Evidence.
+#[test]
+fn signing_encapsulates_exactly_the_get_tbs_payload() {
+    let (key, certificate) = common::ecdsa_ak();
+    let mut builder = builder();
+    // With a given timestamp, both come out the same however long they take.
+    builder.add_claim_by_name("timestamp", ClaimValue::Time(1_763_726_400)).unwrap();
+    builder.auto_add_timestamp = true;
+    let tbs = builder.get_tbs().unwrap();
+    builder.add_signer(AkSigner::from_certificate(certificate, Vec::new()).with_key(&key)).unwrap();
+    let der = builder.sign().unwrap().to_der().unwrap();
+    assert!(der.windows(tbs.len()).any(|window| window == tbs.as_slice()));
 }
 
 #[test]
@@ -780,7 +794,7 @@ fn the_sniffer_recognizes_evidence_as_der_and_pem_but_not_a_payload() {
         assert!(matches!(decode_with_sniffer(input), Some(EvidenceData::PkixEvidence(_))));
     }
 
-    let payload = EvidenceFormat::encode(&builder()).unwrap();
+    let payload = builder().get_tbs().unwrap();
     // The unsigned payload is not Evidence.
     assert!(decode_with_sniffer(payload.clone()).is_none());
     // Nor is it in a PEM block. The library won't write one, so bc-rust does.
@@ -796,7 +810,7 @@ fn decode_as_covers_evidence_but_not_its_payload() {
     let data = decode_as(signed.as_bytes(), SupportedFormat::PkixEvidence).unwrap();
     assert!(matches!(data, EvidenceData::PkixEvidence(_)));
 
-    let payload = EvidenceFormat::encode(&builder()).unwrap();
+    let payload = builder().get_tbs().unwrap();
     assert!(decode_as(&payload, SupportedFormat::PkixEvidence).is_err());
 }
 

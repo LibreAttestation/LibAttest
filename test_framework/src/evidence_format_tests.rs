@@ -42,14 +42,13 @@ impl EvidenceFormatTestFramework {
     ///
     /// - `json`: a sample in the format's JSON input form, or `None` if the format can't be built from JSON.
     /// - `sample`: an instance of the format that can be encoded.
-    /// - `format`: how `F` is reached through `decode_as`, or `None` for a type that is not a format of its own,
-    ///   such as an unsigned payload that only exists inside another format. The `decode_as` checks are skipped
-    ///   for it.
+    /// - `format`: how `F` is reached through `decode_as`: its [`SupportedFormat`], and how to take an `F` out of the
+    ///   [`EvidenceData`] that holds it.
     pub fn test_evidence_format<F: EvidenceFormat>(
         &self,
         json: Option<&str>,
         sample: &F,
-        format: Option<ViaDecodeAs<F>>,
+        format: ViaDecodeAs<F>,
     ) {
         match json {
             Some(json) => self.test_json_round_trip::<F>(json),
@@ -101,48 +100,37 @@ impl EvidenceFormatTestFramework {
     /// `decode` is the same as decoding strictly through the format-selecting functions: `decode_as`, and
     /// (with the `allow_lenient_parsing` feature) `decode_as_with` and `F::decode_with` given
     /// `ParsingMode::Strict`.
-    pub fn test_decode_is_strict<F: EvidenceFormat>(&self, sample: &F, format: Option<ViaDecodeAs<F>>) {
+    pub fn test_decode_is_strict<F: EvidenceFormat>(&self, sample: &F, (format, unwrap): ViaDecodeAs<F>) {
         let encoded = sample.encode().expect("encode failed");
-        let direct = F::decode(&encoded).expect("decode failed").to_json().expect("to_json failed");
+        let json_of = |decoded: F| decoded.to_json().expect("to_json failed");
+        let direct = json_of(F::decode(&encoded).expect("decode failed"));
 
-        if let Some((format, unwrap)) = &format {
-            let data = decode_as(&encoded, *format).expect("decode_as failed");
-            let via_decode_as = unwrap(data).expect("decode_as gave another format").to_json().expect("to_json failed");
-            assert_eq!(direct, via_decode_as, "decode and decode_as must agree");
-        }
+        let data = decode_as(&encoded, format).expect("decode_as failed");
+        let via_decode_as = json_of(unwrap(data).expect("decode_as gave another format"));
+        assert_eq!(direct, via_decode_as, "decode and decode_as must agree");
 
         #[cfg(feature = "allow_lenient_parsing")]
         {
-            if let Some((format, unwrap)) = &format {
-                let data = decode_as_with(&encoded, *format, ParsingMode::Strict).expect("decode_as_with(Strict) failed");
-                let via_decode_as_with =
-                    unwrap(data).expect("decode_as_with gave another format").to_json().expect("to_json failed");
-                assert_eq!(direct, via_decode_as_with, "decode and decode_as_with(Strict) must agree");
-            }
+            let data = decode_as_with(&encoded, format, ParsingMode::Strict).expect("decode_as_with(Strict) failed");
+            let via_decode_as_with = json_of(unwrap(data).expect("decode_as_with gave another format"));
+            assert_eq!(direct, via_decode_as_with, "decode and decode_as_with(Strict) must agree");
 
-            let via_decode_with = F::decode_with(&encoded, ParsingMode::Strict)
-                .expect("decode_with(Strict) failed")
-                .to_json()
-                .expect("to_json failed");
+            let via_decode_with = json_of(F::decode_with(&encoded, ParsingMode::Strict).expect("decode_with(Strict) failed"));
             assert_eq!(direct, via_decode_with, "decode and decode_with(Strict) must agree");
         }
     }
 
     /// Bad input is an error from every decoder, never a panic, and the decoders agree.
-    pub fn test_decode_rejects_garbage<F: EvidenceFormat>(&self, format: Option<ViaDecodeAs<F>>) {
+    pub fn test_decode_rejects_garbage<F: EvidenceFormat>(&self, (format, _): ViaDecodeAs<F>) {
         for input in &self.garbage_inputs {
             assert!(F::decode(input).is_err(), "decode must reject {input:02x?}");
-            if let Some((format, _)) = &format {
-                let format = *format;
-                assert!(decode_as(input, format).is_err(), "decode_as must reject {input:02x?}");
-                #[cfg(feature = "allow_lenient_parsing")]
+            assert!(decode_as(input, format).is_err(), "decode_as must reject {input:02x?}");
+            #[cfg(feature = "allow_lenient_parsing")]
+            {
                 assert!(
                     decode_as_with(input, format, ParsingMode::Strict).is_err(),
                     "decode_as_with(Strict) must reject {input:02x?}"
                 );
-            }
-            #[cfg(feature = "allow_lenient_parsing")]
-            {
                 assert!(
                     F::decode_with(input, ParsingMode::Strict).is_err(),
                     "decode_with(Strict) must reject {input:02x?}"

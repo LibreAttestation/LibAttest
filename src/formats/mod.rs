@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn decode_as_accepts_only_the_requested_format() {
         let builder = PkixEvidenceBuilder::from_json(JSON).unwrap();
-        let payload_der = EvidenceFormat::encode(&builder).unwrap();
+        let payload_der = builder.get_tbs().unwrap();
         let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
         let mut builder = PkixEvidenceBuilder::from_json(JSON).unwrap();
         builder

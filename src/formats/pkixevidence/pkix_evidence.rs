@@ -32,26 +32,8 @@ pub const EVIDENCE_PEM_LABEL: &str = "EVIDENCE";
 const PKIX_EVIDENCE_METADATA: FormatMetadata = FormatMetadata {
     name: "PkixEvidence",
     description: "A key attestation evidence format being standardized by the IETF in draft-ietf-rats-pkix-key-attestation.",
-    pem_label: None,
-};
-
-/// The signed Evidence's metadata: the same format, with a PEM form.
-const PKIX_EVIDENCE_SIGNED_METADATA: FormatMetadata = FormatMetadata {
     pem_label: Some(EVIDENCE_PEM_LABEL),
-    ..PKIX_EVIDENCE_METADATA
 };
-
-/// The extensions that the draft requires of the AK certificate; see the builder's
-/// `EvidenceFormat::x509_ak_extensions` for the draft's text. The one definition, for both the builder's and the
-/// signed Evidence's. A function, not a `const`: `ExtensionRequests` holds a `Vec` and `String`s, which a `const`
-/// cannot allocate.
-fn x509_ak_extensions() -> ExtensionRequests {
-    ExtensionRequests {
-        key_usage: vec![KeyUsageBit::DigitalSignature],
-        extended_key_usage: vec![oids::ATTESTATION_KEY_EKU_OID.to_string()],
-        extended_key_usage_critical: true,
-    }
-}
 
 /// A builder for the Evidence payload for the PkixEvidence format.
 ///
@@ -90,7 +72,7 @@ pub struct PkixEvidenceBuilder<'reg, 'ak> {
     /// When creating the signed evidence, should a timestamp be auto-added if no timestamp claim
     /// was provided during building?
     /// Defaults to true. Set to false to obtain evidence without a timestamp.
-    /// Encoding the builder's unsigned payload never adds one.
+    /// [`get_tbs`](Self::get_tbs) adds one to what it returns, but not to the builder.
     // TODO: This will need to be feature-gated in a no_std build.
     pub auto_add_timestamp: bool,
 }
@@ -145,6 +127,53 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
         let mut evidence = PkixEvidenceBuilder::new_with_types(known_element_types, known_claim_types);
         super::json::parse_structured(json, &mut evidence)?;
         Ok(evidence)
+    }
+
+    /// Parses structured PkixEvidence JSON with the built-in types. See [`Self::from_json_with_types`] for the JSON
+    /// form and for custom registries.
+    pub fn from_json(json: &str) -> Result<PkixEvidenceBuilder<'reg, 'ak>, FormatError>
+    where
+        'static: 'reg,
+    {
+        Self::from_json_with_types(json, None, None)
+    }
+
+    /// Renders the elements in the structured JSON form that [`Self::from_json`] accepts.
+    pub fn to_json(&self) -> Result<String, FormatError> {
+        let elements = super::json::render_structured(
+            self.elements.iter().map(|e| (&e.oid, e.claims.as_slice())),
+            self.known_element_types,
+            self.known_claim_types,
+            super::json::Unknown::Reject,
+        )?;
+        super::json::to_json_string(&elements)
+    }
+
+    /// The DER of the `PkixEvidence` structure, the payload that [`Self::sign`] encapsulates in the CMS `SignedData`,
+    /// as it would be if the builder were signed right now: with a `transaction.timestamp` of the current time added,
+    /// unless [`auto_add_timestamp`](Self::auto_add_timestamp) is false or there is a timestamp claim already.
+    /// The builder is not changed, and may be called at any point of building. The time differs from the one a later
+    /// `sign()` adds.
+    ///
+    /// For debugging claims, since it needs no signer. This is not Evidence: nothing signs it, and it cannot be
+    /// decoded or verified. [`PkixEvidenceError`] if there is nothing to encode, or if a claim does not validate.
+    pub fn get_tbs(&self) -> Result<Vec<u8>, PkixEvidenceError> {
+        codecs::der::encode(&self.get_tbs_decoded()?).map_err(|_| Invalid::InvalidEncoding.into())
+    }
+
+    /// [`Self::get_tbs`] before it is encoded: the payload structure as [`Self::sign`] signs it.
+    fn get_tbs_decoded(&self) -> Result<asn1::PkixEvidence, PkixEvidenceError> {
+        let mut payload = self.payload_unchecked();
+        if self.auto_add_timestamp && !self.has_claim(&oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP) {
+            let claim = timestamp_claim()?;
+            let element_type = &CLAIM_TRANSACTION_TIMESTAMP.element_type;
+            match payload.reported_elements.iter_mut().find(|element| element.element_type == *element_type) {
+                Some(element) => element.claims.push(claim),
+                None => payload.reported_elements.push(asn1::ReportedElement::new(element_type.clone(), vec![claim])),
+            }
+        }
+        payload.validate()?;
+        Ok(payload)
     }
 
     /// The claim registry this evidence uses.
@@ -329,17 +358,14 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// `replace_existing` is true and kept otherwise. This doesn't depend on [`Self::auto_add_timestamp`] or
     /// [`Self::replace_if_dup`].
     ///
-    /// [`Self::sign`] does this by itself. Call it to give an unsigned, to-be-signed payload the time.
+    /// [`Self::sign`] and [`Self::get_tbs`] do this by themselves.
     // TODO: The use of SystemTime will require this to be feature-gated when we add a no_std build.
     pub fn add_timestamp(&mut self, replace_existing: bool) -> Result<(), PkixEvidenceError> {
         let timestamp_oid = &oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP;
         if !replace_existing && self.has_claim(timestamp_oid) {
             return Ok(());
         }
-        // A clock before 1970 is read as 1970.
-        let now = ClaimValue::try_from(SystemTime::now()).unwrap_or(ClaimValue::Time(0));
-        // Not looked up in the registries: a caller's own need not hold the built-in types.
-        let claim = make_claim(&CLAIM_TRANSACTION_TIMESTAMP, now)?;
+        let claim = timestamp_claim()?;
         let transaction_element_type = &CLAIM_TRANSACTION_TIMESTAMP.element_type;
         match self.elements.iter_mut().find(|element| element.oid == *transaction_element_type) {
             Some(element) => element.add_claim_with_config(claim, Some(&CLAIM_TRANSACTION_TIMESTAMP), replace_existing),
@@ -354,14 +380,22 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// Build the payload structure.
     /// Largely for internal use, but exposed publicly for callers who want the raw, unsigned `PkixEvidence`.
     pub fn to_payload_evidence(&self) -> Result<asn1::PkixEvidence, PkixEvidenceError> {
+        let payload = self.payload_unchecked();
+        payload.validate()?;
+        Ok(payload)
+    }
+
+    /// The payload structure of the elements as they are, with no timestamp added and no validation.
+    // TODO: This copies every claim into a new `asn1::PkixEvidence`, which is close to cloning the builder. Take a
+    //       closer look at whether the in-memory representation of `PkixEvidenceBuilder` can hold an `asn1::PkixEvidence`
+    //       (or its elements) directly, to reduce the duplication.
+    fn payload_unchecked(&self) -> asn1::PkixEvidence {
         let elements = self
             .elements
             .iter()
             .map(|element| asn1::ReportedElement::new(element.oid.clone(), element.claims.clone()))
             .collect();
-        let payload = asn1::PkixEvidence::new(Integer::from(1), elements);
-        payload.validate()?;
-        Ok(payload)
+        asn1::PkixEvidence::new(Integer::from(1), elements)
     }
 
     /// Registers the Attestation Key that will sign the Evidence. The Evidence has exactly one
@@ -442,14 +476,12 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// `transaction.timestamp` claim, if there is no such claim yet.
     ///
     /// With no signer registered this is [`Invalid::SignerInfoCount`].
-    pub fn sign(mut self) -> Result<PkixEvidence<'reg, Unverified>, PkixEvidenceError> {
-        if self.auto_add_timestamp {
-            self.add_timestamp(false)?;
-        }
+    pub fn sign(self) -> Result<PkixEvidence<'reg, Unverified>, PkixEvidenceError> {
         let Some(AkSigner { ak, key_id, priv_key }) = &self.signer else {
             return Err(Invalid::SignerInfoCount.into());
         };
-        let payload = self.to_payload_evidence()?;
+        // What is signed is exactly what `get_tbs` gives, timestamp included.
+        let payload = self.get_tbs_decoded()?;
         let payload_der = codecs::der::encode(&payload).map_err(|_| Invalid::InvalidEncoding)?;
 
         let digest = signed_attrs::signer_digest(ak)?;
@@ -518,83 +550,6 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
         #[cfg(debug_assertions)]
         evidence.debug_check_complete()?;
         Ok(evidence)
-    }
-
-    /// A builder with the built-in types, holding the elements of `payload` as they are.
-    fn from_checked_payload(payload: asn1::PkixEvidence) -> Result<Self, FormatError> {
-        let mut builder = PkixEvidenceBuilder::new_with_types(None, None);
-        for reported in payload.reported_elements {
-            let mut element = Element::new(reported.element_type, builder.known_claim_types);
-            for claim in reported.claims {
-                element.add_claim(claim, false)?;
-            }
-            builder.add_element(element)?;
-        }
-        Ok(builder)
-    }
-}
-
-impl<'reg, 'ak> formats::EvidenceFormat for PkixEvidenceBuilder<'reg, 'ak> {
-    /// Parses structured PkixEvidence JSON with the built-in types. See
-    /// [`PkixEvidenceBuilder::from_json_with_types`] for the JSON form and for custom registries.
-    fn from_json(json_blob: &str) -> Result<Self, FormatError> {
-        PkixEvidenceBuilder::from_json_with_types(json_blob, None, None)
-    }
-
-    /// Renders the elements in the structured JSON form that `from_json` accepts.
-    fn to_json(&self) -> Result<String, FormatError> {
-        let elements = super::json::render_structured(
-            self.elements.iter().map(|e| (&e.oid, e.claims.as_slice())),
-            self.known_element_types,
-            self.known_claim_types,
-            super::json::Unknown::Reject,
-        )?;
-        super::json::to_json_string(&elements)
-    }
-
-    /// DER of the unsigned `PkixEvidence` payload (see [`PkixEvidenceBuilder::to_payload_evidence`]),
-    /// which is what the CMS `SignedData` encapsulates.
-    fn encode(&self) -> Result<Vec<u8>, FormatError> {
-        codecs::der::encode(&self.to_payload_evidence()?)
-            .map_err(|_| PkixEvidenceError::from(Invalid::InvalidEncoding).into())
-    }
-
-    /// Decodes canonical-DER `PkixEvidence` (with no trailing data) into a builder that uses the
-    /// built-in types. This is Strict: an element or claim that is not in the built-in registries is
-    /// [`PkixEvidenceError::Unrecognized`].
-    fn decode(data: &[u8]) -> Result<Self, FormatError> {
-        let (payload, unrecognized) = profile::check_payload(data, &BUILTIN_ELEMENT_TYPES, &BUILTIN_CLAIM_TYPES)?;
-        if let Some(item) = unrecognized.into_iter().next() {
-            return Err(PkixEvidenceError::from(item).into());
-        }
-        PkixEvidenceBuilder::from_checked_payload(payload)
-    }
-
-    /// Strict is `decode`. With `StrictIgnoreUnrecognized` or `Lenient`, elements and claims that are
-    /// not in the built-in registries are kept as-is.
-    #[cfg(feature = "allow_lenient_parsing")]
-    fn decode_with(data: &[u8], parsing_mode: formats::ParsingMode) -> Result<Self, FormatError> {
-        PkixEvidenceBuilder::decode_payload_with(data, parsing_mode)
-    }
-
-    /// Certificate extensions that the draft's section "Attestation Key Certificate Chain" requires of
-    /// the AK certificate:
-    ///
-    /// > "the certificate MUST include the Extended Key Usage (EKU) certificate extension; containing
-    /// > `id-kp-attestationKey`, as defined in this specification; and, the `KeyUsage` extension (KU)
-    /// > MUST have the `digitalSignature` bit set."
-    /// >
-    /// > "An EKU that includes only a single KeyPurposeId of `id-kp-attestationKey` SHOULD be marked as
-    /// > `critical`." Along with other attestation-related KeyPurposeIds, it SHOULD NOT be critical.
-    ///
-    /// (Quoted from the draft; consult it for the normative text when adding profiles.) The
-    /// constraints apply to the AK that signs the `SignerInfo`, not to countersigners.
-    fn x509_ak_extensions() -> ExtensionRequests {
-        x509_ak_extensions()
-    }
-
-    fn format_metadata() -> FormatMetadata<'static> {
-        PKIX_EVIDENCE_METADATA
     }
 }
 
@@ -928,13 +883,28 @@ impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
         Ok(PkixEvidence::from_der_with(der.as_deref().unwrap_or(data), parsing_mode, None, None)?)
     }
 
-    /// The same as the builder's; see [`formats::EvidenceFormat::x509_ak_extensions`].
+    /// Certificate extensions that the draft's section "Attestation Key Certificate Chain" requires of
+    /// the AK certificate:
+    ///
+    /// > "the certificate MUST include the Extended Key Usage (EKU) certificate extension; containing
+    /// > `id-kp-attestationKey`, as defined in this specification; and, the `KeyUsage` extension (KU)
+    /// > MUST have the `digitalSignature` bit set."
+    /// >
+    /// > "An EKU that includes only a single KeyPurposeId of `id-kp-attestationKey` SHOULD be marked as
+    /// > `critical`." Along with other attestation-related KeyPurposeIds, it SHOULD NOT be critical.
+    ///
+    /// (Quoted from the draft; consult it for the normative text when adding profiles.) The
+    /// constraints apply to the AK that signs the `SignerInfo`, not to countersigners.
     fn x509_ak_extensions() -> ExtensionRequests {
-        x509_ak_extensions()
+        ExtensionRequests {
+            key_usage: vec![KeyUsageBit::DigitalSignature],
+            extended_key_usage: vec![oids::ATTESTATION_KEY_EKU_OID.to_string()],
+            extended_key_usage_critical: true,
+        }
     }
 
     fn format_metadata() -> FormatMetadata<'static> {
-        PKIX_EVIDENCE_SIGNED_METADATA
+        PKIX_EVIDENCE_METADATA
     }
 }
 
@@ -1092,6 +1062,13 @@ fn no_pending_signer() -> PkixEvidenceError {
     PkixEvidenceError::Signer("No signer is waiting for a signature.".to_string())
 }
 
+/// A `transaction.timestamp` claim holding the current time. A clock before 1970 is read as 1970. Not looked up in
+/// the registries: a caller's own need not hold the built-in types.
+fn timestamp_claim() -> Result<ReportedClaim, PkixEvidenceError> {
+    let now = ClaimValue::try_from(SystemTime::now()).unwrap_or(ClaimValue::Time(0));
+    make_claim(&CLAIM_TRANSACTION_TIMESTAMP, now)
+}
+
 fn make_claim(
     claim_config: &ClaimConfig,
     value: ClaimValue,
@@ -1199,29 +1176,13 @@ mod lenient {
     //! other rule is the same in every mode.
 
     use crate::formats;
-    use crate::formats::EvidenceFormat;
     use crate::formats::pkixevidence::known_claims::{KnownClaimTypes, BUILTIN_CLAIM_TYPES};
     use crate::formats::pkixevidence::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
     use crate::formats::pkixevidence::parser::UnrecognizedItem;
     use crate::formats::pkixevidence::PkixEvidenceError;
     use crate::formats::ParsingMode;
 
-    use super::{profile, PkixEvidence, PkixEvidenceBuilder, Unverified, VerificationState};
-    use crate::formats::FormatError;
-
-    impl PkixEvidenceBuilder<'_, '_> {
-        /// [`EvidenceFormat::decode_with`](crate::formats::EvidenceFormat::decode_with) for a builder: `Strict` is
-        /// `decode`, and the other modes keep elements and claims that are not in the built-in registries as-is.
-        pub(super) fn decode_payload_with(data: &[u8], parsing_mode: ParsingMode) -> Result<Self, FormatError> {
-            match parsing_mode {
-                ParsingMode::Strict => Self::decode(data),
-                ParsingMode::StrictIgnoreUnrecognized | ParsingMode::Lenient => {
-                    let (payload, _) = profile::check_payload(data, &BUILTIN_ELEMENT_TYPES, &BUILTIN_CLAIM_TYPES)?;
-                    Self::from_checked_payload(payload)
-                }
-            }
-        }
-    }
+    use super::{PkixEvidence, Unverified, VerificationState};
 
     impl<'reg> PkixEvidence<'reg, Unverified> {
         /// Like [`Self::from_der`], with the caller's choice of [`ParsingMode`]. The signature is not verified: see

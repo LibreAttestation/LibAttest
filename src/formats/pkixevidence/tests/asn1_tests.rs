@@ -219,7 +219,7 @@ fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
     let relabelled = pem.replace("EVIDENCE", "CERTIFICATE");
     assert!(PkixEvidence::decode(relabelled.as_bytes()).is_err());
 
-    let payload = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap().encode().unwrap();
+    let payload = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap().get_tbs().unwrap();
     let bare = crate::codecs::pem::encode(crate::formats::pkixevidence::EVIDENCE_PEM_LABEL, &payload).unwrap();
     assert!(PkixEvidence::decode(bare.as_bytes()).is_err());
 }

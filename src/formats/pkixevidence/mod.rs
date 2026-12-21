@@ -254,9 +254,7 @@ pub mod known_elements;
 pub use known_elements::{ElementConfig, KnownElementTypes};
 pub mod oids;
 mod pkix_evidence;
-pub use pkix_evidence::{
-    unwrap_evidence_pem, ClaimValueType, Element, PkixEvidence, PkixEvidenceBuilder, EVIDENCE_PEM_LABEL,
-};
+pub use pkix_evidence::{ClaimValueType, Element, PkixEvidence, PkixEvidenceBuilder, EVIDENCE_PEM_LABEL};
 pub(crate) mod parser;
 pub use parser::UnrecognizedItem;
 mod profile;

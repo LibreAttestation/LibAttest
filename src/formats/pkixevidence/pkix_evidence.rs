@@ -29,17 +29,6 @@ use crate::formats::pkixevidence::{profile, signed_attrs, Unverified, Verificati
 /// no PEM form.
 pub const EVIDENCE_PEM_LABEL: &str = "EVIDENCE";
 
-/// Unwraps one PEM block, which must be labelled [`EVIDENCE_PEM_LABEL`], to the DER it holds.
-pub fn unwrap_evidence_pem(input: &[u8]) -> Result<Vec<u8>, codecs::CodecError> {
-    let (label, der) = codecs::pem::decode(input)?;
-    if label != EVIDENCE_PEM_LABEL {
-        return Err(codecs::CodecError(format!(
-            "the PEM block is labelled {label}, expected {EVIDENCE_PEM_LABEL}"
-        )));
-    }
-    Ok(der)
-}
-
 const PKIX_EVIDENCE_METADATA: FormatMetadata = FormatMetadata {
     name: "PkixEvidence",
     description: "A key attestation evidence format being standardized by the IETF in draft-ietf-rats-pkix-key-attestation.",
@@ -693,7 +682,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         known_element_types: Option<&'reg KnownElementTypes>,
         known_claim_types: Option<&'reg KnownClaimTypes>,
     ) -> Result<Self, PkixEvidenceError> {
-        let der = unwrap_evidence_pem(pem.as_bytes()).map_err(|_| Invalid::InvalidEncoding)?;
+        let der = codecs::pem::decode_as(pem.as_bytes(), EVIDENCE_PEM_LABEL).map_err(|_| Invalid::InvalidEncoding)?;
         Self::from_der(&der, known_element_types, known_claim_types)
     }
 
@@ -924,33 +913,19 @@ impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
     }
 
     /// Decodes received Evidence with the built-in types: from one PEM block labelled `EVIDENCE` when `data`
-    /// decodes as PEM, and otherwise from DER (see [`PkixEvidence::from_der`]). This is Strict. A PEM block with
-    /// another label is [`FormatError::InvalidEncoding`]. Input that isn't valid PEM is decoded as DER, so a damaged
-    /// PEM block is reported as invalid DER.
+    /// decodes as PEM with that label, and otherwise from DER (see [`PkixEvidence::from_der`]). This is Strict.
+    /// Anything that isn't an `EVIDENCE` PEM block, including a PEM block with another label or a damaged one, is
+    /// decoded as DER, and so is reported as invalid DER.
     fn decode(data: &[u8]) -> Result<Self, FormatError> {
-        match codecs::pem::decode(data) {
-            Err(_) => Ok(PkixEvidence::from_der(data, None, None)?),
-            Ok((label, der)) if label == EVIDENCE_PEM_LABEL => Ok(PkixEvidence::from_der(&der, None, None)?),
-            Ok((label, _)) => Err(FormatError::InvalidEncoding(format!(
-                "PEM: the block is labelled {label}, expected {}",
-                EVIDENCE_PEM_LABEL
-            ))),
-        }
+        let der = codecs::pem::decode_as(data, EVIDENCE_PEM_LABEL);
+        Ok(PkixEvidence::from_der(der.as_deref().unwrap_or(data), None, None)?)
     }
 
     /// Like `decode`, DER or PEM, with the caller's choice of parsing mode; see `PkixEvidence::from_der_with`.
     #[cfg(feature = "allow_lenient_parsing")]
     fn decode_with(data: &[u8], parsing_mode: ParsingMode) -> Result<Self, FormatError> {
-        match codecs::pem::decode(data) {
-            Err(_) => Ok(PkixEvidence::from_der_with(data, parsing_mode, None, None)?),
-            Ok((label, der)) if label == EVIDENCE_PEM_LABEL => {
-                Ok(PkixEvidence::from_der_with(&der, parsing_mode, None, None)?)
-            }
-            Ok((label, _)) => Err(FormatError::InvalidEncoding(format!(
-                "PEM: the block is labelled {label}, expected {}",
-                EVIDENCE_PEM_LABEL
-            ))),
-        }
+        let der = codecs::pem::decode_as(data, EVIDENCE_PEM_LABEL);
+        Ok(PkixEvidence::from_der_with(der.as_deref().unwrap_or(data), parsing_mode, None, None)?)
     }
 
     /// The same as the builder's; see [`formats::EvidenceFormat::x509_ak_extensions`].
@@ -1293,7 +1268,7 @@ mod lenient {
             known_element_types: Option<&'reg KnownElementTypes>,
             known_claim_types: Option<&'reg KnownClaimTypes>,
         ) -> Result<Self, PkixEvidenceError> {
-            let der = super::unwrap_evidence_pem(pem.as_bytes())
+            let der = crate::codecs::pem::decode_as(pem.as_bytes(), super::EVIDENCE_PEM_LABEL)
                     .map_err(|_| formats::pkixevidence::errors::EvidenceValidationError::InvalidEncoding)?;
             Self::from_der_with(&der, parsing_mode, known_element_types, known_claim_types)
         }

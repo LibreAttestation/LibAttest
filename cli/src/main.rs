@@ -196,7 +196,7 @@ enum Subcommands {
         #[arg(long, value_name = "TIME", value_parser = verify_cmd::parse_verification_time)]
         /// Verification time (defaults to the current time). Accepts Unix seconds (1794651240),
         /// certificate time (20261114101400Z), RFC 3339 (2026-11-14T10:14:00Z or with an offset such
-        /// as +01:00), date and time without an offset taken as UTC (2026-11-14 10:14[:00]), a date
+        /// as +01:00), date and time without an offset taken as UTC (`2026-11-14 10:14[:00]`), a date
         /// taken as midnight UTC (2026-11-14), or RFC 2822 as printed by `date -R`.
         at_time: Option<u64>,
 

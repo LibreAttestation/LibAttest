@@ -6,7 +6,6 @@
 //! lines of 64 characters, LF line endings.
 
 use bouncycastle_pkix::pem;
-
 use super::CodecError;
 
 /// Encodes `der` as one PEM block. Fails if `label` is not a valid RFC 7468 label.
@@ -16,10 +15,24 @@ pub(crate) fn encode(label: &str, der: &[u8]) -> Result<String, CodecError> {
 
 /// Decodes the first PEM block of `input` to its label and contents. Checking the label is up to the caller.
 /// Returns `(pem_label, der)`
+#[allow(dead_code)]
 pub(crate) fn decode(input: &[u8]) -> Result<(&str, Vec<u8>), CodecError> {
     let block = pem::parse(input).map_err(|error| CodecError(error.to_string()))?;
     let der = block.decode().map_err(|error| CodecError(error.to_string()))?;
     Ok((block.label(), der))
+}
+
+/// Decodes the first PEM block of `input` and checks it against the provided label.
+/// Returns `(pem_label, der)`
+pub(crate) fn decode_as(input: &[u8], label: &str) -> Result<Vec<u8>, CodecError> {
+    let block = pem::parse(input).map_err(|error| CodecError(error.to_string()))?;
+    if block.label() != label {
+        return Err(CodecError(format!(
+            "the PEM block is labelled {}, expected {}", block.label(), label
+        )));
+    }
+    let der = block.decode().map_err(|error| CodecError(error.to_string()))?;
+    Ok(der)
 }
 
 #[cfg(test)]

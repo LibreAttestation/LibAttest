@@ -25,7 +25,7 @@ use crate::formats::pkixevidence::pkix_evidence::{
 };
 use crate::formats::pkixevidence::verify::{
     algorithm_name, certificate_key, check_signature_digest, check_signature_over, identified_certificate, matching_certificates,
-    scv2_issuer_serials, scv2_policies, signing_certificate_v2, supported_digest, Outcome, MAX_SKID_CANDIDATES,
+    signing_certificate_v2, supported_digest, Outcome, MAX_SKID_CANDIDATES,
 };
 use crate::formats::pkixevidence::{
     asn1, oids, profile, signed_attrs, EvidenceValidationError as Invalid, PkixEvidenceError, PkixEvidence,
@@ -57,21 +57,14 @@ pub struct EkTrust<'ek> {
 /// One countersignature, as found and (with an [`EkTrust`]) verified. Everything a caller needs to apply its
 /// own countersignature policy.
 ///
-/// Nothing here affects whether the Evidence passes. Unless `status` is `Some(Ok)`, treat every field as unverified
+/// Nothing here affects whether the Evidence passes. Unless `status` is `Ok`, treat every field as unverified
 /// input: a countersignature is an unsigned attribute, which anyone can add to the Evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CountersignatureReport {
-    /// `None`: not verified (no EK trust). `Ok`, `InvalidSignature` (a bad signature or a wrong `message-digest`),
-    /// `Malformed`, `Unsupported` or `ValidButUntrusted`.
-    pub status: Option<SignatureStatus>,
+    /// `NotVerified` (no EK trust was given), `Ok`, `InvalidSignature` (a bad signature or a wrong
+    /// `message-digest`), `Malformed`, `Unsupported` or `ValidButUntrusted`.
+    pub status: SignatureStatus,
     pub status_msg: Option<String>,
-    /// The countersignature's `sid`, serialized as its DER. `None` if the value doesn't decode.
-    #[serde(serialize_with = "serialize_sid")]
-    pub sid: Option<asn1::SignerIdentifier>,
-    /// The OID of the countersignature's digest algorithm, for display.
-    pub digest_algorithm: Option<String>,
-    /// The countersignature's signature algorithm, for display.
-    pub algorithm: Option<String>,
     /// The EK's identity for display and for the caller's policy: the EK certificate's subject DN, or a
     /// label for a pinned key, whether or not there is a certificate for it. `None` if the EK wasn't resolved.
     pub ek_identity: Option<String>,
@@ -80,30 +73,43 @@ pub struct CountersignatureReport {
     ///
     /// For a pinned key no path is checked, only that the certificate is for that key and asserts
     /// `digitalSignature`: nobody has vouched for its names, validity period or extensions.
+    #[serde(serialize_with = "serialize_optional_bytes")]
     pub ek_certificate: Option<Vec<u8>>,
     /// The EK's SubjectPublicKeyInfo, as DER, when the EK was resolved.
+    #[serde(serialize_with = "serialize_optional_bytes")]
     pub ek_spki: Option<Vec<u8>>,
     /// The trust anchor the EK certificate validated to, for display. `None` for a pinned key.
     pub trust_anchor: Option<String>,
-    /// The DER of `SigningCertificateV2.policies`, if the countersignature has it. It is reported, not checked, and
-    /// authenticated only when `status` is `Some(Ok)`.
-    pub scv2_policies: Option<Vec<u8>>,
-    /// The DER of each `ESSCertIDv2.issuerSerial`, with the index of its entry in SCv2's `certs`. Reported, not
-    /// checked, and authenticated only when `status` is `Some(Ok)`.
-    pub scv2_issuer_serials: Vec<(usize, Vec<u8>)>,
-    /// The signed attributes LibAttest doesn't process itself: everything except `message-digest` and
-    /// `signing-certificate-v2`. Authenticated by the EK only when `status` is `Some(Ok)`; otherwise listed for
-    /// information.
+    /// What only PKIX Evidence (CMS) reports about a countersignature.
+    pub format_specific_details: PkixCountersignatureDetails,
+}
+
+/// What only PKIX Evidence reports about a countersignature, as the `format_specific_details` of its
+/// [`CountersignatureReport`]: what is CMS's own, namely its `SignerInfo` fields and attributes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PkixCountersignatureDetails {
+    /// The countersignature's `sid`, serialized as the base64 of its DER. `None` if the value doesn't decode.
+    #[serde(serialize_with = "serialize_sid")]
+    pub sid: Option<asn1::SignerIdentifier>,
+    /// The OID of the countersignature's digest algorithm, for display.
+    pub digest_algorithm: Option<String>,
+    /// The countersignature's signature algorithm, for display.
+    pub algorithm: Option<String>,
+    /// The signed attributes, raw: everything except `message-digest`, which LibAttest checks itself. That includes
+    /// `signing-certificate-v2`, whose `policies` and `issuerSerial` are reported and not checked. Authenticated by
+    /// the EK only when `status` is `Ok`; otherwise listed for information.
     pub attrs: Vec<asn1::Attribute>,
     /// The countersignature's unsigned attributes, a countersignature of this countersignature among them. None is
     /// processed, and **none is ever authenticated**, whatever `status` is.
     pub unsigned_attrs: Vec<asn1::Attribute>,
 }
 
-/// As `{"oid": "…", "values": [[…]]}`, each value being the bytes of its DER.
+/// As `{"oid": "…", "values": ["…"]}`, each value being the base64 of its DER, like the binary values in the rest of
+/// the JSON display. A list of attributes is a list of such objects, so each OID stays with its own values.
 impl Serialize for asn1::Attribute {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let values: Vec<&[u8]> = self.attr_values.to_vec().into_iter().map(Any::as_bytes).collect();
+        let values: Vec<String> =
+            self.attr_values.to_vec().into_iter().map(|value| codecs::base64::encode(value.as_bytes())).collect();
         let mut attribute = serializer.serialize_struct("Attribute", 2)?;
         attribute.serialize_field("oid", &self.attr_type.to_string())?;
         attribute.serialize_field("values", &values)?;
@@ -111,9 +117,24 @@ impl Serialize for asn1::Attribute {
     }
 }
 
+/// As the base64 of the bytes, like the binary values in the rest of the JSON display.
+pub(super) fn serialize_optional_bytes<S: Serializer>(bytes: &Option<Vec<u8>>, serializer: S) -> Result<S::Ok, S::Error> {
+    bytes.as_deref().map(codecs::base64::encode).serialize(serializer)
+}
+
+/// As a list of `[index, base64]` pairs.
+pub(super) fn serialize_indexed_bytes<S: Serializer>(
+    entries: &[(usize, Vec<u8>)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let entries: Vec<(usize, String)> = entries.iter().map(|(index, bytes)| (*index, codecs::base64::encode(bytes))).collect();
+    entries.serialize(serializer)
+}
+
+/// As the base64 of the `sid`'s DER, like the binary values in the rest of the JSON display.
 fn serialize_sid<S: Serializer>(sid: &Option<asn1::SignerIdentifier>, serializer: S) -> Result<S::Ok, S::Error> {
     sid.as_ref()
-        .map(codecs::der::encode)
+        .map(|sid| codecs::der::encode(sid).map(|der| codecs::base64::encode(&der)))
         .transpose()
         .map_err(serde::ser::Error::custom)?
         .serialize(serializer)
@@ -324,51 +345,45 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         time: u64,
     ) -> CountersignatureReport {
         let mut report = CountersignatureReport {
-            status: None,
-            status_msg: None,
-            sid: None,
-            digest_algorithm: None,
-            algorithm: None,
+            status: SignatureStatus::NotVerified,
+            status_msg: Some("No EK trust was given, so the countersignature was not verified".to_string()),
             ek_identity: None,
             ek_certificate: None,
             ek_spki: None,
             trust_anchor: None,
-            scv2_policies: None,
-            scv2_issuer_serials: Vec::new(),
-            attrs: Vec::new(),
-            unsigned_attrs: Vec::new(),
+            format_specific_details: PkixCountersignatureDetails {
+                sid: None,
+                digest_algorithm: None,
+                algorithm: None,
+                attrs: Vec::new(),
+                unsigned_attrs: Vec::new(),
+            },
         };
         let Ok(countersignature) = profile::decode_canonical::<asn1::SignerInfo>(value.as_bytes()) else {
-            report.status = ek_trust.map(|_| SignatureStatus::Malformed);
+            if ek_trust.is_some() {
+                report.status = SignatureStatus::Malformed;
+            }
             report.status_msg = Some("The countersignature cannot be decoded as a DER SignerInfo".to_string());
             return report;
         };
-        report.sid = Some(countersignature.sid.clone());
-        report.digest_algorithm = Some(countersignature.digest_algorithm.algorithm.to_string());
-        report.algorithm = Some(algorithm_name(&countersignature));
-        report.attrs = countersignature
+        report.format_specific_details.sid = Some(countersignature.sid.clone());
+        report.format_specific_details.digest_algorithm = Some(countersignature.digest_algorithm.algorithm.to_string());
+        report.format_specific_details.algorithm = Some(algorithm_name(&countersignature));
+        report.format_specific_details.attrs = countersignature
             .signed_attrs
             .iter()
             .flat_map(|attributes| attributes.to_vec())
-            .filter(|attribute| {
-                attribute.attr_type != *oids::ID_MESSAGE_DIGEST
-                    && attribute.attr_type != *oids::ID_AA_SIGNING_CERTIFICATE_V2
-            })
+            .filter(|attribute| attribute.attr_type != *oids::ID_MESSAGE_DIGEST)
             .cloned()
             .collect();
-        report.unsigned_attrs =
+        report.format_specific_details.unsigned_attrs =
             countersignature.unsigned_attrs.iter().flat_map(|attributes| attributes.to_vec()).cloned().collect();
-        // An attribute that can't be read is left out here; verification says what is wrong with it.
-        if let Ok(Some(signing_certificate)) = signing_certificate_v2(&countersignature) {
-            report.scv2_policies = scv2_policies(&signing_certificate);
-            report.scv2_issuer_serials = scv2_issuer_serials(&signing_certificate);
-        }
 
         if let Some(ek_trust) = ek_trust {
             let endorsement = self
                 .check_countersignature(countersigned, &countersignature, ek_trust, time)
                 .unwrap_or_else(Endorsement::from);
-            report.status = Some(endorsement.outcome.status);
+            report.status = endorsement.outcome.status;
             report.status_msg = endorsement.outcome.status_msg;
             report.ek_identity = endorsement.outcome.signer;
             report.trust_anchor = endorsement.outcome.trust_anchor;

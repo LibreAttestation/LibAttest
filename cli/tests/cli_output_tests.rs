@@ -134,7 +134,7 @@ fn pkix_without_tbs_only_requires_a_signing_key() {
 }
 
 fn sample_without_key_identifier() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/sample_claims/pkixevidence/single_key_attestation.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/samples/pkixevidence/single_key_attestation.json");
     let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     json["key"][0].as_object_mut().unwrap().remove("key_identifier").expect("sample has key_identifier");
     json.to_string()
@@ -402,6 +402,36 @@ fn verify_returns_usage_and_input_error_exit_codes() {
 }
 
 #[test]
+fn create_ek_writes_ek_files_and_a_basic_certificate() {
+    let dir = temp_dir("create_ek");
+    let out = tool(&dir, &["endorse", "create-ek"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(dir.join("ek.priv").exists() && dir.join("ek.csr").exists());
+    assert!(!dir.join("ak.priv").exists() && !dir.join("ek.crt").exists());
+    let again = tool(&dir, &["endorse", "create-ek"]);
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stderr).contains("--force"));
+
+    let with_ca = tool(&dir, &["endorse", "create-ek", "--create-test-ca", "--force", "--ek-dn", "CN=My Endorser"]);
+    assert!(with_ca.status.success(), "{}", String::from_utf8_lossy(&with_ca.stderr));
+    for file in ["ek.priv", "ek.crt", "ca.priv", "ca.crt"] {
+        assert!(dir.join(file).exists(), "{file}");
+    }
+    // The AK certificate profile adds an Extended Key Usage; an EK certificate has none.
+    let text = Command::new("openssl")
+        .args(["x509", "-inform", "DER", "-noout", "-subject", "-ext", "extendedKeyUsage"])
+        .arg("-in")
+        .arg(dir.join("ek.crt"))
+        .output();
+    if let Ok(text) = text {
+        let text = String::from_utf8_lossy(&text.stdout);
+        assert!(text.contains("CN=My Endorser") || text.contains("CN = My Endorser"), "{text}");
+        assert!(!text.contains("Extended Key Usage"), "{text}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn create_ak_outputs_csr_by_default_and_refuses_overwrite() {
     let dir = temp_dir("csr");
     let out = tool(&dir, &["attest", "create-ak"]);
@@ -665,15 +695,15 @@ fn pkix_countersign_and_verify() {
     // Two Endorsers' keys and certificates; only the first one countersigns.
     for ek in ["ek", "other"] {
         std::fs::create_dir(dir.join(ek)).unwrap();
-        succeed(tool(&dir.join(ek), &["attest", "create-ak", "--create-test-ca", "--format", "pkix-evidence", "--sig-alg", "p256"]));
-        std::fs::write(dir.join(format!("{ek}.spki")), certificate_spki(&dir.join(ek).join("ak.crt"))).unwrap();
+        succeed(tool(&dir.join(ek), &["endorse", "create-ek", "--create-test-ca", "--sig-alg", "p256"]));
+        std::fs::write(dir.join(format!("{ek}.spki")), certificate_spki(&dir.join(ek).join("ek.crt"))).unwrap();
     }
     std::fs::write(dir.join("ak.spki"), certificate_spki(&dir.join("ak.crt"))).unwrap();
 
     // An uncertified signer, identified by a key ID derived from its key.
     let signed = succeed(sign_claims(&dir, &["--sig-alg", "mldsa44", "--ak-key", "ak.priv"])).stdout;
     let countersign = |input: &[u8], extra: &[&str]| {
-        let mut args = vec!["countersign", "--ek-key", "ek/ak.priv"];
+        let mut args = vec!["endorse", "countersign", "--ek-key", "ek/ek.priv"];
         args.extend_from_slice(extra);
         succeed(tool_with_stdin(&dir, &args, input)).stdout
     };
@@ -682,7 +712,7 @@ fn pkix_countersign_and_verify() {
 
     // The output keeps the input's encoding, and a second run appends.
     let pem = countersign(&signed, &["--sig-alg", "p256", "-p"]);
-    let twice = countersign(&pem, &["--ek-cert-file", "ek/ak.crt"]);
+    let twice = countersign(&pem, &["--ek-cert-file", "ek/ek.crt"]);
     assert!(twice.starts_with(b"-----BEGIN EVIDENCE-----\n"));
 
     let verify = |input: &[u8], extra: &[&str]| {
@@ -694,6 +724,9 @@ fn pkix_countersign_and_verify() {
     let report = json(&output);
     assert_eq!(report["signature"]["status"], "ok");
     assert_eq!(report["countersignatures"][0]["status"], "ok");
+    // Without `--verbose`, stderr holds nothing that the report doesn't have.
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    let output = verify(&once, &["--ek-key", "ek.spki", "--verbose"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Countersignature 1: ok"), "{stderr}");
     assert!(stderr.contains("signed attribute 1.3.6.1.4.1.32473.1: 0c026869"), "{stderr}");
@@ -702,7 +735,7 @@ fn pkix_countersign_and_verify() {
     let report = json(&verify(&once, &["--ek-key", "other.spki"]));
     assert_eq!(report["countersignatures"][0]["status"], "valid_but_untrusted");
     let report = json(&verify(&once, &[]));
-    assert!(report["countersignatures"][0]["status"].is_null());
+    assert_eq!(report["countersignatures"][0]["status"], "not_verified");
 
     // EK trust anchors, apart from the AK's.
     let report = json(&verify(&twice, &["--ek-ca-certs", "ek/ca.crt"]));

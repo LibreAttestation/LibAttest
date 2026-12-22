@@ -15,6 +15,7 @@ use crate::crypto::x509::{Certificate as CryptoCertificate, TrustedKeysAndCerts}
 use crate::crypto::{digest, signature_algorithm_name, CryptoError, DigestAlgorithm, PublicKey};
 use crate::crypto::signature_hash_algorithm;
 use crate::verifier::verification_report::{SignatureReport, SignatureStatus, VerificationReport};
+use crate::formats::pkixevidence::countersign::{serialize_indexed_bytes, serialize_optional_bytes};
 use crate::formats::pkixevidence::{
     asn1, oids, profile, signed_attrs, validate_ak_certificate, EkTrust, PkixEvidence,
 };
@@ -33,11 +34,15 @@ pub trait VerificationState: sealed::Sealed {}
 /// What only the verification of PKIX Evidence reports, as the `details` of its [`VerificationReport`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PkixVerificationReportDetails {
+    /// The name and OID of the `SignerInfo`'s signature algorithm.
+    pub algorithm: Option<String>,
     /// The DER of `SigningCertificateV2.policies`, if another producer sent it. It is reported, not checked, and
     /// authenticated only when the signature's `status` is `Ok`.
+    #[serde(serialize_with = "serialize_optional_bytes")]
     pub scv2_policies: Option<Vec<u8>>,
     /// The DER of each `ESSCertIDv2.issuerSerial` that another producer sent, with the index of its entry in
     /// SCv2's `certs`. Reported, not checked, and authenticated only when the signature's `status` is `Ok`.
+    #[serde(serialize_with = "serialize_indexed_bytes")]
     pub scv2_issuer_serials: Vec<(usize, Vec<u8>)>,
 }
 
@@ -152,7 +157,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             parsing_mode: self.parsing_mode,
             #[cfg(feature = "allow_lenient_parsing")]
             ignored: self.unrecognized.clone(),
-            details,
+            format_specific_details: details,
         };
         if report.signature.status == SignatureStatus::Ok {
             Ok(self.with_state(Verified { report }))
@@ -184,18 +189,17 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         resolver: Option<&KeyIdResolver>,
         time: u64,
     ) -> (SignatureReport, PkixVerificationReportDetails) {
-        let mut details = PkixVerificationReportDetails { scv2_policies: None, scv2_issuer_serials: Vec::new() };
+        let mut details = PkixVerificationReportDetails { algorithm: None, scv2_policies: None, scv2_issuer_serials: Vec::new() };
         let mut report = SignatureReport {
             signer: None,
             trust_anchor: None,
-            algorithm: None,
             status: SignatureStatus::NoSignature,
             status_msg: Some("The signer's signature is not attached yet".to_string()),
         };
         let Some(signer_info) = self.signer_info() else {
             return (report, details);
         };
-        report.algorithm = Some(algorithm_name(signer_info));
+        details.algorithm = Some(algorithm_name(signer_info));
 
         let outcome = signing_certificate_v2(signer_info).and_then(|signing_certificate| {
             if let Some(signing_certificate) = &signing_certificate {

@@ -184,7 +184,7 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //! let verified = PkixEvidence::from_der(&countersigned, None, None)?
 //!     .verify(&trust, None, Some(&ek_trust), time)
 //!     .map_err(|failed| format!("{:?}", failed.report))?;
-//! assert_eq!(verified.report().countersignatures[0].status, Some(SignatureStatus::Ok));
+//! assert_eq!(verified.report().countersignatures[0].status, SignatureStatus::Ok);
 //! # Ok(())
 //! # }
 //! ```
@@ -259,7 +259,7 @@ pub use parser::UnrecognizedItem;
 mod profile;
 mod signed_attrs;
 mod countersign;
-pub use countersign::{CountersignatureReport, EkTrust};
+pub use countersign::{CountersignatureReport, EkTrust, PkixCountersignatureDetails};
 mod verify;
 pub use verify::{PkixEvidenceVerificationReport, PkixVerificationReportDetails};
 pub use verify::{Unverified, VerificationFailed, VerificationState, Verified};

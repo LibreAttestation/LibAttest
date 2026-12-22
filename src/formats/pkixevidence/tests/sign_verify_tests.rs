@@ -353,7 +353,7 @@ fn an_unsupported_signature_algorithm_is_unsupported_but_a_bad_signature_is_inva
         } else {
             "ECDSA with SHA-256 (1.2.840.10045.4.3.2)"
         };
-        assert_eq!(report.signature.algorithm.as_deref(), Some(name));
+        assert_eq!(report.format_specific_details.algorithm.as_deref(), Some(name));
     }
 }
 
@@ -484,7 +484,7 @@ fn countersignature_of(
 }
 
 fn assert_countersignature(report: &CountersignatureReport, status: SignatureStatus, message: &str) {
-    assert_eq!(report.status, Some(status), "{report:?}");
+    assert_eq!(report.status, status, "{report:?}");
     assert!(report.status_msg.as_deref().unwrap_or_default().contains(message), "{report:?}");
 }
 
@@ -499,12 +499,12 @@ fn without_ek_trust_countersignatures_are_listed_and_not_verified() {
         let report = verify_with_ek_trust(countersigned(), ek_trust);
         assert_eq!(report.signature.status, SignatureStatus::Ok);
         let [countersignature] = &report.countersignatures[..] else { panic!("{report:?}") };
-        assert_eq!(countersignature.status, None);
-        assert_eq!(countersignature.status_msg, None);
-        assert!(matches!(countersignature.sid, Some(SignerIdentifier::IssuerAndSerialNumber(_))));
-        assert_eq!(countersignature.digest_algorithm.as_deref(), Some("2.16.840.1.101.3.4.2.1"));
-        assert!(countersignature.algorithm.as_deref().unwrap().contains("1.2.840.10045.4.3.2"));
-        assert_eq!(countersignature.attrs, vec![vendor_attribute()]);
+        assert_eq!(countersignature.status, SignatureStatus::NotVerified);
+        assert!(countersignature.status_msg.as_deref().unwrap().contains("No EK trust was given"));
+        assert!(matches!(countersignature.format_specific_details.sid, Some(SignerIdentifier::IssuerAndSerialNumber(_))));
+        assert_eq!(countersignature.format_specific_details.digest_algorithm.as_deref(), Some("2.16.840.1.101.3.4.2.1"));
+        assert!(countersignature.format_specific_details.algorithm.as_deref().unwrap().contains("1.2.840.10045.4.3.2"));
+        assert!(countersignature.format_specific_details.attrs.contains(&vendor_attribute()));
         assert_eq!((&countersignature.ek_identity, &countersignature.ek_spki), (&None, &None));
     }
 }
@@ -519,14 +519,16 @@ fn an_ek_certificate_in_the_evidence_is_validated_to_an_ek_trust_anchor() {
     assert_eq!(report.trust_anchor.as_deref(), Some("CN=Test Root CA"));
     assert_eq!(report.ek_certificate.as_deref(), Some(common::countersigner().1.der()));
     assert_eq!(report.ek_spki, Some(countersigner_spki()));
-    assert_eq!(report.attrs, vec![vendor_attribute()]);
+    assert!(report.format_specific_details.attrs.contains(&vendor_attribute()));
 
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["status"], "ok");
-    assert_eq!(json["attrs"][0]["oid"], "1.3.6.1.4.1.32473.7");
-    assert_eq!(json["attrs"][0]["values"][0], serde_json::json!([4, 4, 0xde, 0xad, 0xbe, 0xef]));
-    // IssuerAndSerialNumber, a SEQUENCE.
-    assert_eq!(json["sid"][0], 0x30);
+    assert_eq!(json["format_specific_details"]["attrs"][0]["oid"], "1.3.6.1.4.1.32473.7");
+    // An OCTET STRING, as the base64 of its DER.
+    assert_eq!(json["format_specific_details"]["attrs"][0]["values"][0], base64(&[4, 4, 0xde, 0xad, 0xbe, 0xef]));
+    // The base64 of the `sid`'s DER: an IssuerAndSerialNumber, a SEQUENCE.
+    let sid_der = attest::codecs::base64::decode(json["format_specific_details"]["sid"].as_str().expect("sid is a base64 string")).unwrap();
+    assert_eq!(sid_der[0], 0x30);
 }
 
 #[test]
@@ -692,7 +694,7 @@ fn countersign_names_the_countersigner_as_an_ak_is_named() {
         let root = [common::root_ca(), common::int_ca()];
         let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &root };
         let verified = evidence.verify(&trust, None, Some(&ek_trust), common::TIME).unwrap();
-        verified.report().countersignatures[0].sid.clone().unwrap()
+        verified.report().countersignatures[0].format_specific_details.sid.clone().unwrap()
     };
     let key_id = |sid: SignerIdentifier| match sid {
         SignerIdentifier::SubjectKeyIdentifier(id) => id.to_vec(),
@@ -766,7 +768,7 @@ fn ml_dsa_and_rsa_ek_keys_countersign() {
     let verified = evidence.verify(&trust, None, Some(&ek_trust), common::TIME).unwrap();
     let reports = &verified.report().countersignatures;
     assert_eq!(reports.len(), 2);
-    assert!(reports.iter().all(|report| report.status == Some(SignatureStatus::Ok)), "{reports:?}");
+    assert!(reports.iter().all(|report| report.status == SignatureStatus::Ok), "{reports:?}");
 }
 
 #[test]

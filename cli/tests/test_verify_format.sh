@@ -15,7 +15,7 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-CLAIMS="$SAMPLE_CLAIMS/pkixevidence/single_key_attestation.json"
+CLAIMS="$SAMPLES/pkixevidence/single_key_attestation.json"
 
 # `claim_value FILE NAME` prints the string value of the first "NAME": "..." in a JSON file.
 claim_value() {

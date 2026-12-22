@@ -17,7 +17,7 @@ set -u
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TESTS_DIR/../.." && pwd)"
-SAMPLE_CLAIMS="$REPO_ROOT/cli/sample_claims"
+SAMPLES="$REPO_ROOT/cli/samples"
 ATTESTTOOL="${ATTESTTOOL:-$REPO_ROOT/target/debug/attesttool}"
 
 if [ ! -x "$ATTESTTOOL" ]; then
@@ -76,8 +76,8 @@ run_all() {
 # ---- inputs ---------------------------------------------------------------------------------
 
 # Every sample claims file the CLI ships with.
-sample_claims_files() {
-    printf '%s\n' "$SAMPLE_CLAIMS"/*.json "$SAMPLE_CLAIMS"/pkixevidence/*.json
+sample_files() {
+    printf '%s\n' "$SAMPLES"/*.json "$SAMPLES"/pkixevidence/*.json
 }
 
 # `make_test_ca DIR [OPTION...]` writes ak.priv, ak.crt, ca.priv and ca.crt into DIR using the

@@ -109,7 +109,7 @@ pub(super) fn run(
 
     let outcome = verifier::verify(&data, &trust, None, Some(&ek_trust), time)
         .ok_or_else(|| cannot_verify_err_string(format_name))?;
-    print_findings(&outcome);
+    print_findings(&outcome, verbose);
     let passed = outcome.passed();
     if verbose {
         eprintln!(
@@ -146,8 +146,9 @@ fn cannot_verify_err_string(what: &str) -> String {
     format!("{what} cannot be verified; use --display-no-verify to display it")
 }
 
-/// Writes to stderr what a person should see of the outcome. All of it is in the JSON report too.
-fn print_findings(outcome: &Outcome<'_>) {
+/// Writes to stderr what a person should see of the outcome. All of it is in the JSON report too, so apart from the
+/// warning about unrecognized items, it is only written with `verbose`.
+fn print_findings(outcome: &Outcome<'_>, verbose: bool) {
     let Outcome::PkixEvidence(result) = outcome;
     let report = match result {
         Ok(evidence) => evidence.report(),
@@ -156,6 +157,9 @@ fn print_findings(outcome: &Outcome<'_>) {
     // The Evidence was decoded Lenient, so say what it contained that this tool does not recognize.
     for item in &report.ignored {
         eprintln!("Warning: ignored unrecognized {item}");
+    }
+    if !verbose {
+        return;
     }
     for (index, countersignature) in report.countersignatures.iter().enumerate() {
         print_countersignature(index + 1, countersignature);
@@ -178,24 +182,21 @@ fn describe_sid(sid: &SignerIdentifier) -> String {
 fn print_countersignature(number: usize, report: &CountersignatureReport) {
     // Text from the Evidence must not control the terminal.
     let printable = |text: &str| text.chars().map(|c| if c.is_control() { '?' } else { c }).collect::<String>();
-    let status = match report.status {
-        None => "not verified (no EK trust given)".to_string(),
-        Some(status) => serde_json::to_value(status)
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_string))
-            .unwrap_or_else(|| format!("{status:?}")),
-    };
+    let status = serde_json::to_value(report.status)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_else(|| format!("{:?}", report.status));
     let message = report.status_msg.as_deref().map(|message| format!(": {}", printable(message))).unwrap_or_default();
     eprintln!("Countersignature {number}: {status}{message}");
-    let verified = matches!(report.status, Some(SignatureStatus::Ok));
+    let verified = report.status == SignatureStatus::Ok;
     let mark = if verified { "" } else { " (unverified)" };
     if let Some(identity) = &report.ek_identity {
         eprintln!("  EK{mark}: {}", printable(identity));
     }
-    for attribute in &report.attrs {
+    for attribute in &report.format_specific_details.attrs {
         eprintln!("  signed attribute{mark} {}", describe_attribute(attribute));
     }
-    for attribute in &report.unsigned_attrs {
+    for attribute in &report.format_specific_details.unsigned_attrs {
         eprintln!("  unsigned attribute (unverified) {}", describe_attribute(attribute));
     }
 }

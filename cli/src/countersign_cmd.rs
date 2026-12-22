@@ -1,4 +1,4 @@
-//! `attesttool countersign`: an Endorser's countersignature on pkix-evidence Evidence.
+//! `attesttool endorse countersign`: an Endorser's countersignature on pkix-evidence Evidence.
 
 use std::fs;
 

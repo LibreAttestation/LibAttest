@@ -34,6 +34,9 @@ pub enum SignatureStatus {
     ValidButUntrusted,
     /// The Evidence is unsigned; it does not have an attached signature, so there is nothing to check.
     NoSignature,
+    /// Only for a countersignature: no EK trust was given, so it was listed and not checked. Nothing in it is to
+    /// be believed.
+    NotVerified,
 }
 
 /// The outcome of verifying the signature of the Evidence.
@@ -45,8 +48,6 @@ pub struct SignatureReport {
     /// The subject DN of the trust anchor that the AK certificate chains to. `None` for a key or certificate from
     /// the key ID resolver, and for a key in `ak_keys`.
     pub trust_anchor: Option<String>,
-    /// The name and OID of the `SignerInfo`'s signature algorithm.
-    pub algorithm: Option<String>,
     pub status: SignatureStatus,
     pub status_msg: Option<String>,
 }
@@ -78,6 +79,6 @@ pub struct VerificationReport<D> {
     #[cfg(feature = "allow_lenient_parsing")]
     pub ignored: Vec<UnrecognizedItem>,
 
-    /// Additional format-specific details.
-    pub details: D,
+    /// Additional format-specific details; schema of this section will vary by format.
+    pub format_specific_details: D,
 }

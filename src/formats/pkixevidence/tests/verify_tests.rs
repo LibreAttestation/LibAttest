@@ -251,8 +251,8 @@ fn another_producers_signing_certificate_v2_is_accepted_and_reported() {
     let report =
         full_report_with(evidence(&certificates, |info| set_signing_certificate(info, Some(ids), Some(raw))), None);
     assert_eq!(report.signature.status, SignatureStatus::Ok, "{report:?}");
-    assert_eq!(report.details.scv2_policies, Some(vec![0x30, 0x00]));
-    assert_eq!(report.details.scv2_issuer_serials, vec![(0, vec![0x30, 0x00])]);
+    assert_eq!(report.format_specific_details.scv2_policies, Some(vec![0x30, 0x00]));
+    assert_eq!(report.format_specific_details.scv2_issuer_serials, vec![(0, vec![0x30, 0x00])]);
 }
 
 #[test]

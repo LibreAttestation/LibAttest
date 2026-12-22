@@ -2,7 +2,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 mod attest_cmd;
 mod countersign_cmd;
-mod create_ak_cmd;
+mod create_key_cmd;
 mod verify_cmd;
 
 #[derive(ValueEnum, Clone, Copy, Debug)]
@@ -205,7 +205,56 @@ enum Subcommands {
         verbose: bool,
     },
 
-    /// Perform Endorser actions: add a countersignature, made with an Endorsement Key (EK), to signed
+    /// Perform Endorser actions: create an Endorsement Key (EK), and countersign Evidence with it.
+    Endorse {
+        #[command(subcommand)]
+        command: EndorseCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum AttestCommands {
+    /// Create an attestation key (AK) and either a signed CSR or, with --create-test-ca, a test CA and AK
+    /// certificate. Writes ./ak.priv (unless --priv-key-file is given) and either ./ak.csr, or
+    /// ./ca.priv, ./ca.crt and ./ak.crt. Private keys are unencrypted PKCS#8 DER; certificates and
+    /// the CSR are DER. For testing only.
+    CreateAk {
+        #[arg(long, default_value = "mldsa44")]
+        /// Signature algorithm of the AK (and CA).
+        sig_alg: SigAlg,
+
+        #[arg(long)]
+        /// Existing unencrypted PKCS#8 DER private key (or a 32-byte ML-DSA seed) to use instead of
+        /// generating one. It is never modified and no ak.priv is written.
+        priv_key_file: Option<String>,
+
+        #[arg(long, default_value = "CN=Attestation Key")]
+        /// RFC 4514 distinguished name of the AK.
+        ak_dn: String,
+
+        #[arg(long)]
+        /// For development testing only: issue ak.crt from a newly generated, untrusted test CA instead
+        /// of creating a CSR. Both certificates are valid from 5 minutes ago to 10 days from now.
+        create_test_ca: bool,
+
+        #[arg(long, default_value = "CN=TEST CA -- DO NOT TRUST")]
+        /// RFC 4514 distinguished name of the test CA (with --create-test-ca).
+        ca_dn: String,
+
+        #[arg(short, long)]
+        /// Select the AK certificate profile of this evidence format: pkix-evidence adds the KU/EKU extensions of
+        /// an attestation key. May be repeated.
+        format: Vec<SupportedFormat>,
+
+        #[arg(long)]
+        /// Replace existing output files.
+        force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum EndorseCommands {
+    /// Add a countersignature, made with an Endorsement Key (EK), to signed
     /// pkix-evidence Evidence, and write the result to stdout. Countersignatures already there are kept.
     /// The input is decoded Strict. Nothing is verified: an Endorser that should only endorse verified Evidence
     /// runs `verify` first.
@@ -256,41 +305,34 @@ enum Subcommands {
         /// Write the Evidence as PEM: one block labelled EVIDENCE.
         pem: bool,
     },
-}
 
-#[derive(Subcommand)]
-enum AttestCommands {
-    /// Create an attestation key (AK) and either a signed CSR or, with --create-test-ca, a test CA and AK
-    /// certificate. Writes ./ak.priv (unless --priv-key-file is given) and either ./ak.csr, or
-    /// ./ca.priv, ./ca.crt and ./ak.crt. Private keys are unencrypted PKCS#8 DER; certificates and
-    /// the CSR are DER. For testing only.
-    CreateAk {
+    /// Create an endorsement key (EK) for `endorse countersign`, and either a signed CSR or, with --create-test-ca,
+    /// a test CA and EK certificate. Writes ./ek.priv (unless --priv-key-file is given) and either ./ek.csr,
+    /// or ./ca.priv, ./ca.crt and ./ek.crt. Nothing requires particular X.509 extensions of an EK, so the
+    /// certificate is a basic one. Private keys are unencrypted PKCS#8 DER; certificates and the CSR are DER.
+    /// For testing only.
+    CreateEk {
         #[arg(long, default_value = "mldsa44")]
-        /// Signature algorithm of the AK (and CA).
+        /// Signature algorithm of the EK (and CA).
         sig_alg: SigAlg,
 
         #[arg(long)]
         /// Existing unencrypted PKCS#8 DER private key (or a 32-byte ML-DSA seed) to use instead of
-        /// generating one. It is never modified and no ak.priv is written.
+        /// generating one. It is never modified and no ek.priv is written.
         priv_key_file: Option<String>,
 
-        #[arg(long, default_value = "CN=Attestation Key")]
-        /// RFC 4514 distinguished name of the AK.
-        ak_dn: String,
+        #[arg(long, default_value = "CN=Endorsement Key")]
+        /// RFC 4514 distinguished name of the EK.
+        ek_dn: String,
 
         #[arg(long)]
-        /// For development testing only: issue ak.crt from a newly generated, untrusted test CA instead
+        /// For development testing only: issue ek.crt from a newly generated, untrusted test CA instead
         /// of creating a CSR. Both certificates are valid from 5 minutes ago to 10 days from now.
         create_test_ca: bool,
 
         #[arg(long, default_value = "CN=TEST CA -- DO NOT TRUST")]
         /// RFC 4514 distinguished name of the test CA (with --create-test-ca).
         ca_dn: String,
-
-        #[arg(short, long)]
-        /// Select the AK certificate profile of this evidence format: pkix-evidence adds the KU/EKU extensions of
-        /// an attestation key. May be repeated.
-        format: Vec<SupportedFormat>,
 
         #[arg(long)]
         /// Replace existing output files.
@@ -317,7 +359,7 @@ fn main() {
             ..
         }) => {
             let profiles = format.iter().filter_map(|format| map_format(&Some(format.clone()))).collect();
-            let opts = create_ak_cmd::CreateAkOptions {
+            let opts = create_key_cmd::CreateAkOptions {
                 alg: (*sig_alg).into(),
                 priv_key_file: priv_key_file.clone(),
                 ak_dn: ak_dn.clone(),
@@ -326,7 +368,24 @@ fn main() {
                 profiles,
                 force: *force,
             };
-            if let Err(e) = create_ak_cmd::create_ak(&opts) {
+            if let Err(e) = create_key_cmd::create_ak(&opts) {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        }
+
+        Some(Subcommands::Endorse {
+            command: EndorseCommands::CreateEk { sig_alg, priv_key_file, ek_dn, create_test_ca, ca_dn, force },
+        }) => {
+            let opts = create_key_cmd::CreateEkOptions {
+                alg: (*sig_alg).into(),
+                priv_key_file: priv_key_file.clone(),
+                ek_dn: ek_dn.clone(),
+                create_test_ca: *create_test_ca,
+                ca_dn: ca_dn.clone(),
+                force: *force,
+            };
+            if let Err(e) = create_key_cmd::create_ek(&opts) {
                 eprintln!("Error: {e}");
                 std::process::exit(1);
             }
@@ -413,17 +472,20 @@ fn main() {
             }
         }
 
-        Some(Subcommands::Countersign {
-            in_file,
-            ek_key,
-            ek_cert_file,
-            sig_alg,
-            key_id,
-            cert_chain_file,
-            attrs,
-            hex,
-            base64,
-            pem,
+        Some(Subcommands::Endorse {
+            command:
+                EndorseCommands::Countersign {
+                    in_file,
+                    ek_key,
+                    ek_cert_file,
+                    sig_alg,
+                    key_id,
+                    cert_chain_file,
+                    attrs,
+                    hex,
+                    base64,
+                    pem,
+                },
         }) => {
             let output_encoding = if *hex {
                 Some(OutputEncoding::Hex)

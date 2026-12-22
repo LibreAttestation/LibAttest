@@ -26,7 +26,7 @@ Last updated 2026-12-20. Update this section at the end of every phase, along wi
 | 1 CMS ASN.1 model and profile validation | done, reviewed | `8f85f54`, review commits through `04e3673` |
 | 2 Generation (signing) | done, awaiting review | `1bcb599` |
 | 3 Verification | done, awaiting review | `9e6e8e0`, then `47555a1`, `7838b6c`, `efa1153`, `8dea2f6` |
-| 4 Countersignatures | done, awaiting review | `fb3ac11` |
+| 4 Countersignatures | done, reviewed | `fb3ac11` |
 | 5 Format, CLI and JSON integration | done, awaiting review | "Phase 5: Format, CLI and JSON integration" |
 | 6 Delete `pkixevidence` and rename | done, awaiting review | "Phase 6: …", two commits: deletion, rename |
 | 7 Remove the `Attester` and `Verifier` layers | done, awaiting review | "Phase 7: …" |
@@ -34,7 +34,9 @@ Last updated 2026-12-20. Update this section at the end of every phase, along wi
 | 9 to 12 | not started | |
 
 **Code review progress** (working outside to inside): reviewed so far are the CLI changes, the sample code
-(`docs/sample_code/pkixevidence`), and the `attester`, `verifier` and `formats/mod.rs` modules. **Next:
+(`docs/sample_code/pkixevidence`), the `attester`, `verifier` and `formats/mod.rs` modules, and the countersignatures
+feature (the `endorse countersign` and `endorse create-ek` commands, the countersignature report and its examples).
+**Next:
 `pkixevidence/pkix_evidence.rs` (1,300 lines; could be split into building, signing and decoding).**
 
 **What works today.** `pkixevidence` is the only PKIX Evidence format (`SupportedFormat::PkixEvidence`, CLI
@@ -77,7 +79,8 @@ removed the `Verifier` that 5 and 6 are about:
 **Decided** (all in the code):
 
 - Review questions 1 to 4: a second `signing-certificate-v2` is rejected; SCv2 `policies` and `issuerSerial` are
-  reported as raw DER (`scv2_policies`, `scv2_issuer_serials`), not checked; no note for ESS v1; `digestAlgorithms` is
+  reported as raw DER (`scv2_policies`, `scv2_issuer_serials` for the AK, under `format_specific_details`; for a countersignature, the raw
+  attribute in `format_specific_details.attrs`), not checked; no note for ESS v1; `digestAlgorithms` is
   matched by OID alone. LibAttest's own SCv2 omits `issuerSerial` and `policies`.
 - An RSA-PSS hash follows the modulus size when producing (below 3072 bits SHA-256, below 4096 SHA-384, else SHA-512);
   verification accepts SHA-256/384/512 for any size. Input from an external signer is never checked when
@@ -126,7 +129,8 @@ whole build, so the Strict-only run must not include it.
   or DER (a bare payload in PEM is rejected), `from_json` is an error. `Verified` Evidence has its own `to_json`.
 - `PkixEvidenceBuilder::from_json` reads structured claims into a builder, and `sign()` adds
   the time. The builder takes exactly one `AkSigner` (`crypto::ak`).
-- `VerificationReport` and `CountersignatureReport` are `Serialize`; `asn1::Attribute` serializes as `{oid, values}`.
+- `VerificationReport` and `CountersignatureReport` are `Serialize`; `asn1::Attribute` serializes as `{oid, values}`, each value
+  the base64 of its DER, like every other binary value in the JSON display (2026-12-22).
 - The feature-gated parts are the inline `lenient` module of `pkix_evidence.rs`, and the report's `parsing_mode` and
   `ignored` fields.
 - Errors of decoding are `FormatError`; `FormatError::PkixEvidenceError` holds this module's.
@@ -607,7 +611,7 @@ Each phase ends with the checks of §0.3 and is a separate commit, its message n
    - multiple Endorsers: run `countersign` once per EK. Each run appends; existing countersignatures are kept.
 6. **Docs and tests:**
    - the CLI row of §6.1;
-   - a CMS section in `docs/cli_examples.md` (updated for the CLI move in Phase 0);
+   - a CMS section in `cli/samples/cli_examples.md` (updated for the CLI move in Phase 0);
    - a Security Considerations section in `pkixattest_cms`'s `//!` docs for decision 14: decoding doesn't verify, and
      claims come only from `PkixEvidence<'reg, Verified>`;
    - list the format in `formats`' module docs (`src/formats/mod.rs`), and document `pkixattest_cms`'s
@@ -670,7 +674,9 @@ to producing and to verifying Evidence.
    review questions 5 and 6 (§0.1) where they concern the `Verifier`.
 
 **Answered 2026-12-19:**
-- `verify` prints this module's `VerificationReport`; the second type, in `verifier`, is gone. The maintainer's
+- `verify` prints this module's `VerificationReport`; the second type, in `verifier`, is gone. (Superseded 2026-12-22:
+  `VerificationReport<D>` now lives in `verifier::verification_report`, with the format's own fields in
+  `format_specific_details`; see §8.) The maintainer's
   reasoning: do the simplest thing until there is a second format to find the common elements of. A format-neutral
   report is what the IETF RATS WG calls Attestation Results, which has standardized and other formats, and building
   that out is a later project.
@@ -683,9 +689,11 @@ to producing and to verifying Evidence.
 
 This plan will create generators for the samples that will go into the RFC draft. Samples are split into in-profile samples that can be generated with the CLI, and out-of-profile samples that require a full CMS library, and are generated by a utility that lives with the unit tests.
 
+All certificates created for these samples (CA, AK, and EK) should have a lifetime of 10 years. Create them using attesttool's CSR generator, and openssl for creating the CA and certificates.
+
 #### In-profile samples
 
-These should all have json blobs in `cli/sample_claims/pkixevidence`, and there should be a `cli/sample_claims/pkixevidence/generate_rfc_samples.sh` that generates them using attesttool commands. The script should generate the necessary AK, EK, and CA keys and certs and leave them on disk. All output is PEM.
+These should all have json blobs in `cli/samples/pkixevidence`, and there should be a `cli/samples/pkixevidence/generate_rfc_samples.sh` that generates them using attesttool commands. The script should generate the necessary AK, EK, and CA keys and certs and leave them on disk. All output is PEM.
 
 1. Basic single-key attestation: contains one Platform Element and one Key Element -- the `single_key_attestation.json` that is already there should do.
 2. Multi-key attestation: one Platform Element and two Key Elements. The `multi_key_attestation.json` that is already there should do.
@@ -758,8 +766,17 @@ pub mod pkixevidence {
         pub ek_certificates: &'ek [Certificate],   // also intermediates
         pub trust_anchors: &'ek [Certificate],
     }
-    pub struct VerificationReport;     // verification_time, signature: SignatureReport, countersignatures, parsing_mode, ignored
-    pub struct CountersignatureReport; // status: Option<SignatureStatus> (None: not verified), and what it covers
+    // In `verifier::verification_report` (2026-12-22):
+    //   SignatureReport                 signer, trust_anchor, status, status_msg
+    //   VerificationReport<D>           verification_time, signature, countersignatures, parsing_mode, ignored,
+    //                                   format_specific_details: D
+    // In `pkixevidence`:
+    pub type PkixEvidenceVerificationReport = VerificationReport<PkixVerificationReportDetails>;
+    pub struct PkixVerificationReportDetails;  // algorithm, scv2_policies, scv2_issuer_serials (of the AK's signature)
+    pub struct CountersignatureReport; // status: SignatureStatus (`NotVerified`: no EK trust), and what it covers.
+                                       // `format_specific_details: PkixCountersignatureDetails` holds what is CMS's
+                                       // own: `sid`, `digest_algorithm`, `algorithm`, and the raw `attrs` and
+                                       // `unsigned_attrs` (with the `signing-certificate-v2`)
 }
 ```
 
@@ -784,12 +801,14 @@ The error types decision 10 calls for.
   decoding uses. `UnrecognizedItem` is the lenient report (`unrecognized()`), and Strict decoding's error carries the same
   item as `Unrecognized`.
 - **Verification** uses `SignatureStatus` (`Ok`, `Malformed`, `InvalidSignature`, `Unsupported`,
-  `ValidButUntrusted`, and `Pending` for a signer whose signature isn't attached yet), with the detail in
+  `ValidButUntrusted`, `NoSignature` for a signer whose signature isn't attached yet, and `NotVerified`, only for a
+  countersignature that no EK trust was given for), with the detail in
   `status_msg`. `Unsupported` and `ValidButUntrusted` stay separate because the caller can
   act on them: accept a looser policy, or add trust. `InvalidSignature` stays separate from `Malformed` because a
   bad signature is a security event, not a producer bug.
-- **Countersignatures** reuse `SignatureStatus` too, as `Option<SignatureStatus>`: `None` means not verified
-  (generic mode). There is no separate countersignature status type.
+- **Countersignatures** reuse `SignatureStatus` too: `NotVerified` means that no EK trust was given (generic mode), and
+  its `status_msg` says so. It was `Option<SignatureStatus>` with `None` until 2026-12-22, which gave a reader two
+  nulls and no explanation. There is no separate countersignature status type.
 - **PEM** errors have no variant of their own: they are `FormatError::InvalidEncoding(String)`, like other input that
   can't be decoded. PEM is a codec, not a format.
 
@@ -802,7 +821,7 @@ Still to do.
 | `src/formats/mod.rs`, `format_sniffer.rs`, `lenient.rs` | `SupportedFormat::PkixEvidence`, `AttestationData` variants, `decode_as` / `decode_as_with` for CMS; the sniffer tries CMS first (Phase 5) |
 | `cli/` | `--format pkix-evidence` across `attest`, `verify` and `create-ak`; one signer for CMS; `verify` trust options (`--ak-key` combinable with `--ak-cert` / `--ca-certs`) and EK options (`--ek-key`, `--ek-cert`, `--ek-ca-certs`); new `countersign` command (`countersign_cmd.rs`) (Phase 5.5) |
 | `cli/tests/` | CMS round trips; OpenSSL interop script (Phases 5 and 7) |
-| `cli/sample_claims/pkixevidence/` | `generate_rfc_samples.sh`, which makes the in-profile samples (Phase 8) |
+| `cli/samples/pkixevidence/` | `generate_rfc_samples.sh`, which makes the in-profile samples (Phase 8) |
 | `src/formats/pkixevidence/tests/` | the generator of out-of-profile samples and its `main.rs`, with an `[[example]]` target in `Cargo.toml` (Phase 8) |
 | `src/formats/mod.rs`, `src/verifier/mod.rs` (`//!` docs) | list the new format and document its `ParsingMode` option (Phase 5.6) |
 

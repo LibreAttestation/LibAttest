@@ -3,7 +3,7 @@
 #
 #   1. `attesttool attest create-ak --create-test-ca`   -> test CA + AK certificate (ca.crt, ak.crt)
 #   2. `attesttool attest -f pkix-evidence -i <sample>`    -> PKIX Evidence over each file in
-#                                                           cli/sample_claims (incl. pkixevidence/)
+#                                                           cli/samples (incl. pkixevidence/)
 #   3. `attesttool verify --ca-certs ca.crt`             -> exit 0
 #
 # What is asserted is `verify`'s exit code (0 verified, 1 verification failed, 2 input error), never
@@ -32,7 +32,7 @@ pipeline() {
         evidence_for "$TMP/ca" "$claims" "$TMP/$name.der"
         expect_exit 0 "$name must verify (exit 0)" \
             "$ATTESTTOOL" verify --ca-certs "$TMP/ca/ca.crt" -i "$TMP/$name.der"
-    done < <(sample_claims_files)
+    done < <(sample_files)
 }
 
 test_pipeline_mldsa44() { pipeline mldsa44; }
@@ -74,7 +74,7 @@ test_generated_certificates_are_rfc5280_shaped() {
 # Evidence survives re-encoding: hex and Base64 of the DER verify to the same result.
 test_evidence_encodings_round_trip() {
     local claims
-    claims="$SAMPLE_CLAIMS/simple_platform_attestation.json"
+    claims="$SAMPLES/simple_platform_attestation.json"
     make_test_ca "$TMP/ca" --sig-alg p256
     evidence_for "$TMP/ca" "$claims" "$TMP/e.der"
     evidence_for "$TMP/ca" "$claims" "$TMP/e.hex" -x
@@ -91,7 +91,7 @@ test_evidence_encodings_round_trip() {
 test_wrong_ca_fails_verification() {
     make_test_ca "$TMP/ca" --sig-alg p256
     make_test_ca "$TMP/other" --sig-alg p256
-    evidence_for "$TMP/ca" "$SAMPLE_CLAIMS/simple_platform_attestation.json" "$TMP/e.der"
+    evidence_for "$TMP/ca" "$SAMPLES/simple_platform_attestation.json" "$TMP/e.der"
     # The Evidence carries the real CA as an intermediate, so only the trust anchor differs.
     expect_exit 1 "a different CA must not be trusted" \
         "$ATTESTTOOL" verify --ca-certs "$TMP/other/ca.crt" -i "$TMP/e.der"
@@ -99,10 +99,10 @@ test_wrong_ca_fails_verification() {
 
 test_tampered_evidence_fails_verification() {
     make_test_ca "$TMP/ca" --sig-alg p256
-    evidence_for "$TMP/ca" "$SAMPLE_CLAIMS/simple_platform_attestation.json" "$TMP/e.der"
+    evidence_for "$TMP/ca" "$SAMPLES/simple_platform_attestation.json" "$TMP/e.der"
     local off
     off=$(offset_of "$TMP/e.der" "$(sed -n 's/.*"hwmodel": *"\([^"]*\)".*/\1/p' \
-        "$SAMPLE_CLAIMS/simple_platform_attestation.json" | head -n 1 | base64 -d)")
+        "$SAMPLES/simple_platform_attestation.json" | head -n 1 | base64 -d)")
     [ -n "$off" ] || fail "could not find the hwmodel claim in the Evidence"
     flip_byte "$TMP/e.der" "$off"
     expect_exit 1 "tampered Evidence must not verify" \

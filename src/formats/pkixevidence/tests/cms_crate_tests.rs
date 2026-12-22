@@ -112,8 +112,8 @@ fn external_signature() {
     let mut evidence = builder.sign().unwrap();
 
     let signature = key.sign(&evidence.to_be_signed().unwrap()).unwrap();
-    let ak = evidence.pending_signers().remove(0);
-    evidence.add_external_signature(&ak, &key.algorithm_identifier_der(), &signature).unwrap();
+    
+    evidence.add_external_signature(&key.algorithm_identifier_der(), &signature).unwrap();
 
     check(
         &evidence.to_der().unwrap(),

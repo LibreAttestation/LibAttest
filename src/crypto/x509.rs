@@ -661,7 +661,7 @@ fn extension<T: Encode>(oid: &str, critical: bool, value: &T) -> Result<Extensio
 
 fn requested_extensions(requests: &ExtensionRequests) -> Result<Vec<Extension>, CryptoError> {
     let mut extensions = Vec::new();
-    // draft-ietf-rats-pkix-key-attestation-08: the KeyUsage extension MUST have digitalSignature
+    // draft-ietf-rats-pkix-key-attestation-09: the KeyUsage extension MUST have digitalSignature
     // set, whatever else was requested.
     let mut key_usage = requests.key_usage.clone();
     if !key_usage.contains(&KeyUsageBit::DigitalSignature) {
@@ -710,7 +710,7 @@ fn basic_constraints(ca: bool) -> Result<Extension, CryptoError> {
 
 /// Create a PKCS#10 CSR for `signer`'s public key, with a proof-of-possession signature over the
 /// DER `CertificationRequestInfo`. The extension request always includes a KeyUsage with
-/// `digitalSignature` set (draft-ietf-rats-pkix-key-attestation-08). `subject_dn` is an RFC 4514
+/// `digitalSignature` set (draft-ietf-rats-pkix-key-attestation-09). `subject_dn` is an RFC 4514
 /// string such as `CN=Attestation Key,O=Example\, Inc.`.
 pub fn create_csr(
     signer: &dyn Signer,

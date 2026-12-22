@@ -1,4 +1,4 @@
-//! ASN.1 structures for draft-ietf-rats-pkix-key-attestation: the `PkixEvidence` payload with its
+//! ASN.1 structures for draft-ietf-rats-pkix-key-attestation-09: the `PkixEvidence` payload with its
 //! claims model, and the light CMS model that carries it.
 //!
 //! # Regenerating this file
@@ -28,7 +28,8 @@ use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString
 use rasn::{AsnType, Decode, Decoder, Encode, Encoder};
 use rasn_pkix::{AlgorithmIdentifier, SubjectPublicKeyInfo};
 use crate::codecs::der::{decode_der_exact, is_canonical_der};
-use crate::formats::pkixevidence::{asn1, oids, EvidenceValidationError};
+use crate::formats::pkixevidence::{asn1, oids};
+use crate::formats::pkixevidence::errors::{EvidenceValidationError};
 use crate::formats::pkixevidence::pkix_evidence::ClaimValueType;
 use crate::formats::pkixevidence::known_claims::KNOWN_CLAIMS;
 use crate::formats::pkixevidence::oids::{valid_oid_arcs, ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, ID_EVIDENCE_ELEMENT_KEY, ID_EVIDENCE_ELEMENT_PLATFORM, ID_EVIDENCE_ELEMENT_TRANSACTION};

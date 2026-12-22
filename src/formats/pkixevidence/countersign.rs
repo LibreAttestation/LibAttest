@@ -28,17 +28,14 @@ use crate::formats::pkixevidence::verify::{
     algorithm_name, certificate_key, check_signature_digest, check_signature_over, identified_certificate, matching_certificates,
     signing_certificate_v2, supported_digest, Outcome, MAX_SKID_CANDIDATES,
 };
-use crate::formats::pkixevidence::{
-    asn1, oids, profile, signed_attrs, EvidenceValidationError as Invalid, PkixEvidenceError, PkixEvidence,
-    Unverified, VerificationState,
-};
+use crate::formats::pkixevidence::{asn1, oids, profile, signed_attrs, PkixEvidence, Unverified, VerificationState};
+use crate::formats::pkixevidence::errors::{EvidenceValidationError as Invalid, PkixEvidenceError};
 use crate::verifier::verification_report::SignatureStatus;
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::ParsingMode;
 
-/// The label of a pinned EK key in [`CountersignatureReport::ek_identity`]; `ek_spki` says which
-/// key it is.
-const PINNED_EK: &str = "explicitly-trusted EK key";
+/// The label to use in a report for an explicitly-pinned EK key in [`CountersignatureReport::ek_identity`].
+const PINNED_EK_LABEL: &str = "explicitly-trusted EK key";
 
 /// The EK keys and certificates LibAttest verifies countersignatures against. Separate from the AK
 /// trust store, so that an EK is never accepted as an AK, or the reverse.
@@ -85,8 +82,11 @@ pub struct CountersignatureReport {
     pub ek_spki: Option<Vec<u8>>,
     /// The trust anchor the EK certificate validated to, for display. `None` for a pinned key.
     pub trust_anchor: Option<String>,
-    /// What only PKIX Evidence (CMS) reports about a countersignature.
-    pub format_specific_details: PkixCountersignatureDetails,
+    /// What only PKIX Evidence (CMS) reports about a countersignature. `None` when `status` is
+    /// `NotVerified`: a countersignature that was not checked is reported only as present, since
+    /// nothing in it is to be believed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format_specific_details: Option<PkixCountersignatureDetails>,
 }
 
 /// What only PKIX Evidence reports about a countersignature, as the `format_specific_details` of
@@ -150,13 +150,14 @@ fn serialize_sid<S: Serializer>(sid: &Option<asn1::SignerIdentifier>, serializer
 }
 
 impl<'reg> PkixEvidence<'reg, Unverified> {
-    /// Countersigns the Attester's signature with the EK `key` (RFC 5652 section 11.4), as an
-    /// Endorser does. The countersignature is added to the `SignerInfo`'s `unsignedAttrs`, and
-    /// `cert` and `chain` to `SignedData.certificates`, each once. Neither is covered by the AK's
-    /// signature, which stays valid, and countersignatures already there are kept.
+    /// Countersigns the Attester's signature with the EK `key` (RFC 5652 section 11.4).
+    /// In the Remote ATtestation procedureS (RATS) model, this is an Endorsement.
+    /// The countersignature is added to the `SignerInfo`'s `unsignedAttrs`, and
+    /// `cert` and `chain` to `SignedData.certificates`, each once.
     ///
-    /// Nothing is verified: not the AK's signature, and not the certificates. An Endorser that
-    /// should only endorse verified Evidence verifies it first, and then uses `into_unverified()`.
+    /// Nothing is verified or appraised: not the AK's signature, and not the certificates, nothing
+    /// about the Claims are checked. An Endorser that only endorses under certain conditions
+    /// must perform its own verifications and appraisals before countersigning.
     ///
     /// - With `cert`, the `sid` is its `issuerAndSerialNumber`, or with `key_id` a
     ///   `subjectKeyIdentifier`, and `key_id` must then be the certificate's Subject Key
@@ -348,7 +349,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
     }
 
     /// The report on the countersignature `value` of `countersigned`. Without `ek_trust` it is only
-    /// listed.
+    /// listed, with no details.
     fn countersignature_report(
         &self,
         countersigned: &asn1::SignerInfo,
@@ -363,45 +364,48 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             ek_certificate: None,
             ek_spki: None,
             trust_anchor: None,
-            format_specific_details: PkixCountersignatureDetails {
-                sid: None,
-                digest_algorithm: None,
-                algorithm: None,
-                attrs: Vec::new(),
-                unsigned_attrs: Vec::new(),
-            },
+            format_specific_details: None,
         };
-        let Ok(countersignature) = profile::decode_canonical::<asn1::SignerInfo>(value.as_bytes()) else {
-            if ek_trust.is_some() {
-                report.status = SignatureStatus::Malformed;
-            }
-            report.status_msg = Some("The countersignature cannot be decoded as a DER SignerInfo".to_string());
+        // Without EK trust nothing in the countersignature is checked or reported: it is only there.
+        let Some(ek_trust) = ek_trust else {
             return report;
         };
-        report.format_specific_details.sid = Some(countersignature.sid.clone());
-        report.format_specific_details.digest_algorithm = Some(countersignature.digest_algorithm.algorithm.to_string());
-        report.format_specific_details.algorithm = Some(algorithm_name(&countersignature));
-        report.format_specific_details.attrs = countersignature
+        let mut details = PkixCountersignatureDetails {
+            sid: None,
+            digest_algorithm: None,
+            algorithm: None,
+            attrs: Vec::new(),
+            unsigned_attrs: Vec::new(),
+        };
+        let Ok(countersignature) = profile::decode_canonical::<asn1::SignerInfo>(value.as_bytes()) else {
+            report.status = SignatureStatus::Malformed;
+            report.status_msg = Some("The countersignature cannot be decoded as a DER SignerInfo".to_string());
+            report.format_specific_details = Some(details);
+            return report;
+        };
+        details.sid = Some(countersignature.sid.clone());
+        details.digest_algorithm = Some(countersignature.digest_algorithm.algorithm.to_string());
+        details.algorithm = Some(algorithm_name(&countersignature));
+        details.attrs = countersignature
             .signed_attrs
             .iter()
             .flat_map(|attributes| attributes.to_vec())
             .filter(|attribute| attribute.attr_type != *oids::ID_MESSAGE_DIGEST)
             .cloned()
             .collect();
-        report.format_specific_details.unsigned_attrs =
+        details.unsigned_attrs =
             countersignature.unsigned_attrs.iter().flat_map(|attributes| attributes.to_vec()).cloned().collect();
+        report.format_specific_details = Some(details);
 
-        if let Some(ek_trust) = ek_trust {
-            let endorsement = self
-                .check_countersignature(countersigned, &countersignature, ek_trust, time)
-                .unwrap_or_else(Endorsement::from);
-            report.status = endorsement.outcome.status;
-            report.status_msg = endorsement.outcome.status_msg;
-            report.ek_identity = endorsement.outcome.signer;
-            report.trust_anchor = endorsement.outcome.trust_anchor;
-            report.ek_certificate = endorsement.certificate;
-            report.ek_spki = endorsement.spki_der;
-        }
+        let endorsement = self
+            .check_countersignature(countersigned, &countersignature, ek_trust, time)
+            .unwrap_or_else(Endorsement::from);
+        report.status = endorsement.outcome.status;
+        report.status_msg = endorsement.outcome.status_msg;
+        report.ek_identity = endorsement.outcome.signer;
+        report.trust_anchor = endorsement.outcome.trust_anchor;
+        report.ek_certificate = endorsement.certificate;
+        report.ek_spki = endorsement.spki_der;
         report
     }
 
@@ -646,7 +650,7 @@ fn pinned_ek_outcome(countersignature: &asn1::SignerInfo) -> Outcome {
     Outcome {
         status: SignatureStatus::Ok,
         status_msg: Some(status_msg),
-        signer: Some(PINNED_EK.to_string()),
+        signer: Some(PINNED_EK_LABEL.to_string()),
         trust_anchor: None,
     }
 }

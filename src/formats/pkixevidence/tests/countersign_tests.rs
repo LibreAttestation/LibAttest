@@ -347,8 +347,8 @@ fn a_value_that_does_not_decode_is_listed() {
     let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &root };
     let verified = attached().verify(&trust, None, None, TIME).unwrap();
     let report = &verified.report().countersignatures[0];
-    assert_eq!((report.status, &report.format_specific_details.sid), (SignatureStatus::NotVerified, &None));
-    assert!(report.status_msg.as_deref().unwrap().contains("cannot be decoded"));
+    assert_eq!((report.status, &report.format_specific_details), (SignatureStatus::NotVerified, &None));
+    assert!(report.status_msg.as_deref().unwrap().contains("No EK trust was given"));
 }
 
 #[test]
@@ -384,10 +384,10 @@ fn a_nested_countersignature_is_not_processed() {
     let found = reports(evidence, &[], &[]);
     assert_eq!(found.len(), 1);
     assert_report(&found[0], SignatureStatus::Ok, "");
-    assert_eq!(found[0].format_specific_details.unsigned_attrs, vec![expected]);
+    assert_eq!(found[0].format_specific_details.as_ref().unwrap().unsigned_attrs, vec![expected]);
     // The only signed attribute that is listed is the raw `signing-certificate-v2`;
     // `message-digest` is not.
-    assert!(found[0].format_specific_details.attrs.iter().all(|attribute| attribute.attr_type == *oids::ID_AA_SIGNING_CERTIFICATE_V2));
+    assert!(found[0].format_specific_details.as_ref().unwrap().attrs.iter().all(|attribute| attribute.attr_type == *oids::ID_AA_SIGNING_CERTIFICATE_V2));
 }
 
 /// `policies` and `issuerSerial` are reported, as for the AK, and not checked: they are in the raw
@@ -407,5 +407,6 @@ fn signing_certificate_v2_policies_and_issuer_serial_are_reported() {
     });
     let found = reports(evidence, &[], &[]);
     assert_report(&found[0], SignatureStatus::Ok, "");
-    assert!(found[0].format_specific_details.attrs.contains(&expected.unwrap()), "{:?}", found[0].format_specific_details.attrs);
+    let details = found[0].format_specific_details.as_ref().unwrap();
+    assert!(details.attrs.contains(&expected.unwrap()), "{:?}", details.attrs);
 }

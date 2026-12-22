@@ -1,6 +1,6 @@
 # Questions for the draft authors
 
-Points in draft-ietf-rats-pkix-key-attestation (the CMS profile on the `cms` branch of
+Points in draft-ietf-rats-pkix-key-attestation-09 (the CMS profile on the `cms` branch of
 `ietf-rats-wg/key-attestation`, commit `b80ef90`) that are ambiguous, contradictory, or hard to implement as written.
 They came up while planning `pkixevidence`. Each entry says what LibAttest does until the draft answers.
 

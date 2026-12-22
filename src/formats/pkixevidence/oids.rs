@@ -1,4 +1,4 @@
-//! OIDs of draft-ietf-rats-pkix-key-attestation, and
+//! OIDs of draft-ietf-rats-pkix-key-attestation-09, and
 //! of the CMS (RFC 5652) structures that it profiles.
 //!
 //! Each evidence identifier is the draft's ASN.1 name, upper-cased with `-` as `_`: e.g. the
@@ -9,7 +9,7 @@
 use rasn::prelude::{ObjectIdentifier, Oid};
 use std::sync::LazyLock;
 
-use crate::formats::pkixevidence::{EvidenceValidationError, PkixEvidenceError};
+use crate::formats::pkixevidence::errors::{EvidenceValidationError, PkixEvidenceError};
 
 /// Provisional, non-interoperable placeholder for draft-08's unassigned `id-kp-attestationKey`
 /// (`TBDMOD2` in sections 7-8). This private-enterprise arc is not an IANA assignment.

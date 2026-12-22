@@ -28,6 +28,16 @@ pub enum ClaimValue {
     Null,
 }
 
+impl ClaimValue {
+    /// The text of a [`ClaimValue::String`], and `None` for any other value.
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            ClaimValue::String(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
 impl From<&str> for ClaimValue {
     fn from(value: &str) -> Self {
         Self::String(value.to_string())

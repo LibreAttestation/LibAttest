@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::fmt;
 use std::fmt::{Display, Formatter};
-use crate::formats::pkixevidence::PkixEvidenceError;
+use crate::formats::pkixevidence::errors::PkixEvidenceError;
 
 #[non_exhaustive]
 #[derive(Debug, Eq, PartialEq)]

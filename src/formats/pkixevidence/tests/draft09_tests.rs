@@ -1,17 +1,18 @@
-//! Tests of the data model of draft-ietf-rats-pkix-key-attestation: how claim values are encoded,
-//! what the builder accepts and rejects, the OIDs and claim catalog, and the payload's ASN.1
-//! structure (known-answer DER and structural validation).
+//! Tests of the data model of draft-ietf-rats-pkix-key-attestation-09: how claim values are
+//! encoded, what the builder accepts and rejects, the OIDs and claim catalog, and the payload's
+//! ASN.1 structure (known-answer DER and structural validation).
 //!
 //! The envelope is tested in `asn1_tests.rs`, and the registries through the public API in
 //! `custom_claim_tests.rs`.
 
-use super::known_claims::{ClaimConfig, KNOWN_CLAIMS, has_duplicate_names};
+use super::known_claims::{ClaimConfig, KnownClaimTypes, KNOWN_CLAIMS, has_duplicate_names};
+use super::known_elements::KnownElementTypes;
 use super::pkix_evidence::Element;
 use super::*;
 use crate::formats::ClaimValue;
 use rasn::prelude::{Any, Integer, ObjectIdentifier, Oid, Utf8String};
 
-use super::EvidenceValidationError as Invalid;
+use super::errors::{EvidenceValidationError as Invalid, PkixEvidenceError};
 
 /// The error is `InvalidEvidence(expected)`.
 fn assert_invalid<T: std::fmt::Debug>(result: Result<T, PkixEvidenceError>, expected: Invalid) {

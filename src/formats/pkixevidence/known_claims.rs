@@ -489,12 +489,12 @@ impl KnownClaimTypes {
     /// Idempotent: replaces a claim config with the same OID, or adds a new one (even a built-in
     /// one).
     ///
-    /// Returns [`PkixEvidenceError::RegistryConflict`](super::PkixEvidenceError::RegistryConflict)
+    /// Returns [`PkixEvidenceError::RegistryConflict`](super::errors::PkixEvidenceError::RegistryConflict)
     /// if its canonical or alternate names collide with an existing known claim.
-    pub fn add(&mut self, claim_config: ClaimConfig) -> Result<(), super::PkixEvidenceError> {
+    pub fn add(&mut self, claim_config: ClaimConfig) -> Result<(), super::errors::PkixEvidenceError> {
         let replacing_index = self.configs.iter().position(|c| c.oid == claim_config.oid);
         if claim_config_names_collide(&self.configs, &claim_config, replacing_index) {
-            return Err(super::PkixEvidenceError::RegistryConflict(
+            return Err(super::errors::PkixEvidenceError::RegistryConflict(
                 "The claim name conflicts with the name of another known claim.".to_string(),
             ));
         }

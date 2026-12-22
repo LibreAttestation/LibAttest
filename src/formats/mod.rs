@@ -3,8 +3,8 @@
 //! The core Encoders, decoders and processing rules for the supported attestation data formats,
 //! shared by every other module. Each format implements [`EvidenceFormat`].
 //!
-//! - [`pkixevidence`]: PKIX Key Attestation Evidence (draft-ietf-rats-pkix-key-attestation), a CMS
-//!   `SignedData` with one signer and optional countersignatures
+//! - [`pkixevidence`]: PKIX Key Attestation Evidence (draft-ietf-rats-pkix-key-attestation-09), a
+//!   CMS `SignedData` with one signer and optional countersignatures
 //!   ([`SupportedFormat::PkixEvidence`]).
 //!
 //! `format_sniffer` decodes input whose format isn't known in advance. Only available with the
@@ -93,7 +93,13 @@ pub trait EvidenceFormat: Sized {
     /// Constructor from a structured JSON representation.
     fn from_json(json_blob: &str) -> Result<Self, FormatError>;
 
-    /// Output a JSON representation.
+    /// Output a JSON representation, for display and debugging.
+    ///
+    /// # 🚨 Security Considerations 🚨
+    ///
+    /// An implementation for Evidence that has not been verified shows claims that nobody has
+    /// checked. Do not act on them: see the documentation of the implementation, and verify the
+    /// Evidence first.
     fn to_json(&self) -> Result<String, FormatError>;
 
     /// Encode to this format's default wire encoding.
@@ -134,7 +140,7 @@ pub trait EvidenceFormat: Sized {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SupportedFormat {
     /// PKIX Key Attestation Evidence as standardized by the IETF in
-    /// draft-ietf-rats-pkix-key-attestation; see [`pkixevidence`].
+    /// draft-ietf-rats-pkix-key-attestation-09; see [`pkixevidence`].
     PkixEvidence,
 }
 

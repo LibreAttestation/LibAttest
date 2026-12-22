@@ -29,9 +29,9 @@ fn the_message_is_the_stored_attributes_retagged_as_set_of() {
     let message = evidence.to_be_signed().unwrap();
     assert_eq!(message[0], 0x31);
 
-    let ak = evidence.pending_signers().remove(0);
+    
     let algorithm = [0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
-    evidence.add_external_signature(&ak, &algorithm, &[0x5a; 8]).unwrap();
+    evidence.add_external_signature(&algorithm, &[0x5a; 8]).unwrap();
     let mut stored = message;
     stored[0] = 0xa0;
     let signer_info = encode(evidence.signer_info().unwrap()).unwrap();
@@ -45,9 +45,9 @@ fn the_message_is_the_stored_attributes_retagged_as_set_of() {
 fn the_attributes_are_exactly_those_of_the_profile() {
     for certified in [true, false] {
         let mut evidence = pending(certified);
-        let ak = evidence.pending_signers().remove(0);
+        
         let algorithm = [0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
-        evidence.add_external_signature(&ak, &algorithm, &[0x5a; 8]).unwrap();
+        evidence.add_external_signature(&algorithm, &[0x5a; 8]).unwrap();
         let attributes = evidence.signer_info().unwrap().signed_attrs.as_ref().unwrap().to_vec();
 
         let mut expected = vec![&*oids::ID_CONTENT_TYPE, &*oids::ID_MESSAGE_DIGEST];

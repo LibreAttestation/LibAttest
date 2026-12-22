@@ -7,9 +7,8 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use attest::codecs;
 use attest::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
 use attest::formats::format_sniffer::decode_with_sniffer;
-use attest::formats::pkixevidence::{
-    Attribute, CountersignatureReport, EkTrust, PkixEvidence, SignerIdentifier, Unverified,
-};
+use attest::formats::pkixevidence::asn1::{Attribute, SignerIdentifier};
+use attest::formats::pkixevidence::{CountersignatureReport, EkTrust, PkixEvidence, Unverified};
 use attest::verifier::verification_report::SignatureStatus;
 use attest::formats::{decode_as_with, EvidenceData, EvidenceFormat, FormatError, ParsingMode, SupportedFormat};
 use attest::verifier::{self, Outcome};
@@ -193,11 +192,14 @@ fn print_countersignature(number: usize, report: &CountersignatureReport) {
     if let Some(identity) = &report.ek_identity {
         eprintln!("  EK{mark}: {}", printable(identity));
     }
-    for attribute in &report.format_specific_details.attrs {
-        eprintln!("  signed attribute{mark} {}", describe_attribute(attribute));
-    }
-    for attribute in &report.format_specific_details.unsigned_attrs {
-        eprintln!("  unsigned attribute (unverified) {}", describe_attribute(attribute));
+    // A countersignature that was not checked has no details: only its presence is reported.
+    if let Some(details) = &report.format_specific_details {
+        for attribute in &details.attrs {
+            eprintln!("  signed attribute{mark} {}", describe_attribute(attribute));
+        }
+        for attribute in &details.unsigned_attrs {
+            eprintln!("  unsigned attribute (unverified) {}", describe_attribute(attribute));
+        }
     }
 }
 

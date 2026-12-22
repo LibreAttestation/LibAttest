@@ -54,7 +54,7 @@
 //! Planned sub-modules (none is implemented yet, and this module isn't compiled; see `src/lib.rs`):
 //!
 //! - **pkix**: build a PKIX Key Attestation request, send it to an Attester, and present the
-//!   resulting Evidence (draft-ietf-rats-pkix-key-attestation).
+//!   resulting Evidence (draft-ietf-rats-pkix-key-attestation-09).
 //! - **csr**: bundle Evidence into a CSR (draft-ietf-lamps-csr-attestation). It can be combined
 //!   with the other sub-modules; the payload and OIDs are chosen by their options, and options set
 //!   the CSR's subject public key, subject DN and signing key. Planned CLI form:

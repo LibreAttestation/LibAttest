@@ -1,4 +1,5 @@
-use crate::formats::pkixevidence::{oids, PkixEvidenceError};
+use crate::formats::pkixevidence::{oids};
+use crate::formats::pkixevidence::errors::{PkixEvidenceError};
 use rasn::prelude::ObjectIdentifier;
 use std::string::ToString;
 use std::sync::LazyLock;

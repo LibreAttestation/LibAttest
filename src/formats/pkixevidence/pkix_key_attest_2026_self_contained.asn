@@ -5,7 +5,7 @@
 -- `dbg_tools/check_asn1.sh` runs both. Re-run it whenever this file changes, and update the Glint commit above
 -- if a different checkout was used.
 --
--- What this file is: the draft's module (Pkix-Key-Attest-2025.asn, draft-ietf-rats-pkix-key-attestation, `cms`
+-- What this file is: the draft's module (Pkix-Key-Attest-2025.asn, draft-ietf-rats-pkix-key-attestation-09, `cms`
 -- branch, commit b80ef90) plus the light CMS types that the draft's profile uses, copied in so that the module
 -- has no IMPORTS. The draft defines no CMS types of its own; it says how RFC 5652 fields are populated. The
 -- profile is therefore written here as a *model*: only the types the profile allows. Wherever RFC 5652 permits

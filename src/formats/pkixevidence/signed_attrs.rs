@@ -7,7 +7,8 @@ use crate::codecs::der::{encode, encode_any};
 use crate::crypto::ak::Ak;
 use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::crypto::{digest, DigestAlgorithm};
-use crate::formats::pkixevidence::{asn1, oids, EvidenceValidationError as Invalid, PkixEvidenceError};
+use crate::formats::pkixevidence::{asn1, oids};
+use crate::formats::pkixevidence::errors::{EvidenceValidationError as Invalid, PkixEvidenceError};
 
 /// The digest algorithm of the signer with this key: the Attester's, or a countersigner's.
 /// [`PkixEvidenceError::Signer`] for a key type that has none.

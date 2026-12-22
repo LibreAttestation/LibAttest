@@ -3,7 +3,8 @@
 use std::fs;
 
 use attest::crypto::x509::{parse_certificates, Certificate};
-use attest::formats::pkixevidence::{Attribute, PkixEvidence};
+use attest::formats::pkixevidence::asn1::Attribute;
+use attest::formats::pkixevidence::PkixEvidence;
 use attest::formats::{EvidenceFormat, SupportedFormat};
 use rasn::prelude::{Any, ObjectIdentifier, SetOf};
 

@@ -1,7 +1,7 @@
 # Implementation Plan: `pkixevidence`
 
 Plan for a LibAttest format module implementing the CMS-based envelope of
-draft-ietf-rats-pkix-key-attestation, as written on the `cms` branch of
+draft-ietf-rats-pkix-key-attestation-09, as written on the `cms` branch of
 `ietf-rats-wg/key-attestation` (commit `b80ef90`, 2026-12-10). The profile has exactly one `SignerInfo` (the
 Attester's); countersignatures are the only way to add another signature.
 
@@ -16,7 +16,7 @@ tests are the record of what was built.
 
 ## 0. Status and how to resume
 
-Last updated 2026-12-20. Update this section at the end of every phase, along with anything the phase made untrue.
+Last updated 2026-12-22. Update this section at the end of every phase, along with anything the phase made untrue.
 
 **Start here:** read all of §0, then §7 Phase 8. The maintainer is doing a full manual code review after Phase 6.
 
@@ -35,7 +35,8 @@ Last updated 2026-12-20. Update this section at the end of every phase, along wi
 
 **Code review progress** (working outside to inside): reviewed so far are the CLI changes, the sample code
 (`docs/sample_code/pkixevidence`), the `attester`, `verifier` and `formats/mod.rs` modules, and the countersignatures
-feature (the `endorse countersign` and `endorse create-ek` commands, the countersignature report and its examples).
+feature (the `endorse countersign` and `endorse create-ek` commands, the countersignature report and its examples), and
+the module docs of `pkixevidence/mod.rs`.
 **Next:
 `pkixevidence/pkix_evidence.rs` (1,300 lines; could be split into building, signing and decoding).**
 
@@ -50,7 +51,10 @@ removed the `Verifier` that 5 and 6 are about:
 
 - **5:** there is one set of report types, this module's.
 - **6:** claims come only from `PkixEvidence<Verified>`; Evidence that fails gives none.
-- **7:** unverified Evidence shows its claims, marked `"verified": false`.
+- **7:** unverified Evidence shows its claims, marked `"verified": false`. The maintainer considered redacting them in
+  `to_json` of `Unverified` (so that the JSON could not lead a caller to act on unverified claims) and decided on
+  2026-12-22 to leave it. Instead `EvidenceFormat::to_json` and the `Unverified` implementation carry a
+  "Security Considerations" section, and so do the module docs. `--display-no-verify` keeps its behaviour.
 - A countersigner certificate for a pinned EK key is returned in the report.
 - A bad countersignature whose `sid` is derived from a pinned EK key is `InvalidSignature`.
 - SCv2 `policies` and `issuerSerial` of a countersignature are reported.
@@ -63,11 +67,17 @@ removed the `Verifier` that 5 and 6 are about:
   that a certified AK's certificate must be included. `ak_certificates` are not used as intermediates.
 - A certified AK pinned in `trust.ak_keys` still needs the attestation KU and EKU (stricter than `pkixevidence`), and its
   validity period is not checked.
-- `add_external_signature` still rejects an empty signature and a non-DER signature `AlgorithmIdentifier`, although
+- `add_external_signature(signature_algorithm_der, signature_value)` takes no `&Ak`: there is one signer, so there is
+  nothing to choose (`pending_signers()` became `is_signature_pending()`, 2026-12-22). It still rejects an empty signature and a non-DER signature `AlgorithmIdentifier`, although
   input through the external signer is otherwise never checked.
 - `PinnedKeyResolver` omits RFC 7093 method 4, which names no hash.
-- `VerificationFailed` does not implement `std::error::Error`, and Clippy's `result_large_err` applies to it.
-- The re-export of `asn1` types in `mod.rs`, and `payload_der`, have TODOs.
+- `VerificationFailed` implements `Display` and `std::error::Error` (2026-12-22), so that `verify(..)?` works into
+  `Box<dyn Error>`; that needs `'reg: 'static`, which holds for the built-in registries. Clippy's `result_large_err`
+  still applies to it.
+- `payload_der` has a TODO. The re-exports in `mod.rs` are gone (2026-12-22): `asn1`, `errors`, `known_claims` and
+  `known_elements` are `pub mod`s, and their types are imported from them, for example
+  `pkixevidence::errors::PkixEvidenceError` and `pkixevidence::asn1::SignerInfo`. `asn1` is public for advanced users who
+  want to work with the ASN.1; `asn1::PkixEvidence` is only the signed payload, not the Evidence type of `pkix_evidence.rs`.
 - The draft gaps in `draft-ambiguities.md` have not been sent to the draft's authors.
 - JSON reports write byte fields (certificates, keys, attribute values) as arrays of integers, while the Evidence's own
   JSON form uses base64.
@@ -449,7 +459,7 @@ needs the feature. The CLI always enables it. See `STYLE_AND_QUALITY.md`.
 
 ```
 src/formats/pkixevidence/
-  mod.rs              module docs, re-exports, AK certificate checks
+  mod.rs              module docs, the `pub mod` declarations, AK certificate checks
   errors.rs  parser.rs  oids.rs  known_claims.rs  known_elements.rs  json.rs
   asn1.rs             payload and light CMS model (from the .asn file)
   profile.rs          rules that hold in every mode
@@ -755,11 +765,17 @@ What Phase 5 wires up. `cargo doc` has the rest.
 pub mod pkixevidence {
     pub struct PkixEvidenceBuilder;    // from_json_with_types, add_signer(AkSigner), sign(self)
     pub struct PkixEvidence<'reg, S: VerificationState>;
-    // Unverified: from_der, from_pem (+ *_with), pending_signers, to_be_signed, add_external_signature,
+    // Unverified: from_der, from_pem (+ *_with), is_signature_pending, to_be_signed, add_external_signature,
     //             countersign(key, cert, key_id, chain, extra_signed_attrs)
     // Both:       to_der, to_pem, signer_info, certificates,
-    //             verify(trust, resolver, ek_trust, time)
-    // Verified:   elements, report, into_unverified
+    //             verify(trust, resolver, ek_trust, time)   (so Verified Evidence can be verified again, for
+    //             example with an `EkTrust` after an AK-only verification; it replaces the report)
+    // Verified:   elements, get_element_by_name, get_element_by_oid, report, into_unverified
+    // Builder:    add_claim_by_name/oid/config, add_element, elements, get_element_by_name, get_element_by_oid
+    // Element:    claims, add_claim, get_claim_by_name, get_claim_by_oid (-> Result<Option<ClaimValue>>), and
+    //             `ClaimValue::as_str()`
+    // Paths:      pkixevidence::{asn1, errors, known_claims, known_elements} are pub mods; there are no
+    //             re-exports of their types
 
     pub struct EkTrust<'ek> {          // all three empty, or no EkTrust: countersignatures are listed, not verified
         pub ek_keys: &'ek [SubjectPublicKey],
@@ -774,9 +790,11 @@ pub mod pkixevidence {
     pub type PkixEvidenceVerificationReport = VerificationReport<PkixVerificationReportDetails>;
     pub struct PkixVerificationReportDetails;  // algorithm, scv2_policies, scv2_issuer_serials (of the AK's signature)
     pub struct CountersignatureReport; // status: SignatureStatus (`NotVerified`: no EK trust), and what it covers.
-                                       // `format_specific_details: PkixCountersignatureDetails` holds what is CMS's
-                                       // own: `sid`, `digest_algorithm`, `algorithm`, and the raw `attrs` and
-                                       // `unsigned_attrs` (with the `signing-certificate-v2`)
+                                       // `format_specific_details: Option<PkixCountersignatureDetails>` holds what is
+                                       // CMS's own: `sid`, `digest_algorithm`, `algorithm`, and the raw `attrs` and
+                                       // `unsigned_attrs` (with the `signing-certificate-v2`). It is `None`, and
+                                       // left out of the JSON, for `NotVerified`: an unchecked countersignature is
+                                       // reported as present and nothing more.
 }
 ```
 
@@ -809,6 +827,9 @@ The error types decision 10 calls for.
 - **Countersignatures** reuse `SignatureStatus` too: `NotVerified` means that no EK trust was given (generic mode), and
   its `status_msg` says so. It was `Option<SignatureStatus>` with `None` until 2026-12-22, which gave a reader two
   nulls and no explanation. There is no separate countersignature status type.
+  An unchecked countersignature is only listed: with no EK trust it is not even decoded, so a `NotVerified`
+  report has no `ek_*` fields and no `format_specific_details`, and one that cannot be decoded looks the same as one that
+  can. With EK trust, `format_specific_details` is always present, also for `Malformed`.
 - **PEM** errors have no variant of their own: they are `FormatError::InvalidEncoding(String)`, like other input that
   can't be decoded. PEM is a codec, not a format.
 

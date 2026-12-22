@@ -5,7 +5,8 @@
 
 use attest::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate};
 use attest::crypto::ak::AkSigner;
-use attest::formats::pkixevidence::{EvidenceValidationError as Invalid, PkixEvidence, PkixEvidenceError, PkixEvidenceBuilder};
+use attest::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
+use attest::formats::pkixevidence::errors::{EvidenceValidationError as Invalid, PkixEvidenceError};
 use attest::formats::pkixevidence::oids;
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::{Signer, SigningAlg, SigningKey};
@@ -287,9 +288,9 @@ fn test_add_signer_does_not_change_the_payload() {
     assert_eq!(builder.elements().len(), 1);
 
     // A builder with no transaction element in its registry can still take a signer.
-    let mut elements = attest::formats::pkixevidence::KnownElementTypes::new();
+    let mut elements = attest::formats::pkixevidence::known_elements::KnownElementTypes::new();
     elements
-        .add(attest::formats::pkixevidence::ElementConfig::new("device", oid(&[1, 3, 6, 1, 4, 1, 99999, 1]), false))
+        .add(attest::formats::pkixevidence::known_elements::ElementConfig::new("device", oid(&[1, 3, 6, 1, 4, 1, 99999, 1]), false))
         .unwrap();
     let mut custom = PkixEvidenceBuilder::new_with_types(Some(&elements), None);
     custom.add_signer(AkSigner::from_spki(spki_of(&key)).with_key(&key)).unwrap();
@@ -333,4 +334,61 @@ fn get_tbs_is_the_payload_that_would_be_signed() {
     assert!(empty.get_tbs().is_ok());
     empty.auto_add_timestamp = false;
     assert!(empty.get_tbs().is_err());
+}
+
+// ---- reading claims -------------------------------------------------------------------------
+
+#[test]
+fn get_claim_by_name_and_oid_read_what_add_claim_by_name_added() {
+    let mut builder = PkixEvidenceBuilder::new();
+    builder.add_claim_by_name("vendor", "LibAttest").unwrap();
+    builder.add_claim_by_name("key_extractable", ClaimValue::Bool(false)).unwrap();
+    builder.add_claim_by_name("key_expiry", ClaimValue::Time(1_700_000_000)).unwrap();
+    builder.add_claim_by_name("key_purpose", ClaimValue::Array(vec![ClaimValue::String("1.2.3.4".into())])).unwrap();
+    let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
+    builder.add_claim_by_name("key_spki", ClaimValue::Bytes(spki_of(&key))).unwrap();
+
+    let elements = builder.elements();
+    let platform = elements.iter().find(|element| *element.oid() == *oids::ID_EVIDENCE_ELEMENT_PLATFORM).unwrap();
+    assert_eq!(platform.get_claim_by_name("vendor").unwrap(), Some(ClaimValue::String("LibAttest".into())));
+    assert_eq!(platform.get_claim_by_oid(&oids::ID_EVIDENCE_CLAIM_PLATFORM_VENDOR).unwrap(), Some(ClaimValue::String("LibAttest".into())));
+
+    let key_element = elements.iter().find(|element| *element.oid() == *oids::ID_EVIDENCE_ELEMENT_KEY).unwrap();
+    assert_eq!(key_element.get_claim_by_name("key_extractable").unwrap(), Some(ClaimValue::Bool(false)));
+    assert_eq!(key_element.get_claim_by_name("key_expiry").unwrap(), Some(ClaimValue::Time(1_700_000_000)));
+    assert_eq!(
+        key_element.get_claim_by_name("key_purpose").unwrap(),
+        Some(ClaimValue::Array(vec![ClaimValue::String("1.2.3.4".into())]))
+    );
+    assert_eq!(key_element.get_claim_by_name("key_spki").unwrap(), Some(ClaimValue::Bytes(spki_of(&key))));
+}
+
+#[test]
+fn get_claim_is_none_when_absent_and_an_error_when_unknown() {
+    let mut builder = PkixEvidenceBuilder::new();
+    builder.add_claim_by_name("vendor", "LibAttest").unwrap();
+    let elements = builder.elements();
+    let platform = &elements[0];
+
+    // A known claim that this element doesn't have, including one that belongs to another element.
+    assert_eq!(platform.get_claim_by_name("swname").unwrap(), None);
+    assert_eq!(platform.get_claim_by_name("key_identifier").unwrap(), None);
+    // A name that no registry has.
+    assert_unknown(platform.get_claim_by_name("nonexistent_claim"), "claim \"nonexistent_claim\"");
+}
+
+#[test]
+fn get_element_by_name_and_oid_find_the_element_of_that_type() {
+    let mut builder = PkixEvidenceBuilder::new();
+    builder.add_claim_by_name("vendor", "LibAttest").unwrap();
+
+    let by_name = builder.get_element_by_name("platform").unwrap().unwrap();
+    let by_oid = builder.get_element_by_oid(&oids::ID_EVIDENCE_ELEMENT_PLATFORM).unwrap();
+    assert_eq!(by_name.oid(), by_oid.oid());
+    assert_eq!(by_name.get_claim_by_name("vendor").unwrap().unwrap().as_str(), Some("LibAttest"));
+
+    // A known element type that the Evidence doesn't have, and a name that no registry has.
+    assert!(builder.get_element_by_name("key").unwrap().is_none());
+    assert!(builder.get_element_by_oid(&oids::ID_EVIDENCE_ELEMENT_KEY).is_none());
+    assert_unknown(builder.get_element_by_name("nonexistent_element"), "element \"nonexistent_element\"");
 }

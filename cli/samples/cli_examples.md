@@ -152,7 +152,7 @@ attesttool verify --display --ca-certs ca.crt -i evidence.der
 ## Key purposes
 
 A key element's `key_purpose` claim lists what the key may be used for. In structured JSON it is a
-list of the key capability names from draft-ietf-rats-pkix-key-attestation-08 (Table 3): `encrypt`,
+list of the key capability names from draft-ietf-rats-pkix-key-attestation-09 (Table 3): `encrypt`,
 `decrypt`, `wrap`, `unwrap`, `sign`, `sign-recover`, `verify`, `verify-recover`, `derive`,
 `decapsulate` and `encapsulate`. Names are matched without regard to case, and the draft's ASN.1
 names (`id-evidence-key-capability-sign`) are accepted too:

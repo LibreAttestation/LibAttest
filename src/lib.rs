@@ -38,6 +38,9 @@
 //!
 //! The term "path validation", referring to checking an X.509 certificate chain, is defined in RFC
 //! 5280 and is a noted exception to this terminology.
+//!
+//! Generally speaking, LibAttest takes responsibility for validation and verification, but leaves
+//! Appraisal as the responsibility of the caller.
 
 // Module documentation lives in `//!` comments, so a broken link is a build error, not a stale
 // page.

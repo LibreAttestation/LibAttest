@@ -9,10 +9,10 @@ use attest::crypto::PublicKey;
 use attest::crypto::{SigningAlg, SigningKey};
 use attest::formats::pkixevidence::known_claims::ClaimConfig;
 use attest::formats::pkixevidence::oids;
-use attest::formats::pkixevidence::{
-    ClaimValueType, ElementConfig, EvidenceValidationError as Invalid, KnownClaimTypes, KnownElementTypes, PkixEvidenceError,
-    PkixEvidence, PkixEvidenceBuilder,
-};
+use attest::formats::pkixevidence::{ClaimValueType, PkixEvidence, PkixEvidenceBuilder};
+use attest::formats::pkixevidence::known_claims::{KnownClaimTypes};
+use attest::formats::pkixevidence::known_elements::{ElementConfig, KnownElementTypes};
+use attest::formats::pkixevidence::errors::{EvidenceValidationError as Invalid, PkixEvidenceError};
 use attest::crypto::ak::AkSigner;
 use attest::formats::{ClaimValue, FormatError};
 use attest::Signer;

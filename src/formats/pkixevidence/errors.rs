@@ -3,7 +3,7 @@ use crate::crypto::CryptoError;
 use crate::formats::pkixevidence::parser::UnrecognizedItem;
 
 /// An error from building, signing, encoding or decoding PKIX Evidence
-/// (draft-ietf-rats-pkix-key-attestation).
+/// (draft-ietf-rats-pkix-key-attestation-09).
 ///
 /// A variant exists only where a caller would act differently on it; the detail is in its payload.
 #[non_exhaustive]
@@ -25,8 +25,8 @@ pub enum PkixEvidenceError {
     /// `element 1.2.3`. The caller may skip it, or register the type.
     UnregisteredType(String),
 
-    /// A type given to [`KnownElementTypes::add`](super::KnownElementTypes::add) or
-    /// [`KnownClaimTypes::add`](super::KnownClaimTypes::add) has a name or OID that already exists
+    /// A type given to [`KnownElementTypes::add`](super::known_elements::KnownElementTypes::add) or
+    /// [`KnownClaimTypes::add`](super::known_claims::KnownClaimTypes::add) has a name or OID that already exists
     /// in the local registry.
     RegistryConflict(String),
 

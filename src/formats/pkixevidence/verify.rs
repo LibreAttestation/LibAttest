@@ -4,6 +4,8 @@
 //! Claims of received Evidence are reachable only through verification: they are accessors of
 //! `PkixEvidence<'reg, Verified>`, which only [`PkixEvidence::verify`] returns.
 
+use core::fmt;
+
 use bouncycastle_utils::ct;
 use rasn::prelude::OctetString;
 use serde::Serialize;
@@ -78,6 +80,22 @@ pub struct VerificationFailed<'reg, S: VerificationState> {
     pub evidence: PkixEvidence<'reg, S>,
     pub report: PkixEvidenceVerificationReport,
 }
+
+/// A short summary: the signature's status and its message. The whole report is `self.report`.
+impl<S: VerificationState> fmt::Display for VerificationFailed<'_, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let signature = &self.report.signature;
+        write!(f, "Evidence verification failed: signature status {:?}", signature.status)?;
+        match &signature.status_msg {
+            Some(message) => write!(f, " ({message})"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The error carries the Evidence, so `Box<dyn Error>` needs it to be `'static`, which holds for
+/// the built-in registries.
+impl<S: VerificationState + fmt::Debug> std::error::Error for VerificationFailed<'_, S> {}
 
 /// What the checks on the signer concluded.
 pub(super) struct Outcome {

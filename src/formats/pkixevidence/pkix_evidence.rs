@@ -12,8 +12,9 @@ use crate::formats::pkixevidence::known_claims::{
     ClaimConfig, KnownClaimTypes, BUILTIN_CLAIM_TYPES, CLAIM_TRANSACTION_TIMESTAMP,
 };
 use crate::formats::pkixevidence::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
-use crate::formats::pkixevidence::{PkixEvidenceError, asn1, validate_claim_der, oids};
-use crate::formats::pkixevidence::EvidenceValidationError as Invalid;
+use crate::formats::pkixevidence::{asn1, validate_claim_der, oids};
+use crate::formats::pkixevidence::errors::{PkixEvidenceError};
+use crate::formats::pkixevidence::errors::EvidenceValidationError as Invalid;
 
 use oids::{parse_oid, valid_oid_arcs};
 use bouncycastle_utils::ct;
@@ -31,7 +32,7 @@ pub const EVIDENCE_PEM_LABEL: &str = "EVIDENCE";
 
 const PKIX_EVIDENCE_METADATA: FormatMetadata = FormatMetadata {
     name: "PkixEvidence",
-    description: "A key attestation evidence format being standardized by the IETF in draft-ietf-rats-pkix-key-attestation.",
+    description: "A key attestation evidence format being standardized by the IETF in draft-ietf-rats-pkix-key-attestation-09.",
     pem_label: Some(EVIDENCE_PEM_LABEL),
 };
 
@@ -198,6 +199,24 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
 
     pub fn elements(&self) -> &Vec<Element<'reg>> {
         &self.elements
+    }
+
+    /// The element of the type with this canonical name or one of its configured alternate names,
+    /// if there is one. Uses this object's list of known element types.
+    ///
+    /// For an element type that may repeat, this is the first one; [`Self::elements`] has all of
+    /// them. [`PkixEvidenceError::UnregisteredType`] if the name is not a known element type.
+    pub fn get_element_by_name(&self, name: impl AsRef<str>) -> Result<Option<&Element<'reg>>, PkixEvidenceError> {
+        let name = name.as_ref();
+        match self.known_element_types.get_by_name(name) {
+            Some(element_config) => Ok(self.get_element_by_oid(&element_config.oid)),
+            None => Err(PkixEvidenceError::UnregisteredType(format!("element \"{name}\""))),
+        }
+    }
+
+    /// The element of the type with this OID, if there is one. See [`Self::get_element_by_name`].
+    pub fn get_element_by_oid(&self, oid: &ObjectIdentifier) -> Option<&Element<'reg>> {
+        self.elements.iter().find(|element| element.oid == *oid)
     }
 
     pub fn add_element(&mut self, element: Element<'reg>) -> Result<(), PkixEvidenceError> {
@@ -549,7 +568,7 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
             payload,
             payload_der,
             certificates,
-            pending: priv_key.is_none().then(|| ak.clone()),
+            pending: priv_key.is_none(),
             known_element_types: self.known_element_types,
             known_claim_types: self.known_claim_types,
             #[cfg(feature = "allow_lenient_parsing")]
@@ -594,9 +613,9 @@ pub struct PkixEvidence<'reg, S: VerificationState> {
     /// Evidence, the AK certificate and then its intermediates, until it is countersigned, which
     /// puts them in their DER order.
     pub(super) certificates: Vec<CryptoCertificate>,
-    /// The signer's AK while its signature is still to be attached; `None` once signed, and for
-    /// decoded Evidence.
-    pub(super) pending: Option<Ak>,
+    /// Whether the signer's signature is still to be attached. False once it is, and for decoded
+    /// Evidence.
+    pub(super) pending: bool,
 
     pub(super) known_element_types: &'reg KnownElementTypes,
     pub(super) known_claim_types: &'reg KnownClaimTypes,
@@ -674,9 +693,10 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         profile::decode_and_validate_profile(&content_info, known_element_types, known_claim_types)
     }
 
-    /// The signers still waiting for a signature, as registered: the one signer, or none.
-    pub fn pending_signers(&self) -> Vec<Ak> {
-        self.pending.iter().cloned().collect()
+    /// Whether the signature is still to be attached with [`Self::add_external_signature`]: true
+    /// for Evidence built by a signer without a private key, until then.
+    pub fn is_signature_pending(&self) -> bool {
+        self.pending
     }
 
     /// The message that an external signer signs: the pending signer's signed attributes,
@@ -686,13 +706,14 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     ///
     /// [`PkixEvidenceError::Signer`] if no signer is pending.
     pub fn to_be_signed(&self) -> Result<Vec<u8>, PkixEvidenceError> {
-        match (&self.pending, profile::only_signer_info(&self.signed_data)) {
-            (Some(_), Some(signer_info)) => signed_attrs::signed_attrs_tbs(signer_info),
+        match (self.pending, profile::only_signer_info(&self.signed_data)) {
+            (true, Some(signer_info)) => signed_attrs::signed_attrs_tbs(signer_info),
             _ => Err(no_pending_signer()),
         }
     }
 
-    /// Attaches a signature made elsewhere, over [`Self::to_be_signed`], for the pending signer.
+    /// Attaches a signature made elsewhere, over [`Self::to_be_signed`]. The Evidence has exactly
+    /// one signer, so there is nothing to choose: this is for the one that is pending.
     /// The signature is not verified, and the algorithm is not checked against the AK: both are
     /// recorded as given.
     ///
@@ -701,28 +722,21 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     /// RSA-PSS signature made with another is recorded as given, and then fails verification as
     /// `Malformed`.
     ///
-    /// `ak` must be the pending signer, compared by its SPKI (from the certificate for
-    /// [`Ak::Certificate`]); the rest of the `Ak` is not compared. `signature_algorithm_der` is the
-    /// DER `AlgorithmIdentifier` to record.
+    /// `signature_algorithm_der` is the DER `AlgorithmIdentifier` to record.
     ///
     /// # Errors
     /// - [`PkixEvidenceError::Signer`] if no signer is pending, or the signature is empty;
-    /// - [`Invalid::SignerKeyMismatch`] if `ak` is not the pending signer;
     /// - [`Invalid::InvalidEncoding`] if the algorithm identifier is not DER.
     ///
     /// On any error, `self` is unchanged.
     pub fn add_external_signature(
         &mut self,
-        ak: &Ak,
         signature_algorithm_der: &[u8],
         signature_value: &[u8],
     ) -> Result<(), PkixEvidenceError> {
-        let (Some(pending), Some(signer_info)) = (&self.pending, profile::only_signer_info(&self.signed_data)) else {
+        let (true, Some(signer_info)) = (self.pending, profile::only_signer_info(&self.signed_data)) else {
             return Err(no_pending_signer());
         };
-        if !ct::ct_eq_bytes(&pending.spki_der()?, &ak.spki_der()?) {
-            return Err(Invalid::SignerKeyMismatch.into());
-        }
         if signature_value.is_empty() {
             return Err(PkixEvidenceError::Signer("The external signature is empty.".to_string()));
         }
@@ -733,7 +747,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
 
         // Every check is done: `self` is changed only on success.
         self.signed_data.signer_infos = SetOf::from_vec(vec![signer_info]);
-        self.pending = None;
+        self.pending = false;
         #[cfg(debug_assertions)]
         self.debug_check_complete()?;
         Ok(())
@@ -743,7 +757,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     /// pending signer: [`Self::to_der`] encodes it and checks the result.
     #[cfg(debug_assertions)]
     fn debug_check_complete(&self) -> Result<(), PkixEvidenceError> {
-        if self.pending.is_none() {
+        if !self.pending {
             self.to_der()?;
         }
         Ok(())
@@ -777,9 +791,10 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
     /// `None` while the signer of built Evidence is pending: a pending `SignerInfo` is never
     /// returned, since it does not hold a signature yet.
     pub fn signer_info(&self) -> Option<&asn1::SignerInfo> {
-        match self.pending {
-            Some(_) => None,
-            None => profile::only_signer_info(&self.signed_data),
+        if self.pending {
+            None
+        } else {
+            profile::only_signer_info(&self.signed_data)
         }
     }
 
@@ -793,7 +808,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
     /// The assembled Evidence, as the `ContentInfo` that [`Self::to_der`] encodes. Fails with
     /// [`PkixEvidenceError::Incomplete`] while the signer is pending.
     pub fn evidence(&self) -> Result<asn1::ContentInfo, PkixEvidenceError> {
-        if self.pending.is_some() {
+        if self.pending {
             return Err(PkixEvidenceError::Incomplete(
                 "The signer is still waiting for its signature; see add_external_signature.".to_string(),
             ));
@@ -842,6 +857,29 @@ impl<'reg> PkixEvidence<'reg, Verified> {
             .collect()
     }
 
+    /// The element of the type with this canonical name or one of its configured alternate names,
+    /// if there is one, as [`PkixEvidenceBuilder::get_element_by_name`] gives it for a builder.
+    /// Uses this Evidence's list of known element types.
+    ///
+    /// For an element type that may repeat, this is the first one; [`Self::elements`] has all of
+    /// them. [`PkixEvidenceError::UnregisteredType`] if the name is not a known element type.
+    pub fn get_element_by_name(&self, name: impl AsRef<str>) -> Result<Option<Element<'reg>>, PkixEvidenceError> {
+        let name = name.as_ref();
+        match self.known_element_types.get_by_name(name) {
+            Some(element_config) => Ok(self.get_element_by_oid(&element_config.oid)),
+            None => Err(PkixEvidenceError::UnregisteredType(format!("element \"{name}\""))),
+        }
+    }
+
+    /// The element of the type with this OID, if there is one. See [`Self::get_element_by_name`].
+    pub fn get_element_by_oid(&self, oid: &ObjectIdentifier) -> Option<Element<'reg>> {
+        self.payload.reported_elements.iter().find(|reported| reported.element_type == *oid).map(|reported| Element {
+            oid: reported.element_type.clone(),
+            claims: reported.claims.clone(),
+            known_claim_types: self.known_claim_types,
+        })
+    }
+
     /// For display: the form that [`EvidenceFormat::to_json`](formats::EvidenceFormat::to_json)
     /// gives for unverified Evidence, with `"verified": true` and the
     /// [`PkixEvidenceVerificationReport`](super::PkixEvidenceVerificationReport) of the
@@ -861,7 +899,16 @@ impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
         ))
     }
 
-    /// For display:
+    /// For display and debugging only:
+    ///
+    /// # 🚨 Security Considerations 🚨
+    ///
+    /// **This JSON contains claims that have not been verified.** The signature has not been
+    /// checked and anyone could have made this Evidence, so nothing in it is to be believed.
+    /// `"verified": false` marks that, but only a person or a program that reads the marker will
+    /// notice. An application must not act on, store as trusted, or forward the claims, `signerInfo`
+    /// or `certificates` that this returns. Verify the Evidence with [`PkixEvidence::verify`] first
+    /// and take claims from the [`PkixEvidence<Verified>`] that it returns.
     ///
     /// ```json
     /// {
@@ -875,9 +922,7 @@ impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
     /// }
     /// ```
     ///
-    /// **`"verified": false` means that nothing here is to be believed**: the signature has not
-    /// been checked, and anyone could have made this Evidence. Use [`PkixEvidence::verify`] to get
-    /// claims to act on; verified Evidence has its own [`to_json`](PkixEvidence::to_json).
+    /// Verified Evidence has its own [`to_json`](PkixEvidence::to_json).
     ///
     /// `PkixEvidence` has the builder's structured form, except that an element or claim that the
     /// registries don't know is shown under its dotted OID, in an array, with the base64 of a claim
@@ -966,6 +1011,39 @@ impl<'reg> Element<'reg> {
 
     pub fn claims(&self) -> &[ReportedClaim] {
         &self.claims
+    }
+
+    /// Reads a claim by its canonical name or one of its configured alternate names, the way
+    /// [`PkixEvidenceBuilder::add_claim_by_name`] adds one.
+    ///
+    /// Uses this element's list of known claim types. `Ok(None)` if the element has no such claim.
+    /// For a claim type that may repeat, this is the first one; [`Self::claims`] has all of them.
+    ///
+    /// The value is as [`PkixEvidenceBuilder::add_claim_by_name`] takes it, except that the
+    /// `nonce` claim is [`ClaimValue::Bytes`], and an SPKI is [`ClaimValue::Bytes`] of its DER.
+    ///
+    /// # Errors
+    /// - [`PkixEvidenceError::UnregisteredType`] if the name is not a known claim type, or the
+    ///   claim is present and its type is not known, so its value cannot be decoded;
+    /// - [`Invalid::InvalidClaimValue`] if the value does not decode as its claim type's value.
+    pub fn get_claim_by_name(&self, name: impl AsRef<str>) -> Result<Option<ClaimValue>, PkixEvidenceError> {
+        let name = name.as_ref();
+        match self.known_claim_types.get_by_name(name) {
+            Some(claim_config) => self.get_claim_by_oid(&claim_config.oid),
+            None => Err(PkixEvidenceError::UnregisteredType(format!("claim \"{name}\""))),
+        }
+    }
+
+    /// Reads a claim of the type with this OID, the way [`PkixEvidenceBuilder::add_claim_by_oid`]
+    /// adds one. See [`Self::get_claim_by_name`].
+    pub fn get_claim_by_oid(&self, oid: &ObjectIdentifier) -> Result<Option<ClaimValue>, PkixEvidenceError> {
+        let Some(claim) = self.claims.iter().find(|claim| claim.claim_type == *oid) else {
+            return Ok(None);
+        };
+        match self.known_claim_types.get_by_oid(oid) {
+            Some(claim_config) => decode_claim_value(&claim_config.valuetype, &claim.value).map(Some),
+            None => Err(PkixEvidenceError::UnregisteredType(format!("claim {oid}"))),
+        }
     }
 
     /// Validate a claim against the owning PkixEvidenceBuilder's known claim configs and insert it.
@@ -1127,6 +1205,48 @@ fn encode_claim_any<T: rasn::Encode>(value: &T) -> Result<Any, PkixEvidenceError
     encode_any(value).map_err(|_| PkixEvidenceError::from(Invalid::InvalidClaimValue))
 }
 
+/// The inverse of [`encode_claim_value`]: the value of a DER-encoded claim.
+fn decode_claim_value(value_type: &ClaimValueType, value: &Any) -> Result<ClaimValue, PkixEvidenceError> {
+    let invalid = || PkixEvidenceError::from(Invalid::InvalidClaimValue);
+    let der = value.as_bytes();
+    Ok(match value_type {
+        ClaimValueType::Bytes => {
+            ClaimValue::Bytes(decode_der_exact::<OctetString>(der).map_err(|_| invalid())?.to_vec())
+        }
+        ClaimValueType::Utf8String => {
+            ClaimValue::String(decode_der_exact::<Utf8String>(der).map_err(|_| invalid())?.to_string())
+        }
+        ClaimValueType::Bool => ClaimValue::Bool(decode_der_exact::<bool>(der).map_err(|_| invalid())?),
+        ClaimValueType::Int => {
+            let integer = decode_der_exact::<Integer>(der).map_err(|_| invalid())?;
+            ClaimValue::Int(integer.to_string().parse::<i64>().map_err(|_| invalid())?)
+        }
+        ClaimValueType::Time => {
+            let time = decode_der_exact::<GeneralizedTime>(der).map_err(|_| invalid())?;
+            ClaimValue::Time(u64::try_from(time.timestamp()).map_err(|_| invalid())?)
+        }
+        ClaimValueType::Oid => {
+            ClaimValue::String(decode_der_exact::<ObjectIdentifier>(der).map_err(|_| invalid())?.to_string())
+        }
+        ClaimValueType::KeyPurposes => {
+            let purposes = decode_der_exact::<asn1::KeyPurposes>(der).map_err(|_| invalid())?;
+            // The draft's capability name where it defines one, otherwise the dotted OID.
+            ClaimValue::Array(
+                purposes
+                    .0
+                    .iter()
+                    .map(|oid| ClaimValue::String(oids::key_capability_name(oid).map_or_else(|| oid.to_string(), str::to_string)))
+                    .collect(),
+            )
+        }
+        ClaimValueType::SubjectPublicKeyInfo => {
+            decode_der_exact::<SubjectPublicKeyInfo>(der).map_err(|_| invalid())?;
+            ClaimValue::Bytes(der.to_vec())
+        }
+        ClaimValueType::Null => ClaimValue::Null,
+    })
+}
+
 fn encode_claim_value(value_type: &ClaimValueType, value: formats::ClaimValue) -> Result<Any, PkixEvidenceError> {
     use formats::ClaimValue;
 
@@ -1211,7 +1331,7 @@ mod lenient {
     use crate::formats::pkixevidence::known_claims::{KnownClaimTypes, BUILTIN_CLAIM_TYPES};
     use crate::formats::pkixevidence::known_elements::{KnownElementTypes, BUILTIN_ELEMENT_TYPES};
     use crate::formats::pkixevidence::parser::UnrecognizedItem;
-    use crate::formats::pkixevidence::PkixEvidenceError;
+    use crate::formats::pkixevidence::errors::PkixEvidenceError;
     use crate::formats::ParsingMode;
 
     use super::{PkixEvidence, Unverified, VerificationState};

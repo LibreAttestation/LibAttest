@@ -7,13 +7,12 @@
 #[allow(dead_code)]
 mod common;
 
-use attest::crypto::ak::{Ak, AkSigner};
+use attest::crypto::ak::AkSigner;
 use attest::crypto::key_resolver::{KeyIdResolver, PinnedKeyResolver, ResolvedKey};
 use attest::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
-use attest::formats::pkixevidence::{
-    oids, Attribute, CountersignatureReport, EkTrust, EvidenceValidationError as Invalid, PkixEvidenceError,
-    PkixEvidence, PkixEvidenceBuilder, PkixEvidenceVerificationReport, SignerIdentifier, Unverified,
-};
+use attest::formats::pkixevidence::asn1::{Attribute, SignerIdentifier};
+use attest::formats::pkixevidence::{oids, CountersignatureReport, EkTrust, PkixEvidence, PkixEvidenceBuilder, PkixEvidenceVerificationReport, Unverified};
+use attest::formats::pkixevidence::errors::{EvidenceValidationError as Invalid, PkixEvidenceError};
 use attest::verifier::verification_report::SignatureStatus;
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::crypto::CryptoError;
@@ -54,13 +53,11 @@ fn an_ak_with_no_known_digest_is_refused() {
 #[test]
 fn a_pending_signer_blocks_encoding_until_its_signature_is_attached() {
     let (key, certificate) = common::ecdsa_ak();
-    let (_, other_spki) = common::uncertified_ak();
-    let ak = Ak::Certificate { certificate: certificate.clone(), chain: Vec::new() };
     let mut builder = builder();
     builder.add_signer(AkSigner::from_certificate(certificate, Vec::new())).unwrap();
     let mut evidence = builder.sign().unwrap();
 
-    assert_eq!(evidence.pending_signers(), vec![ak.clone()]);
+    assert!(evidence.is_signature_pending());
     assert!(evidence.signer_info().is_none());
     assert_incomplete(evidence.to_der());
     assert_incomplete(evidence.to_pem());
@@ -75,22 +72,16 @@ fn a_pending_signer_blocks_encoding_until_its_signature_is_attached() {
     let algorithm = key.algorithm_identifier_der();
 
     // Bad attempts leave the object unchanged.
-    assert_signer_error(evidence.add_external_signature(&ak, &algorithm, &[]));
-    assert_invalid(evidence.add_external_signature(&ak, &[1, 2], &value), Invalid::InvalidEncoding);
-    assert_invalid(
-        evidence.add_external_signature(&Ak::Spki(other_spki), &algorithm, &value),
-        Invalid::SignerKeyMismatch,
-    );
-    assert_eq!(evidence.pending_signers(), vec![ak.clone()]);
+    assert_signer_error(evidence.add_external_signature(&algorithm, &[]));
+    assert_invalid(evidence.add_external_signature(&[1, 2], &value), Invalid::InvalidEncoding);
+    assert!(evidence.is_signature_pending());
     assert_eq!(evidence.to_be_signed().unwrap(), message);
 
-    // The signer may be named by its SPKI alone.
-    let by_spki = Ak::Spki(key.subject_public_key_info_der().unwrap());
-    evidence.add_external_signature(&by_spki, &algorithm, &value).unwrap();
-    assert!(evidence.pending_signers().is_empty());
+    evidence.add_external_signature(&algorithm, &value).unwrap();
+    assert!(!evidence.is_signature_pending());
     assert_eq!(evidence.signer_info().unwrap().signature.as_ref(), value);
     // A signer can be completed only once, and there is then nothing left to sign.
-    assert_signer_error(evidence.add_external_signature(&ak, &algorithm, &value));
+    assert_signer_error(evidence.add_external_signature(&algorithm, &value));
     assert_signer_error(evidence.to_be_signed());
     assert!(PkixEvidence::from_der(&evidence.to_der().unwrap(), None, None).is_ok());
 }
@@ -346,8 +337,8 @@ fn an_unsupported_signature_algorithm_is_unsupported_but_a_bad_signature_is_inva
         let mut builder = builder();
         builder.add_signer(AkSigner::from_certificate(certificate.clone(), vec![common::int_ca()])).unwrap();
         let mut evidence = builder.sign().unwrap();
-        let ak = evidence.pending_signers().remove(0);
-        evidence.add_external_signature(&ak, &algorithm, &[0x5a; 8]).unwrap();
+        
+        evidence.add_external_signature(&algorithm, &[0x5a; 8]).unwrap();
         let report = report_of(evidence, &[common::root_ca()], None);
         assert_eq!(report.signature.status, status);
         // The algorithm is named, or at least given by its OID.
@@ -369,8 +360,8 @@ fn an_ecdsa_hash_other_than_the_digest_algorithm_is_malformed() {
     let mut builder = builder();
     builder.add_signer(AkSigner::from_certificate(certificate, vec![common::int_ca()])).unwrap();
     let mut evidence = builder.sign().unwrap();
-    let ak = evidence.pending_signers().remove(0);
-    evidence.add_external_signature(&ak, &ECDSA_WITH_SHA384, &[0x5a; 8]).unwrap();
+    
+    evidence.add_external_signature(&ECDSA_WITH_SHA384, &[0x5a; 8]).unwrap();
     let report = report_of(evidence, &[common::root_ca()], None);
     assert_status(&report, SignatureStatus::Malformed, "is not the digestAlgorithm");
 }
@@ -398,8 +389,8 @@ fn an_rsa_pss_hash_other_than_the_digest_algorithm_is_malformed() {
          6086480165030402030500a203020140",
     )
     .unwrap();
-    let ak = evidence.pending_signers().remove(0);
-    evidence.add_external_signature(&ak, &algorithm, &signature).unwrap();
+    
+    evidence.add_external_signature(&algorithm, &signature).unwrap();
 
     let pinned = PinnedKeyResolver::new(&[common::public_key(&spki)]);
     let resolver = move |key_id: &[u8]| pinned.resolve(key_id);
@@ -505,11 +496,11 @@ fn without_ek_trust_countersignatures_are_listed_and_not_verified() {
         let [countersignature] = &report.countersignatures[..] else { panic!("{report:?}") };
         assert_eq!(countersignature.status, SignatureStatus::NotVerified);
         assert!(countersignature.status_msg.as_deref().unwrap().contains("No EK trust was given"));
-        assert!(matches!(countersignature.format_specific_details.sid, Some(SignerIdentifier::IssuerAndSerialNumber(_))));
-        assert_eq!(countersignature.format_specific_details.digest_algorithm.as_deref(), Some("2.16.840.1.101.3.4.2.1"));
-        assert!(countersignature.format_specific_details.algorithm.as_deref().unwrap().contains("1.2.840.10045.4.3.2"));
-        assert!(countersignature.format_specific_details.attrs.contains(&vendor_attribute()));
+        // Nothing in an unchecked countersignature is reported: only that it is there.
+        assert_eq!(countersignature.format_specific_details, None);
         assert_eq!((&countersignature.ek_identity, &countersignature.ek_spki), (&None, &None));
+        assert_eq!((&countersignature.ek_certificate, &countersignature.trust_anchor), (&None, &None));
+        assert!(!serde_json::to_string(countersignature).unwrap().contains("format_specific_details"));
     }
 }
 
@@ -523,7 +514,7 @@ fn an_ek_certificate_in_the_evidence_is_validated_to_an_ek_trust_anchor() {
     assert_eq!(report.trust_anchor.as_deref(), Some("CN=Test Root CA"));
     assert_eq!(report.ek_certificate.as_deref(), Some(common::countersigner().1.der()));
     assert_eq!(report.ek_spki, Some(countersigner_spki()));
-    assert!(report.format_specific_details.attrs.contains(&vendor_attribute()));
+    assert!(report.format_specific_details.as_ref().unwrap().attrs.contains(&vendor_attribute()));
 
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["status"], "ok");
@@ -694,11 +685,11 @@ fn countersign_names_the_countersigner_as_an_ak_is_named() {
     let sid_of = |cert: Option<&Certificate>, key_id: Option<&[u8]>| {
         let mut evidence = evidence.clone();
         evidence.countersign(&ek, cert, key_id, None, &[]).unwrap();
-        let ek_trust = EkTrust { ek_keys: &[], ek_certificates: &[], trust_anchors: &[] };
         let root = [common::root_ca(), common::int_ca()];
+        let ek_trust = EkTrust { ek_keys: &[], ek_certificates: &[], trust_anchors: &root };
         let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &root };
         let verified = evidence.verify(&trust, None, Some(&ek_trust), common::TIME).unwrap();
-        verified.report().countersignatures[0].format_specific_details.sid.clone().unwrap()
+        verified.report().countersignatures[0].format_specific_details.as_ref().unwrap().sid.clone().unwrap()
     };
     let key_id = |sid: SignerIdentifier| match sid {
         SignerIdentifier::SubjectKeyIdentifier(id) => id.to_vec(),

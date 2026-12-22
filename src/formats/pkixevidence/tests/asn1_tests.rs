@@ -104,7 +104,7 @@ fn in_profile_evidence_needs_no_opaque_slot_and_re_encodes_exactly() {
 
 #[test]
 fn trailing_data_and_non_canonical_lengths_are_rejected_in_every_mode() {
-    use crate::formats::pkixevidence::{EvidenceValidationError, PkixEvidenceError};
+    use crate::formats::pkixevidence::errors::{EvidenceValidationError, PkixEvidenceError};
     let der = signed_evidence(false);
     let mut trailing = der.clone();
     trailing.push(0);
@@ -124,7 +124,8 @@ fn trailing_data_and_non_canonical_lengths_are_rejected_in_every_mode() {
 
 #[test]
 fn unrecognized_items_are_shown_with_dotted_oids() {
-    use crate::formats::pkixevidence::{PkixEvidenceError, UnrecognizedItem};
+    use crate::formats::pkixevidence::{UnrecognizedItem};
+    use crate::formats::pkixevidence::errors::{PkixEvidenceError};
     let oid = |arcs: &[u32]| Oid::new(arcs).unwrap().to_owned();
     for (item, text, json) in [
         (
@@ -169,7 +170,7 @@ fn evidence_with_unknown_unsigned_attribute() -> (Vec<u8>, crate::formats::pkixe
 /// reports.
 #[test]
 fn strict_decoding_rejects_an_unrecognized_item_with_the_item() {
-    use crate::formats::pkixevidence::PkixEvidenceError;
+    use crate::formats::pkixevidence::errors::PkixEvidenceError;
     let (der, item) = evidence_with_unknown_unsigned_attribute();
     assert_eq!(PkixEvidence::from_der(&der, None, None).unwrap_err(), PkixEvidenceError::Unrecognized(item));
 }
@@ -179,7 +180,7 @@ fn strict_decoding_rejects_an_unrecognized_item_with_the_item() {
 #[cfg(feature = "allow_lenient_parsing")]
 #[test]
 fn lenient_decoding_reports_the_item_that_strict_decoding_rejects() {
-    use crate::formats::pkixevidence::PkixEvidenceError;
+    use crate::formats::pkixevidence::errors::PkixEvidenceError;
     use crate::formats::ParsingMode;
     let (der, item) = evidence_with_unknown_unsigned_attribute();
     assert_eq!(

@@ -27,7 +27,8 @@ use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::formats::pkixevidence::known_claims::KnownClaimTypes;
 use crate::formats::pkixevidence::known_elements::KnownElementTypes;
 use crate::formats::pkixevidence::parser::UnrecognizedItem;
-use crate::formats::pkixevidence::{asn1, oids, EvidenceValidationError as Invalid, PkixEvidenceError, PkixEvidence, Unverified};
+use crate::formats::pkixevidence::{asn1, oids, PkixEvidence, Unverified};
+use crate::formats::pkixevidence::errors::{EvidenceValidationError as Invalid, PkixEvidenceError};
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::ParsingMode;
 
@@ -64,7 +65,7 @@ pub(super) fn decode_and_validate_profile<'reg>(
         payload,
         payload_der,
         certificates,
-        pending: None,
+        pending: false,
         known_element_types,
         known_claim_types,
         #[cfg(feature = "allow_lenient_parsing")]

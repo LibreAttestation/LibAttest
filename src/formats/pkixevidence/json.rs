@@ -8,13 +8,8 @@
 //! }
 //! ```
 //!
-//! Only the built-in element types (`platform`, `transaction` and `key`) can be named in this form.
-//! Elements of a custom type are built through the API instead: a JSON parser could not tell an
-//! element from a claim whose value is itself nested, so the form keeps the element level fixed.
-//! Custom *claims* on the built-in elements work, given registries that know them.
-//! 
-//! TODO: I'm not actually sure that this is true; custom elements should work, as long as they are
-//! registered.
+//! This accepts both the built-in Element and Claim types as well as any custom types added to
+//! the [`PkixEvidenceBuilder`]'s registries before parsing from JSON.
 //!
 //! Binary claims are base64; time claims are integer Unix seconds or RFC 3339 strings; the
 //! `key_purpose` claim is a list of key capability names (such as `"sign"`) or dotted OIDs.
@@ -37,12 +32,41 @@ use crate::codecs::base64;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Utf8String};
 use crate::formats::{ClaimValue, FormatError};
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StructuredJson {
-    platform: Option<IndexMap<String, Value>>,
-    transaction: Option<IndexMap<String, Value>>,
-    key: Option<Vec<IndexMap<String, Value>>>,
+/// The top-level object of the structured form: element names with their values, in document
+/// order. A name that appears twice is an error, as it is for a struct.
+struct StructuredJson(Vec<(String, Value)>);
+
+impl<'de> Deserialize<'de> for StructuredJson {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = StructuredJson;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an object whose keys are element names")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut elements: Vec<(String, Value)> = Vec::new();
+                while let Some((name, value)) = map.next_entry::<String, Value>()? {
+                    if elements.iter().any(|(existing, _)| *existing == name) {
+                        return Err(serde::de::Error::custom(format!("duplicate element \"{name}\"")));
+                    }
+                    elements.push((name, value));
+                }
+                Ok(StructuredJson(elements))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+/// One element's claims: a JSON object.
+fn claims_object(element: &str, value: &Value) -> Result<IndexMap<String, Value>, FormatError> {
+    match value {
+        Value::Object(object) => Ok(object.iter().map(|(name, value)| (name.clone(), value.clone())).collect()),
+        _ => Err(FormatError::InvalidEncoding(format!("element \"{element}\" must be an object of claims"))),
+    }
 }
 
 fn to_claim_value(name: &str, value: &Value) -> Result<ClaimValue, FormatError> {
@@ -115,31 +139,29 @@ fn to_claims(
         .collect()
 }
 
-/// Parses structured PkixEvidence JSON and adds its elements to `evidence`, in the order
-/// platform, transaction, keys.
+/// Parses structured PkixEvidence JSON and adds its elements to `evidence`, in the order they
+/// appear.
 ///
 /// Elements can't exist outside the [`PkixEvidenceBuilder`] that defines their types, so rather
 /// than returning loose elements this fills the evidence you give it. Because the evidence is
-/// passed in, it can carry custom element and claim types.
+/// passed in, it can carry custom element and claim types: every key is looked up in its element
+/// registry. Each element is added with [`PkixEvidenceBuilder::add_element_with_claims`], so the
+/// builder, and nothing here, decides what the profile allows.
 ///
 /// On error, `evidence` may already contain the elements that were added before the failure.
 pub(crate) fn parse_structured(json: &str, evidence: &mut PkixEvidenceBuilder<'_, '_>) -> Result<(), FormatError> {
-    let parsed: StructuredJson =
+    let StructuredJson(elements) =
         serde_json::from_str(json).map_err(|error| FormatError::InvalidEncoding(error.to_string()))?;
 
-    let claim_types = evidence.known_claim_types();
-    let mut add = |name: &str, map: &IndexMap<String, Value>| -> Result<(), FormatError> {
-        evidence.add_element_with_claims(name, to_claims(map, claim_types)?)?;
-        Ok(())
-    };
-    if let Some(platform) = &parsed.platform {
-        add("platform", platform)?;
-    }
-    if let Some(transaction) = &parsed.transaction {
-        add("transaction", transaction)?;
-    }
-    for key in parsed.key.iter().flatten() {
-        add("key", key)?;
+    for (name, value) in &elements {
+        let claim_types = evidence.known_claim_types();
+        let claim_maps = match value {
+            Value::Array(items) => items.iter().map(|item| claims_object(name, item)).collect::<Result<Vec<_>, _>>()?,
+            value => vec![claims_object(name, value)?],
+        };
+        for claims in &claim_maps {
+            evidence.add_element_with_claims(name, to_claims(claims, claim_types)?)?;
+        }
     }
     Ok(())
 }

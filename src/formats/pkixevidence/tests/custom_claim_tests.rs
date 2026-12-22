@@ -306,17 +306,51 @@ fn a_custom_element_type_is_built_through_the_api() {
 }
 
 #[test]
-fn structured_json_names_only_the_built_in_element_types() {
+fn structured_json_reads_and_writes_a_registered_custom_element() {
     let (elements, claims) = from_scratch();
-    // By design: a JSON parser cannot tell an element from a claim whose value is itself nested, so
-    // the element level of the form is fixed. Rendering a custom element works (see above); reading
-    // one goes through the API.
-    let result =
-        PkixEvidenceBuilder::from_json_with_types(r#"{ "device": { "serial": "A1" } }"#, Some(&elements), Some(&claims));
-    match result {
-        Err(FormatError::InvalidEncoding(message)) => assert!(message.contains("unknown field `device`"), "{message}"),
-        other => panic!("expected an unknown-field error, got {:?}", other.map(|_| ())),
-    }
+    let json = r#"{ "device": { "serial": "A1", "battery": 90 } }"#;
+    let builder = PkixEvidenceBuilder::from_json_with_types(json, Some(&elements), Some(&claims)).unwrap();
+    assert_eq!(builder.elements().len(), 1);
+    assert_eq!(*builder.elements()[0].oid(), device());
+    assert_eq!(builder.elements()[0].get_claim_by_name("serial").unwrap(), Some(s("A1")));
+
+    // What is rendered reads back the same.
+    let rendered = builder.to_json().unwrap();
+    let again = PkixEvidenceBuilder::from_json_with_types(&rendered, Some(&elements), Some(&claims)).unwrap();
+    assert_eq!(json_value(&again.to_json().unwrap()), json_value(&json));
+}
+
+#[test]
+fn structured_json_takes_elements_in_document_order_and_leaves_the_rules_to_the_builder() {
+    let mut elements = KnownElementTypes::builtin();
+    elements.add(ElementConfig::new("device", device(), true)).unwrap();
+    let mut claims = KnownClaimTypes::builtin();
+    claims.add(ClaimConfig::new("serial", device_claim(1), device(), ClaimValueType::Utf8String, false)).unwrap();
+    let parse = |json: &str| PkixEvidenceBuilder::from_json_with_types(json, Some(&elements), Some(&claims));
+    let message = |json: &str| match parse(json) {
+        Err(FormatError::InvalidEncoding(message)) => message,
+        other => panic!("expected an InvalidEncoding error, got {:?}", other.map(|_| ())),
+    };
+
+    // Elements are added in the order they appear.
+    let builder = parse(r#"{ "key": [ { "key_identifier": "k1" } ], "platform": { "vendor": "Acme" } }"#).unwrap();
+    let order: Vec<_> = builder.elements().iter().map(|element| element.oid().clone()).collect();
+    assert_eq!(order, [oids::ID_EVIDENCE_ELEMENT_KEY.clone(), oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone()]);
+
+    // An element is an object or an array of objects, whatever its type. The builder decides what
+    // may repeat, and that is not a rule of the JSON form.
+    assert_eq!(parse(r#"{ "device": [ { "serial": "A" }, { "serial": "B" } ] }"#).unwrap().elements().len(), 2);
+    assert_eq!(parse(r#"{ "device": { "serial": "A" } }"#).unwrap().elements().len(), 1);
+    assert_eq!(parse(r#"{ "platform": [ { "vendor": "Acme" } ] }"#).unwrap().elements().len(), 1);
+    let twice = r#"{ "platform": [ { "vendor": "A" }, { "vendor": "B" } ] }"#;
+    assert!(matches!(
+        parse(twice),
+        Err(FormatError::PkixEvidenceError(PkixEvidenceError::InvalidEvidence(Invalid::DuplicateElement)))
+    ));
+    assert!(message(r#"{ "platform": "Acme" }"#).contains("must be an object"));
+    // An unknown element name, and a name that appears twice.
+    assert!(matches!(parse(r#"{ "gadget": { "serial": "A" } }"#), Err(FormatError::PkixEvidenceError(_))));
+    assert!(message(r#"{ "platform": { "vendor": "A" }, "platform": { "vendor": "B" } }"#).contains("duplicate element"));
 }
 
 #[test]

@@ -9,8 +9,9 @@ use crate::crypto::key_resolver::{KeyIdResolver, PinnedKeyResolver, ResolvedKey}
 use crate::crypto::x509::{parse_certificates, Certificate, TrustedKeysAndCerts};
 use crate::crypto::{digest, DigestAlgorithm, PublicKey, Signer, SigningAlg, SigningKey};
 use crate::formats::pkixevidence::{
-    asn1, oids, PkixEvidence, PkixEvidenceBuilder, SignatureReport, SignatureStatus, Unverified,
+    asn1, oids, PkixEvidence, PkixEvidenceBuilder, PkixEvidenceVerificationReport, Unverified,
 };
+use crate::verifier::verification_report::{SignatureReport, SignatureStatus};
 
 /// A verification time (2036) within the validity of the fixture certificates.
 const TIME: u64 = 2_100_000_000;
@@ -82,13 +83,20 @@ fn evidence(certificates: &[Certificate], edit: impl FnOnce(&mut asn1::SignerInf
     evidence
 }
 
-fn report_with(evidence: PkixEvidence<'static, Unverified>, resolver: Option<&KeyIdResolver>) -> SignatureReport {
+fn full_report_with(
+    evidence: PkixEvidence<'static, Unverified>,
+    resolver: Option<&KeyIdResolver>,
+) -> PkixEvidenceVerificationReport {
     let root = [certificate(include_bytes!("fixtures/root.crt"))];
     let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &root };
     match evidence.verify(&trust, resolver, None, TIME) {
-        Ok(verified) => verified.report().signature.clone(),
-        Err(failed) => failed.report.signature,
+        Ok(verified) => verified.report().clone(),
+        Err(failed) => failed.report,
     }
+}
+
+fn report_with(evidence: PkixEvidence<'static, Unverified>, resolver: Option<&KeyIdResolver>) -> SignatureReport {
+    full_report_with(evidence, resolver).signature
 }
 
 fn assert_status(evidence: PkixEvidence<'static, Unverified>, status: SignatureStatus, message: &str) {
@@ -240,10 +248,11 @@ fn another_producers_signing_certificate_v2_is_accepted_and_reported() {
     let ids = vec![id, cert_id(&intermediate())];
 
     let certificates = [ak(), intermediate()];
-    let report = report_with(evidence(&certificates, |info| set_signing_certificate(info, Some(ids), Some(raw))), None);
-    assert_eq!(report.status, SignatureStatus::Ok, "{report:?}");
-    assert_eq!(report.scv2_policies, Some(vec![0x30, 0x00]));
-    assert_eq!(report.scv2_issuer_serials, vec![(0, vec![0x30, 0x00])]);
+    let report =
+        full_report_with(evidence(&certificates, |info| set_signing_certificate(info, Some(ids), Some(raw))), None);
+    assert_eq!(report.signature.status, SignatureStatus::Ok, "{report:?}");
+    assert_eq!(report.details.scv2_policies, Some(vec![0x30, 0x00]));
+    assert_eq!(report.details.scv2_issuer_serials, vec![(0, vec![0x30, 0x00])]);
 }
 
 #[test]

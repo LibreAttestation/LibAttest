@@ -347,7 +347,8 @@ fn a_claim_for_an_unregistered_element_type_fails_only_when_used() {
 #[test]
 fn evidence_with_custom_claims_verifies_without_their_registries() {
     use attest::crypto::x509::TrustedKeysAndCerts;
-    use attest::formats::pkixevidence::{PkixEvidence, SignatureStatus};
+    use attest::formats::pkixevidence::PkixEvidence;
+    use attest::verifier::verification_report::SignatureStatus;
     use attest::formats::ParsingMode;
     use attest::verifier::pinned_key;
 

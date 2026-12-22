@@ -16,6 +16,6 @@ fn a_pinned_key_must_be_a_bare_key() {
 fn repeated_certificates_are_added_once() {
     let parse = |pem| parse_certificates(pem).unwrap();
     let mut list = parse(CERTIFICATE);
-    add_distinct(&mut list, [parse(INTERMEDIATE), parse(CERTIFICATE), parse(INTERMEDIATE)].concat());
+    add_distinct_certificate(&mut list, [parse(INTERMEDIATE), parse(CERTIFICATE), parse(INTERMEDIATE)].concat());
     assert_eq!(list.len(), 2);
 }

@@ -12,8 +12,9 @@ use attest::crypto::key_resolver::{KeyIdResolver, PinnedKeyResolver, ResolvedKey
 use attest::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
 use attest::formats::pkixevidence::{
     oids, Attribute, CountersignatureReport, EkTrust, EvidenceValidationError as Invalid, PkixEvidenceError,
-    PkixEvidence, PkixEvidenceBuilder, SignatureStatus, SignerIdentifier, Unverified, VerificationReport,
+    PkixEvidence, PkixEvidenceBuilder, PkixEvidenceVerificationReport, SignerIdentifier, Unverified,
 };
+use attest::verifier::verification_report::SignatureStatus;
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::crypto::CryptoError;
 use attest::{Signer, SigningAlg, SigningKey};
@@ -150,7 +151,7 @@ fn report_of(
     evidence: PkixEvidence<'static, Unverified>,
     trust_anchors: &[Certificate],
     resolver: Option<&KeyIdResolver>,
-) -> VerificationReport {
+) -> PkixEvidenceVerificationReport {
     let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors };
     match evidence.verify(&trust, resolver, None, common::TIME) {
         Ok(verified) => verified.report().clone(),
@@ -158,7 +159,7 @@ fn report_of(
     }
 }
 
-fn assert_status(report: &VerificationReport, status: SignatureStatus, message: &str) {
+fn assert_status(report: &PkixEvidenceVerificationReport, status: SignatureStatus, message: &str) {
     assert_eq!(report.signature.status, status, "{report:?}");
     let actual = report.signature.status_msg.as_deref().unwrap_or_default();
     assert!(actual.contains(message), "{report:?}");
@@ -284,7 +285,7 @@ fn an_uncertified_signer_needs_a_resolver_that_knows_it() {
 }
 
 /// The report of verifying `evidence` with only these pinned AK keys: no trust anchor and no resolver.
-fn report_with_pinned_key(evidence: PkixEvidence<'static, Unverified>, spki_der: &[u8]) -> VerificationReport {
+fn report_with_pinned_key(evidence: PkixEvidence<'static, Unverified>, spki_der: &[u8]) -> PkixEvidenceVerificationReport {
     let keys = [SubjectPublicKey { spki_der: spki_der.to_vec(), public_key: common::public_key(spki_der) }];
     let trust = TrustedKeysAndCerts { ak_keys: &keys, ak_certificates: &[], trust_anchors: &[] };
     match evidence.verify(&trust, None, None, common::TIME) {
@@ -327,7 +328,7 @@ fn a_pending_signer_is_reported_as_pending() {
     let mut builder = builder();
     builder.add_signer(AkSigner::from_certificate(certificate, Vec::new())).unwrap();
     let report = report_of(builder.sign().unwrap(), &[common::root_ca()], None);
-    assert_eq!(report.signature.status, SignatureStatus::Pending);
+    assert_eq!(report.signature.status, SignatureStatus::NoSignature);
 }
 
 #[test]
@@ -456,7 +457,7 @@ fn countersigned() -> PkixEvidence<'static, Unverified> {
 fn verify_with_ek_trust(
     evidence: PkixEvidence<'static, Unverified>,
     ek_trust: Option<&EkTrust<'_>>,
-) -> VerificationReport {
+) -> PkixEvidenceVerificationReport {
     let root = [common::root_ca()];
     let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &root };
     match evidence.verify(&trust, None, ek_trust, common::TIME) {
@@ -598,7 +599,7 @@ fn a_bad_or_untrusted_countersignature_is_reported_and_the_evidence_still_passes
     let mut evidence = certified_evidence(vec![common::int_ca()]);
     evidence.countersign(&BadSigner(ek), Some(&certificate), None, None, &[]).unwrap();
     let report = countersignature_of(evidence, &[], &[], &[common::root_ca()]);
-    assert_countersignature(&report, SignatureStatus::InvalidSignature, "Signature failed to validate");
+    assert_countersignature(&report, SignatureStatus::InvalidSignature, "Signature failed to verify");
 
     // An EK trust anchor that the EK certificate doesn't chain to.
     let other_anchor = common::certificate(include_str!("fixtures/ak-ecdsa-selfsigned.crt"));
@@ -776,7 +777,7 @@ fn a_bad_countersignature_whose_sid_names_a_pinned_ek_is_an_invalid_signature() 
         evidence.countersign(&BadSigner(common::countersigner().0), None, Some(key_id), None, &[]).unwrap();
         countersignature_of(evidence, &[countersigner_spki()], &[], &[])
     };
-    assert_countersignature(&bad(&COUNTERSIGNER_KEY_ID), SignatureStatus::InvalidSignature, "failed to validate");
+    assert_countersignature(&bad(&COUNTERSIGNER_KEY_ID), SignatureStatus::InvalidSignature, "failed to verify");
     // A key ID that says nothing about the key.
     assert_countersignature(&bad(b"kid"), SignatureStatus::ValidButUntrusted, "no pinned EK key");
 }

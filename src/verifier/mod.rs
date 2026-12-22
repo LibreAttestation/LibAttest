@@ -1,8 +1,8 @@
 //! # Verifier
 //!
 //! The `verifier` module provides building blocks for building a Verifier according to the following general architecture diagram.
-//! Specifically, it contains APIs for parsing Evidence in a standardized format, evaluating it against a given Appraisal Policy, and producing an Attestation Result.
-//! The Appraisal Policy can include a range of different types of information, including the cryptographic Trust Anchors to use for evaluating the signatures on Evidence, as well as Reference Values against which to evaluate the claims.
+//! Specifically, it contains APIs for parsing Evidence in a standardized format, appraising it against a given Appraisal Policy, and producing an Attestation Result.
+//! The Appraisal Policy can include a range of different types of information, including the cryptographic Trust Anchors to use for verifying the signatures on Evidence, as well as Reference Values against which to appraise the claims.
 //!
 //!
 //! ~~~text
@@ -47,23 +47,23 @@
 //! [`verify`] verifies decoded Evidence of any format, as from [`decode_as`](crate::formats::decode_as). A Verifier
 //! that knows the format can instead call the format's own type directly for more control over the verification.
 //! Verification checks signatures, signer identity, AK certificate key usage and EKU, and certification paths.
-//! It does not evaluate nonces or appraise claims, and does not check revocation (CRL or OCSP). [`pinned_key`]
-//! and [`add_distinct`] help build the trust that verification takes.
+//! It does not appraise claims (including nonces), and does not check revocation (CRL or OCSP). [`pinned_key`]
+//! and [`add_distinct_certificate`] help build the trust that verification takes.
+
 
 use bouncycastle_utils::ct;
-
+pub use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
 use crate::crypto::x509::{public_key_spki_der, Certificate, SubjectPublicKey, TrustedKeysAndCerts};
 use crate::crypto::{CryptoError, PublicKey};
-pub use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
-#[cfg(feature = "allow_lenient_parsing")]
-pub use crate::formats::ParsingMode;
-use crate::formats::pkixevidence::{EkTrust, PkixEvidence, VerificationReport, Verified};
+use crate::formats::pkixevidence::{EkTrust, PkixEvidence, PkixEvidenceVerificationReport, Verified};
 use crate::formats::{EvidenceData, FormatError};
+
+pub mod verification_report;
 
 /// What [`verify`] found, by format.
 pub enum Outcome<'a> {
     /// The verified Evidence, which holds its report, or the report of the failed attempt.
-    PkixEvidence(Result<PkixEvidence<'a, Verified>, VerificationReport>),
+    PkixEvidence(Result<PkixEvidence<'a, Verified>, PkixEvidenceVerificationReport>),
 }
 
 impl Outcome<'_> {
@@ -115,9 +115,9 @@ pub fn pinned_key(key: &[u8]) -> Result<SubjectPublicKey, CryptoError> {
     Ok(SubjectPublicKey { spki_der, public_key })
 }
 
-/// Adds those of `certificates` that are not in `list` yet. Verification tries a limited number of certificates for a
-/// key ID, so a list given to it should not repeat them.
-pub fn add_distinct(list: &mut Vec<Certificate>, certificates: Vec<Certificate>) {
+/// Adds those of `certificates` that are not in `list` yet. Verification tries a limited number of
+/// certificates for a key ID, so a list given to it should not repeat them.
+pub fn add_distinct_certificate(list: &mut Vec<Certificate>, certificates: Vec<Certificate>) {
     for certificate in certificates {
         // Compared against every certificate, rather than stopping at the first match.
         if !list.iter().fold(false, |found, existing| found | ct::ct_eq_bytes(existing.der(), certificate.der())) {

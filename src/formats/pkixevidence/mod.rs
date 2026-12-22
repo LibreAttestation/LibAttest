@@ -111,7 +111,7 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //!
 //! Decoded Evidence has no claim accessors. [`PkixEvidence::verify`] consumes it and returns a
 //! `PkixEvidence<'reg, Verified>`, which gives the claims; on failure it returns the Evidence with a
-//! [`VerificationReport`] that says why. The caller supplies trust as
+//! [`PkixEvidenceVerificationReport`] that says why. The caller supplies trust as
 //! [`TrustedKeysAndCerts`](crate::crypto::x509::TrustedKeysAndCerts): trust anchors for a certified AK, AK
 //! certificates that the Verifier has out of band, and pinned AK keys, which need no path. An AK identified only by
 //! a key ID may also be found with a [`KeyIdResolver`](crate::crypto::key_resolver::KeyIdResolver).
@@ -158,7 +158,8 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //! use attest::crypto::ak::AkSigner;
 //! use attest::crypto::x509::{SubjectPublicKey, TrustedKeysAndCerts};
 //! use attest::crypto::PublicKey;
-//! use attest::formats::pkixevidence::{EkTrust, PkixEvidence, PkixEvidenceBuilder, SignatureStatus};
+//! use attest::formats::pkixevidence::{EkTrust, PkixEvidence, PkixEvidenceBuilder};
+//! use attest::verifier::verification_report::SignatureStatus;
 //! use attest::{Signer, SigningAlg, SigningKey};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let ak = SigningKey::generate(SigningAlg::Ecdsa(256))?;
@@ -199,7 +200,7 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //!   not take them from either.
 //! - **A countersignature never affects the verification result.** LibAttest checks it cryptographically and
 //!   reports it. Which countersignatures are required, which Endorsers are acceptable and what an Endorsement's
-//!   attributes mean is the caller's policy, to be applied to [`VerificationReport`]. Removing a countersignature
+//!   attributes mean is the caller's policy, to be applied to [`PkixEvidenceVerificationReport`]. Removing a countersignature
 //!   can't be detected, since `unsignedAttrs` are not signed, so failing on a bad one would protect nothing that
 //!   stripping it wouldn't get past.
 //! - **A countersignature covers the AK's signature value,** and through it the `eContent` and the AK's
@@ -260,7 +261,7 @@ mod signed_attrs;
 mod countersign;
 pub use countersign::{CountersignatureReport, EkTrust};
 mod verify;
-pub use verify::{SignatureReport, SignatureStatus, VerificationReport};
+pub use verify::{PkixEvidenceVerificationReport, PkixVerificationReportDetails};
 pub use verify::{Unverified, VerificationFailed, VerificationState, Verified};
 
 use asn1::*;

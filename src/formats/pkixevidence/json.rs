@@ -29,7 +29,8 @@ use super::asn1::{self, ReportedClaim};
 use super::known_claims::KnownClaimTypes;
 use super::known_elements::KnownElementTypes;
 use super::pkix_evidence::{ClaimValueType, PkixEvidence, PkixEvidenceBuilder};
-use super::{oids, profile, PkixEvidenceError, VerificationReport, VerificationState};
+use super::{oids, profile, PkixEvidenceError, VerificationState};
+use super::PkixEvidenceVerificationReport;
 use crate::codecs::base64;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Utf8String};
 use crate::formats::{ClaimValue, FormatError};
@@ -269,7 +270,7 @@ fn push(object: &mut serde_json::Map<String, Value>, name: String, value: Value)
 /// Fails while the signer is pending.
 pub(super) fn render_signed<S: VerificationState>(
     evidence: &PkixEvidence<'_, S>,
-    report: Option<&VerificationReport>,
+    report: Option<&PkixEvidenceVerificationReport>,
 ) -> Result<String, FormatError> {
     let Some(signer_info) = evidence.signer_info() else {
         return Err(PkixEvidenceError::Incomplete(

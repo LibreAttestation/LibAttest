@@ -86,7 +86,7 @@ impl PkixEvidence {
         }
     }
 
-    /// Perform a structural validation of the PkixEvidence (not a cryptographic signature validation).
+    /// Perform a structural validation of the PkixEvidence (not a cryptographic signature verification).
     pub fn validate(&self) -> Result<(), EvidenceValidationError> {
         use EvidenceValidationError as Error;
 

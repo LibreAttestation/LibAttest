@@ -1,5 +1,9 @@
 This file documents the repository's conventions: for the library, and for the CLI.
 
+# Terminology
+
+Use the terms defined in the "Terminology" section of `src/lib.rs` (RFC 9334 terms, and the library's definitions of appraise, validate and verify) in code, documentation, error messages and CLI output. For example, a signature is verified, never validated, and a structure is validated, never verified.
+
 # Documentation
 
 Library documentation lives in the code, never in a separate `readme.md` per module, so that it can't silently go stale:

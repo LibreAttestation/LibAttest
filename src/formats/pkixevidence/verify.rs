@@ -14,13 +14,10 @@ use crate::crypto::path::{validate_path, PathValidationOptions};
 use crate::crypto::x509::{Certificate as CryptoCertificate, TrustedKeysAndCerts};
 use crate::crypto::{digest, signature_algorithm_name, CryptoError, DigestAlgorithm, PublicKey};
 use crate::crypto::signature_hash_algorithm;
+use crate::verifier::verification_report::{SignatureReport, SignatureStatus, VerificationReport};
 use crate::formats::pkixevidence::{
-    asn1, oids, profile, signed_attrs, validate_ak_certificate, CountersignatureReport, EkTrust, PkixEvidence,
+    asn1, oids, profile, signed_attrs, validate_ak_certificate, EkTrust, PkixEvidence,
 };
-#[cfg(feature = "allow_lenient_parsing")]
-use crate::formats::pkixevidence::UnrecognizedItem;
-#[cfg(feature = "allow_lenient_parsing")]
-use crate::formats::ParsingMode;
 
 /// The most included certificates that may match a `sid`. `SignedData.certificates` is not signed, so anyone can
 /// append certificates to it, and each candidate costs a signature verification and a path validation.
@@ -33,6 +30,20 @@ mod sealed {
 /// Whether a [`PkixEvidence`] has been verified: [`Unverified`] or [`Verified`]. No other crate can add a state.
 pub trait VerificationState: sealed::Sealed {}
 
+/// What only the verification of PKIX Evidence reports, as the `details` of its [`VerificationReport`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PkixVerificationReportDetails {
+    /// The DER of `SigningCertificateV2.policies`, if another producer sent it. It is reported, not checked, and
+    /// authenticated only when the signature's `status` is `Ok`.
+    pub scv2_policies: Option<Vec<u8>>,
+    /// The DER of each `ESSCertIDv2.issuerSerial` that another producer sent, with the index of its entry in
+    /// SCv2's `certs`. Reported, not checked, and authenticated only when the signature's `status` is `Ok`.
+    pub scv2_issuer_serials: Vec<(usize, Vec<u8>)>,
+}
+
+/// The [`VerificationReport`] of PKIX Evidence.
+pub type PkixEvidenceVerificationReport = VerificationReport<PkixVerificationReportDetails>;
+
 /// The state of Evidence that has not been verified: it was decoded or built. It has no claim accessors.
 #[derive(Debug, Clone)]
 pub struct Unverified;
@@ -41,7 +52,7 @@ pub struct Unverified;
 /// `verify` can make one.
 #[derive(Debug, Clone)]
 pub struct Verified {
-    report: VerificationReport,
+    report: PkixEvidenceVerificationReport,
 }
 
 impl sealed::Sealed for Unverified {}
@@ -49,79 +60,11 @@ impl VerificationState for Unverified {}
 impl sealed::Sealed for Verified {}
 impl VerificationState for Verified {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SignatureStatus {
-    /// The success state. All other states represent an error.
-    Ok,
-    /// The Evidence or the signer's key or certificate is unusable, so the signature could not be
-    /// checked properly. Points to a producer bug or corrupted transport.
-    Malformed,
-    /// The signature was checked and is wrong for this content under the signer's key, or the signed
-    /// `message-digest` is not that of the content. Points to tampering or a substituted key: unlike `Malformed`,
-    /// a security event.
-    InvalidSignature,
-    /// The signature could not be checked because this library does not support its algorithm, its digest
-    /// algorithm, or the algorithm of the AK's key. This says nothing about whether the signature is good.
-    Unsupported,
-    /// No trusted key is known for the signer, or its certificate does not chain to a provided trust anchor. The
-    /// remedy is to add trust.
-    ValidButUntrusted,
-    /// The signer's external signature has not been attached yet, so there is nothing to check.
-    Pending,
-}
-
-/// The outcome for the signer of the Evidence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SignatureReport {
-    /// The subject DN of the AK certificate. `None` for an uncertified AK, for an AK trusted because its key is in
-    /// `ak_keys`, or if no certificate was established.
-    pub signer: Option<String>,
-    /// The subject DN of the trust anchor that the AK certificate chains to. `None` for a key or certificate from
-    /// the key ID resolver, and for a key in `ak_keys`.
-    pub trust_anchor: Option<String>,
-    /// The name and OID of the `SignerInfo`'s signature algorithm.
-    pub algorithm: Option<String>,
-    pub status: SignatureStatus,
-    pub status_msg: Option<String>,
-    /// The DER of `SigningCertificateV2.policies`, if another producer sent it. It is reported, not checked, and
-    /// authenticated only when `status` is `Ok`.
-    pub scv2_policies: Option<Vec<u8>>,
-    /// The DER of each `ESSCertIDv2.issuerSerial` that another producer sent, with the index of its entry in
-    /// SCv2's `certs`. Reported, not checked, and authenticated only when `status` is `Ok`.
-    pub scv2_issuer_serials: Vec<(usize, Vec<u8>)>,
-}
-
-/// What one call of [`PkixEvidence::verify`] found.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct VerificationReport {
-    /// The verification time, in seconds since the Unix epoch.
-    pub verification_time: u64,
-    /// The report on the one `SignerInfo`.
-    pub signature: SignatureReport,
-    /// Every countersignature on the `SignerInfo`, in order of appearance. They never affect whether the Evidence
-    /// passes: see [`CountersignatureReport`].
-    pub countersignatures: Vec<CountersignatureReport>,
-
-    /// The mode the Evidence was decoded with.
-    ///
-    /// Only available with the `allow_lenient_parsing` feature. Without it every report is Strict.
-    #[cfg(feature = "allow_lenient_parsing")]
-    pub parsing_mode: ParsingMode,
-
-    /// What decoding accepted although it was not recognized; see `PkixEvidence::unrecognized`. It does not stop
-    /// verification: whether to accept Evidence that has such items is the caller's policy.
-    ///
-    /// Only available with the `allow_lenient_parsing` feature.
-    #[cfg(feature = "allow_lenient_parsing")]
-    pub ignored: Vec<UnrecognizedItem>,
-}
-
 /// A failed [`PkixEvidence::verify`]: the Evidence, in the state it was in, and the failed attempt's report.
 #[derive(Debug, Clone)]
 pub struct VerificationFailed<'reg, S: VerificationState> {
     pub evidence: PkixEvidence<'reg, S>,
-    pub report: VerificationReport,
+    pub report: PkixEvidenceVerificationReport,
 }
 
 /// What the checks on the signer concluded.
@@ -200,14 +143,16 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         ek_trust: Option<&EkTrust<'_>>,
         time: u64,
     ) -> Result<PkixEvidence<'reg, Verified>, VerificationFailed<'reg, S>> {
+        let (signature, details) = self.signature_report(trust, resolver, time);
         let report = VerificationReport {
             verification_time: time,
-            signature: self.signature_report(trust, resolver, time),
+            signature,
             countersignatures: self.countersignature_reports(ek_trust, time),
             #[cfg(feature = "allow_lenient_parsing")]
             parsing_mode: self.parsing_mode,
             #[cfg(feature = "allow_lenient_parsing")]
             ignored: self.unrecognized.clone(),
+            details,
         };
         if report.signature.status == SignatureStatus::Ok {
             Ok(self.with_state(Verified { report }))
@@ -238,25 +183,24 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         trust: &TrustedKeysAndCerts<'_>,
         resolver: Option<&KeyIdResolver>,
         time: u64,
-    ) -> SignatureReport {
+    ) -> (SignatureReport, PkixVerificationReportDetails) {
+        let mut details = PkixVerificationReportDetails { scv2_policies: None, scv2_issuer_serials: Vec::new() };
         let mut report = SignatureReport {
             signer: None,
             trust_anchor: None,
             algorithm: None,
-            status: SignatureStatus::Pending,
+            status: SignatureStatus::NoSignature,
             status_msg: Some("The signer's signature is not attached yet".to_string()),
-            scv2_policies: None,
-            scv2_issuer_serials: Vec::new(),
         };
         let Some(signer_info) = self.signer_info() else {
-            return report;
+            return (report, details);
         };
         report.algorithm = Some(algorithm_name(signer_info));
 
         let outcome = signing_certificate_v2(signer_info).and_then(|signing_certificate| {
             if let Some(signing_certificate) = &signing_certificate {
-                report.scv2_policies = scv2_policies(signing_certificate);
-                report.scv2_issuer_serials = scv2_issuer_serials(signing_certificate);
+                details.scv2_policies = scv2_policies(signing_certificate);
+                details.scv2_issuer_serials = scv2_issuer_serials(signing_certificate);
             }
             self.check_signer(signer_info, signing_certificate.as_ref(), trust, resolver, time)
         });
@@ -265,7 +209,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         report.status_msg = outcome.status_msg;
         report.signer = outcome.signer;
         report.trust_anchor = outcome.trust_anchor;
-        report
+        (report, details)
     }
 
     /// Steps 1 to 5 of [`Self::verify`].
@@ -283,7 +227,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         if matching.is_empty() {
             if let asn1::SignerIdentifier::SubjectKeyIdentifier(key_id) = &signer_info.sid {
                 if let Some(resolved) = resolver.and_then(|resolve| resolve(key_id)) {
-                    let message = "Valid against AK resolved from key ID";
+                    let message = "Verified against AK resolved from key ID";
                     return check_uncarried_signer(signer_info, signing_certificate, resolved, message);
                 }
             }
@@ -375,7 +319,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             check_ak_certificate(certificate)?;
             return Ok(Outcome {
                 status: SignatureStatus::Ok,
-                status_msg: Some("Valid against explicitly-trusted AK".to_string()),
+                status_msg: Some("Verified against explicitly-trusted AK".to_string()),
                 signer: None,
                 trust_anchor: None,
             });
@@ -414,7 +358,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
 impl<'reg> PkixEvidence<'reg, Verified> {
     /// The report of the verification: which AK signed, how it was trusted and at what time. "Verified" holds for
     /// that trust at that time.
-    pub fn report(&self) -> &VerificationReport {
+    pub fn report(&self) -> &PkixEvidenceVerificationReport {
         &self.state.report
     }
 
@@ -489,7 +433,7 @@ fn check_pinned_key_id(
     }
     match pinned {
         Some(resolved) => {
-            let message = "Valid against explicitly-trusted AK";
+            let message = "Verified against explicitly-trusted AK";
             check_uncarried_signer(signer_info, signing_certificate, resolved, message)
         }
         None if !has_resolver && trust.ak_keys.is_empty() => {
@@ -639,7 +583,7 @@ pub(super) fn check_signature_over(
                 format!("Signature algorithm {} is not supported", algorithm_name(signer_info)),
             )
         } else {
-            Outcome::failed(SignatureStatus::InvalidSignature, "Signature failed to validate")
+            Outcome::failed(SignatureStatus::InvalidSignature, "Signature failed to verify")
         }
     })
 }

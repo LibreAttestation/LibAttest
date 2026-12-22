@@ -8,8 +8,9 @@ use attest::codecs;
 use attest::crypto::x509::{Certificate, SubjectPublicKey, TrustedKeysAndCerts};
 use attest::formats::format_sniffer::decode_with_sniffer;
 use attest::formats::pkixevidence::{
-    Attribute, CountersignatureReport, EkTrust, PkixEvidence, SignatureStatus, SignerIdentifier, Unverified,
+    Attribute, CountersignatureReport, EkTrust, PkixEvidence, SignerIdentifier, Unverified,
 };
+use attest::verifier::verification_report::SignatureStatus;
 use attest::formats::{decode_as_with, EvidenceData, EvidenceFormat, FormatError, ParsingMode, SupportedFormat};
 use attest::verifier::{self, Outcome};
 
@@ -254,7 +255,7 @@ fn read_certificates(paths: &[String], what: &str) -> Result<Vec<Certificate>, S
         if parsed.is_empty() {
             return Err(format!("{path}: no certificates found"));
         }
-        verifier::add_distinct(&mut certificates, parsed);
+        verifier::add_distinct_certificate(&mut certificates, parsed);
     }
     Ok(certificates)
 }

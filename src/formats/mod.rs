@@ -35,10 +35,16 @@ pub use claim_value::{ClaimValue, TimeConversionError};
 /// How much a decoder tolerates in its input. It is chosen per decode call; there is no `Default`, and no global
 /// setting.
 ///
+/// The modes are ordered from most strict (lowest) to most lenient (highest), so `mode >= ParsingMode::StrictIgnoreUnrecognized`
+/// means "at least this tolerant". The order follows the declaration order of the variants; keep it that way.
+///
 /// Only available with the `allow_lenient_parsing` feature. Without it every decoder is Strict.
 #[cfg(feature = "allow_lenient_parsing")]
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+// TODO: once we add the cargo feature "json", then we'll need to pull the `serde::Serialize` derive out
+//       into a `#[cfg_attr(feature="json", derive(serde::Serialize))]`
+//       Other structs and enums across the library will need the same treatment.
 pub enum ParsingMode {
     /// Reject data that is not in canonical form and fully parsable.
     /// Due to the inherent complexity of lenient parsing, this mode presents a much smaller code surface both within
@@ -192,5 +198,17 @@ mod tests {
         // Anything else is an error, even though the sniffer would have recognized it.
         assert!(decode_as(br#"{"claims":{}}"#, SupportedFormat::PkixEvidence).is_err());
         assert!(decode_as(b"", SupportedFormat::PkixEvidence).is_err());
+    }
+}
+
+#[cfg(all(test, feature = "allow_lenient_parsing"))]
+mod parsing_mode_order_tests {
+    use super::ParsingMode::*;
+
+    #[test]
+    fn modes_are_ordered_from_strict_to_lenient() {
+        assert!(Strict < StrictIgnoreUnrecognized);
+        assert!(StrictIgnoreUnrecognized < Lenient);
+        assert!(Lenient >= StrictIgnoreUnrecognized);
     }
 }

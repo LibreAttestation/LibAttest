@@ -207,7 +207,7 @@ enum Subcommands {
 
     /// Perform Endorser actions: add a countersignature, made with an Endorsement Key (EK), to signed
     /// pkix-evidence Evidence, and write the result to stdout. Countersignatures already there are kept.
-    /// The input is decoded Strict. Nothing is verified: an Endorser that should only endorse valid Evidence
+    /// The input is decoded Strict. Nothing is verified: an Endorser that should only endorse verified Evidence
     /// runs `verify` first.
     #[command(group(clap::ArgGroup::new("ek_alg").args(["ek_cert_file", "sig_alg"]).required(true)))]
     Countersign {

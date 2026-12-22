@@ -8,9 +8,10 @@ use crate::crypto::ak::AkSigner;
 use crate::crypto::x509::{parse_certificates, Certificate, SubjectPublicKey, TrustedKeysAndCerts};
 use crate::crypto::{digest, DigestAlgorithm, PublicKey, Signer, SigningAlg, SigningKey};
 use crate::formats::pkixevidence::{
-    asn1, oids, signed_attrs, CountersignatureReport, EkTrust, PkixEvidence, PkixEvidenceBuilder, SignatureStatus,
+    asn1, oids, signed_attrs, CountersignatureReport, EkTrust, PkixEvidence, PkixEvidenceBuilder,
     Unverified,
 };
+use crate::verifier::verification_report::SignatureStatus;
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::ParsingMode;
 
@@ -228,7 +229,7 @@ fn a_direct_signed_countersignature_is_verified_after_lenient_decoding_only() {
     sign(&mut info, b"something else");
     evidence = attach(evidence, vec![encode_any(&info).unwrap()], &[]);
     let found = reports(evidence, &[], &[]);
-    assert_report(&found[0], SignatureStatus::InvalidSignature, "Signature failed to validate");
+    assert_report(&found[0], SignatureStatus::InvalidSignature, "Signature failed to verify");
 }
 
 #[test]

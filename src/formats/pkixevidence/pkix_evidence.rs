@@ -821,7 +821,7 @@ impl<'reg> PkixEvidence<'reg, Verified> {
 
     /// For display: the form that
     /// [`EvidenceFormat::to_json`](formats::EvidenceFormat::to_json) gives for unverified Evidence, with
-    /// `"verified": true` and the [`VerificationReport`](super::VerificationReport) of the verification under
+    /// `"verified": true` and the [`PkixEvidenceVerificationReport`](super::PkixEvidenceVerificationReport) of the verification under
     /// `"report"`. "Verified" holds for the trust and time that the report records.
     pub fn to_json(&self) -> Result<String, FormatError> {
         super::json::render_signed(self, Some(self.report()))

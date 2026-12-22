@@ -58,7 +58,7 @@ fn encoding(error: der::Error) -> CryptoError {
 }
 
 /// A parsed X.509 certificate. Only canonical DER is accepted, so [`Certificate::der`] returns
-/// exactly the bytes that were parsed. Parsing is not trust or path validation.
+/// exactly the bytes that were parsed. Parsing is neither verification nor path validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Certificate {
     der: Vec<u8>,
@@ -124,7 +124,7 @@ impl Certificate {
     }
 
     /// Check that this certificate certifies the signer's public key and algorithm.
-    /// This is neither signature verification nor trust validation. Any doubt fails closed.
+    /// This is neither signature verification nor path validation. Any doubt fails closed.
     pub fn check_matches_signer(&self, signer: &dyn Signer) -> Result<(), CryptoError> {
         let spki = &self.inner.tbs_certificate.subject_public_key_info;
         if self.signing_alg()? != signer.algorithm() {

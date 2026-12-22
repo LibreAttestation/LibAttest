@@ -29,15 +29,16 @@ use crate::formats::pkixevidence::verify::{
 };
 use crate::formats::pkixevidence::{
     asn1, oids, profile, signed_attrs, EvidenceValidationError as Invalid, PkixEvidenceError, PkixEvidence,
-    SignatureStatus, Unverified, VerificationState,
+    Unverified, VerificationState,
 };
+use crate::verifier::verification_report::SignatureStatus;
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::ParsingMode;
 
 /// The label of a pinned EK key in [`CountersignatureReport::ek_identity`]; `ek_spki` says which key it is.
 const PINNED_EK: &str = "explicitly-trusted EK key";
 
-/// The EK keys and certificates LibAttest validates countersignatures against. Separate from the AK trust
+/// The EK keys and certificates LibAttest verifies countersignatures against. Separate from the AK trust
 /// store, so that an EK is never accepted as an AK, or the reverse.
 ///
 /// With all three empty, countersignatures are listed and not verified, as without an `EkTrust`.
@@ -125,7 +126,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     /// countersignatures already there are kept.
     ///
     /// Nothing is verified: not the AK's signature, and not the certificates. An Endorser that should only endorse
-    /// valid Evidence verifies it first, and then uses `into_unverified()`.
+    /// verified Evidence verifies it first, and then uses `into_unverified()`.
     ///
     /// - With `cert`, the `sid` is its `issuerAndSerialNumber`, or with `key_id` a `subjectKeyIdentifier`, and
     ///   `key_id` must then be the certificate's Subject Key Identifier.
@@ -609,7 +610,7 @@ fn is_derived_key_id(sid: &asn1::SignerIdentifier, key: &PublicKey) -> bool {
 }
 
 fn pinned_ek_outcome(countersignature: &asn1::SignerInfo) -> Outcome {
-    let mut status_msg = "Valid against explicitly-trusted EK".to_string();
+    let mut status_msg = "Verified against explicitly-trusted EK".to_string();
     if let Some(note) = direct_note(countersignature) {
         status_msg = format!("{status_msg}. {note}");
     }

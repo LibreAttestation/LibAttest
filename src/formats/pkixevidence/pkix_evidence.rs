@@ -25,8 +25,8 @@ use crate::formats::pkixevidence::asn1::ReportedClaim;
 use crate::formats::pkixevidence::parser::UnrecognizedItem;
 use crate::formats::pkixevidence::{profile, signed_attrs, Unverified, VerificationState, Verified};
 
-/// The PEM label of signed Evidence, as defined by the draft: `-----BEGIN EVIDENCE-----`. The unsigned payload has
-/// no PEM form.
+/// The PEM label of signed Evidence, as defined by the draft: `-----BEGIN EVIDENCE-----`. The
+/// unsigned payload has no PEM form.
 pub const EVIDENCE_PEM_LABEL: &str = "EVIDENCE";
 
 const PKIX_EVIDENCE_METADATA: FormatMetadata = FormatMetadata {
@@ -40,8 +40,8 @@ const PKIX_EVIDENCE_METADATA: FormatMetadata = FormatMetadata {
 /// # Signing
 ///
 /// Register the Attester's Attestation Key with [`PkixEvidenceBuilder::add_signer`], then call
-/// [`PkixEvidenceBuilder::sign`]. With a private key, `sign()` makes the signature. Without one, the signer is
-/// pending: sign [`PkixEvidence::to_be_signed`] elsewhere and attach the result with
+/// [`PkixEvidenceBuilder::sign`]. With a private key, `sign()` makes the signature. Without one,
+/// the signer is pending: sign [`PkixEvidence::to_be_signed`] elsewhere and attach the result with
 /// [`PkixEvidence::add_external_signature`].
 ///
 /// # Lifetimes
@@ -50,7 +50,8 @@ const PKIX_EVIDENCE_METADATA: FormatMetadata = FormatMetadata {
 /// registries first, then create the evidence.
 ///
 /// `'ak` is the lifetime of the private key borrowed by the signer registered with
-/// [`PkixEvidenceBuilder::add_signer`] and [`AkSigner::with_key`](crate::crypto::ak::AkSigner::with_key). A builder that holds no key can
+/// [`PkixEvidenceBuilder::add_signer`] and
+/// [`AkSigner::with_key`](crate::crypto::ak::AkSigner::with_key). A builder that holds no key can
 /// use any `'ak`; [`PkixEvidenceBuilder::new`] does not constrain it.
 #[derive(Clone)]
 pub struct PkixEvidenceBuilder<'reg, 'ak> {
@@ -80,7 +81,8 @@ pub struct PkixEvidenceBuilder<'reg, 'ak> {
 impl<'ak> PkixEvidenceBuilder<'static, 'ak> {
     /// Evidence that recognizes only the built-in element and claim types.
     ///
-    /// To create an instance with customized Element and Claim registries, use [PkixEvidenceBuilder::new_with_types].
+    /// To create an instance with customized Element and Claim registries, use
+    /// [PkixEvidenceBuilder::new_with_types].
     pub fn new() -> PkixEvidenceBuilder<'static, 'ak> {
         PkixEvidenceBuilder::new_with_types(None, None)
     }
@@ -129,8 +131,8 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
         Ok(evidence)
     }
 
-    /// Parses structured PkixEvidence JSON with the built-in types. See [`Self::from_json_with_types`] for the JSON
-    /// form and for custom registries.
+    /// Parses structured PkixEvidence JSON with the built-in types. See
+    /// [`Self::from_json_with_types`] for the JSON form and for custom registries.
     pub fn from_json(json: &str) -> Result<PkixEvidenceBuilder<'reg, 'ak>, FormatError>
     where
         'static: 'reg,
@@ -149,14 +151,16 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
         super::json::to_json_string(&elements)
     }
 
-    /// The DER of the `PkixEvidence` structure, the payload that [`Self::sign`] encapsulates in the CMS `SignedData`,
-    /// as it would be if the builder were signed right now: with a `transaction.timestamp` of the current time added,
-    /// unless [`auto_add_timestamp`](Self::auto_add_timestamp) is false or there is a timestamp claim already.
-    /// The builder is not changed, and may be called at any point of building. The time differs from the one a later
-    /// `sign()` adds.
+    /// The DER of the `PkixEvidence` structure, the payload that [`Self::sign`] encapsulates in the
+    /// CMS `SignedData`, as it would be if the builder were signed right now: with a
+    /// `transaction.timestamp` of the current time added, unless
+    /// [`auto_add_timestamp`](Self::auto_add_timestamp) is false or there is a timestamp claim
+    /// already. The builder is not changed, and may be called at any point of building. The time
+    /// differs from the one a later `sign()` adds.
     ///
-    /// For debugging claims, since it needs no signer. This is not Evidence: nothing signs it, and it cannot be
-    /// decoded or verified. [`PkixEvidenceError`] if there is nothing to encode, or if a claim does not validate.
+    /// For debugging claims, since it needs no signer. This is not Evidence: nothing signs it, and
+    /// it cannot be decoded or verified. [`PkixEvidenceError`] if there is nothing to encode, or if
+    /// a claim does not validate.
     pub fn get_tbs(&self) -> Result<Vec<u8>, PkixEvidenceError> {
         codecs::der::encode(&self.get_tbs_decoded()?).map_err(|_| Invalid::InvalidEncoding.into())
     }
@@ -248,11 +252,12 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// Inserts into an existing element of the appropriate type if there already is one
     /// in this instance, or else creates a new element.
     ///
-    /// For more complex control over assigning claims to elements, manually construct the Element and then
-    /// add it with [`PkixEvidenceBuilder::add_element`].
+    /// For more complex control over assigning claims to elements, manually construct the Element
+    /// and then add it with [`PkixEvidenceBuilder::add_element`].
     ///
-    /// `value` is a string (`&str` or `String`) or any [`ClaimValue`]. A claim type that takes no value (a flag)
-    /// ignores whatever is given; for code clarity it is recommended to pass [`ClaimValue::Null`], as in:
+    /// `value` is a string (`&str` or `String`) or any [`ClaimValue`]. A claim type that takes no
+    /// value (a flag) ignores whatever is given; for code clarity it is recommended to pass
+    /// [`ClaimValue::Null`], as in:
     /// ```ignore
     /// builder.add_claim_by_name(name, ClaimValue::Null)?;
     /// ```
@@ -276,11 +281,11 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// Inserts into an existing element of the appropriate type if there already is one
     /// in this instance, or else creates a new element.
     ///
-    /// For more complex control over assigning claims to elements, manually construct the Element and then
-    /// add it with [`PkixEvidenceBuilder::add_element`].
+    /// For more complex control over assigning claims to elements, manually construct the Element
+    /// and then add it with [`PkixEvidenceBuilder::add_element`].
     ///
-    /// `value` is a string (`&str` or `String`) or any [`ClaimValue`]. A claim type that takes no value (a flag)
-    /// ignores whatever is given: pass [`ClaimValue::Null`].
+    /// `value` is a string (`&str` or `String`) or any [`ClaimValue`]. A claim type that takes no
+    /// value (a flag) ignores whatever is given: pass [`ClaimValue::Null`].
     pub fn add_claim_by_oid(
         &mut self,
         oid: &ObjectIdentifier,
@@ -301,8 +306,8 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// Inserts into an existing element of the appropriate type if there already is one
     /// in this instance, or else creates a new element.
     ///
-    /// For more complex control over assigning claims to elements, manually construct the Element and then
-    /// add it with [`PkixEvidenceBuilder::add_element`].
+    /// For more complex control over assigning claims to elements, manually construct the Element
+    /// and then add it with [`PkixEvidenceBuilder::add_element`].
     pub fn add_claim_by_config(
         &mut self,
         claim_config: &ClaimConfig,
@@ -354,9 +359,9 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
         Ok(())
     }
 
-    /// Adds a `transaction.timestamp` claim holding the current time. If there is one already, it is replaced when
-    /// `replace_existing` is true and kept otherwise. This doesn't depend on [`Self::auto_add_timestamp`] or
-    /// [`Self::replace_if_dup`].
+    /// Adds a `transaction.timestamp` claim holding the current time. If there is one already, it
+    /// is replaced when `replace_existing` is true and kept otherwise. This doesn't depend on
+    /// [`Self::auto_add_timestamp`] or [`Self::replace_if_dup`].
     ///
     /// [`Self::sign`] and [`Self::get_tbs`] do this by themselves.
     // TODO: The use of SystemTime will require this to be feature-gated when we add a no_std build.
@@ -377,18 +382,20 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
         }
     }
 
-    /// Build the payload structure.
-    /// Largely for internal use, but exposed publicly for callers who want the raw, unsigned `PkixEvidence`.
+    /// Build the payload structure. Largely for internal use, but exposed publicly for callers who
+    /// want the raw, unsigned `PkixEvidence`.
     pub fn to_payload_evidence(&self) -> Result<asn1::PkixEvidence, PkixEvidenceError> {
         let payload = self.payload_unchecked();
         payload.validate()?;
         Ok(payload)
     }
 
-    /// The payload structure of the elements as they are, with no timestamp added and no validation.
-    // TODO: This copies every claim into a new `asn1::PkixEvidence`, which is close to cloning the builder. Take a
-    //       closer look at whether the in-memory representation of `PkixEvidenceBuilder` can hold an `asn1::PkixEvidence`
-    //       (or its elements) directly, to reduce the duplication.
+    /// The payload structure of the elements as they are, with no timestamp added and no
+    /// validation.
+    // TODO: This copies every claim into a new `asn1::PkixEvidence`, which is close to cloning the
+    //       builder. Take a closer look at whether the in-memory representation of
+    //       `PkixEvidenceBuilder` can hold an `asn1::PkixEvidence` (or its elements) directly, to
+    //       reduce the duplication.
     fn payload_unchecked(&self) -> asn1::PkixEvidence {
         let elements = self
             .elements
@@ -405,18 +412,19 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// - no signer is registered yet ([`Invalid::SignerInfoCount`]);
     /// - the key ID, if given, is not empty ([`Invalid::EmptyKeyId`]);
     /// - the key ID of a certified AK, if given, is its certificate's Subject Key Identifier
-    ///   ([`Invalid::SignerKeyIdMismatch`]), so a certificate without that extension takes no key ID. An AK given as
-    ///   an SPKI takes any;
+    ///   ([`Invalid::SignerKeyIdMismatch`]), so a certificate without that extension takes no key
+    ///   ID. An AK given as an SPKI takes any;
     /// - the SPKI is a well-formed DER SubjectPublicKeyInfo ([`Invalid::InvalidClaimValue`]);
     ///   its algorithm is not checked here;
     /// - with a key and a certificate, the certificate matches the key
     ///   (`Certificate::check_matches_signer`, giving [`PkixEvidenceError::Signer`]);
     /// - with a key and an SPKI, the key's SPKI equals it ([`Invalid::SignerKeyMismatch`]);
-    /// - the AK is of a key type with a known CMS digest algorithm ([`PkixEvidenceError::Signer`]): the signed
-    ///   attributes hold a digest of the payload, also when the signature is made elsewhere. These are the key types
-    ///   that LibAttest supports.
+    /// - the AK is of a key type with a known CMS digest algorithm ([`PkixEvidenceError::Signer`]):
+    ///   the signed attributes hold a digest of the payload, also when the signature is made
+    ///   elsewhere. These are the key types that LibAttest supports.
     ///
-    /// The key ID and SPKI checks, a second signer and the key mismatch are [`PkixEvidenceError::InvalidEvidence`].
+    /// The key ID and SPKI checks, a second signer and the key mismatch are
+    /// [`PkixEvidenceError::InvalidEvidence`].
     ///
     /// The payload is not changed: the AK is not named in a claim. On any error, `self` is
     /// unchanged.
@@ -458,13 +466,15 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
         Ok(())
     }
 
-    /// Fixes the payload and the signer's `SignerInfo`, and signs it if the signer has a private key.
+    /// Fixes the payload and the signer's `SignerInfo`, and signs it if the signer has a private
+    /// key.
     ///
-    /// The `SignerInfo` names a certified AK by `issuerAndSerialNumber`, or by `subjectKeyIdentifier` if a key ID,
-    /// which is then the certificate's Subject Key Identifier, was given. An AK given as an SPKI is named by `subjectKeyIdentifier`: the key ID, or, if none was given, the
-    /// one derived from the key by RFC 5280 method (1). The signed attributes are `content-type`,
-    /// `message-digest` and, for a certified AK, `signing-certificate-v2`. `certificates` holds the AK certificate
-    /// and its intermediates, each once.
+    /// The `SignerInfo` names a certified AK by `issuerAndSerialNumber`, or by
+    /// `subjectKeyIdentifier` if a key ID, which is then the certificate's Subject Key Identifier,
+    /// was given. An AK given as an SPKI is named by `subjectKeyIdentifier`: the key ID, or, if
+    /// none was given, the one derived from the key by RFC 5280 method (1). The signed attributes
+    /// are `content-type`, `message-digest` and, for a certified AK, `signing-certificate-v2`.
+    /// `certificates` holds the AK certificate and its intermediates, each once.
     ///
     /// Without a private key the signer is pending: see [`PkixEvidence::to_be_signed`] and
     /// [`PkixEvidence::add_external_signature`]. The Evidence cannot be encoded until then.
@@ -472,8 +482,8 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     /// Elements and claims that are not in the registries, such as ones added with
     /// [`PkixEvidenceBuilder::add_claim_by_config`], are signed like any other.
     ///
-    /// Unless [`auto_add_timestamp`](Self::auto_add_timestamp) is false, the current time is added as the
-    /// `transaction.timestamp` claim, if there is no such claim yet.
+    /// Unless [`auto_add_timestamp`](Self::auto_add_timestamp) is false, the current time is added
+    /// as the `transaction.timestamp` claim, if there is no such claim yet.
     ///
     /// With no signer registered this is [`Invalid::SignerInfoCount`].
     pub fn sign(self) -> Result<PkixEvidence<'reg, Unverified>, PkixEvidenceError> {
@@ -502,8 +512,8 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
             sid,
             digest_algorithm: digest_algorithm.clone(),
             signed_attrs: Some(signed_attrs::build(digest, &payload_der, certificate)?),
-            // A placeholder, with the empty signature, until the signer signs. Neither is ever returned or
-            // encoded while the signer is pending.
+            // A placeholder, with the empty signature, until the signer signs. Neither is ever
+            // returned or encoded while the signer is pending.
             signature_algorithm: digest_algorithm.clone(),
             signature: OctetString::from(Vec::new()),
             unsigned_attrs: None,
@@ -553,19 +563,21 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
     }
 }
 
-/// The main data structure for a PKIX Evidence in a CMS envelope:
-/// a `ContentInfo` holding a `SignedData` with exactly one `SignerInfo`, which encapsulates a `PkixEvidence`.
+/// The main data structure for a PKIX Evidence in a CMS envelope: a `ContentInfo` holding a
+/// `SignedData` with exactly one `SignerInfo`, which encapsulates a `PkixEvidence`.
 ///
 /// This object has no public constructor, so the ways to get one are:
-/// * By constructing one with [`PkixEvidenceBuilder`] and signing it with [`PkixEvidenceBuilder::sign`].
+/// * By constructing one with [`PkixEvidenceBuilder`] and signing it with
+///   [`PkixEvidenceBuilder::sign`].
 /// * By parsing one with [`PkixEvidence::from_der`] or [`PkixEvidence::from_pem`].
 ///
 /// # Lifetimes
-/// `'reg` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this evidence borrows,
-/// used to decide which elements and claims are recognized.
+/// `'reg` is the lifetime of the [`KnownElementTypes`] / [`KnownClaimTypes`] registries that this
+/// evidence borrows, used to decide which elements and claims are recognized.
 ///
-/// `S` is the [`VerificationState`]. Decoded and built Evidence is [`Unverified`], and has no claim accessors: only
-/// the `PkixEvidence<'reg, Verified>` that [`PkixEvidence::verify`] returns gives the claims.
+/// `S` is the [`VerificationState`]. Decoded and built Evidence is [`Unverified`], and has no claim
+/// accessors: only the `PkixEvidence<'reg, Verified>` that [`PkixEvidence::verify`] returns gives
+/// the claims.
 ///
 /// The fields are `pub(super)` so that `profile.rs`, which checks decoded Evidence, can build one.
 #[derive(Debug, Clone)]
@@ -573,14 +585,17 @@ pub struct PkixEvidence<'reg, S: VerificationState> {
     pub(super) signed_data: asn1::SignedData,
     pub(super) payload: asn1::PkixEvidence,
     /// The `eContent` bytes, which are the DER of `payload`.
-    // TODO: (re-evaluate after Phase 3) This copies `signed_data.encap_content_info.e_content`, which is kept as well.
-    //   Its only reader is `payload_der()`, for the Phase 3 `message-digest` check. Consider dropping the field and
-    //   having `payload_der()` read `eContent` from `signed_data`.
+    // TODO: (re-evaluate after Phase 3) This copies `signed_data.encap_content_info.e_content`,
+    //   which is kept as well. Its only reader is `payload_der()`, for the Phase 3 `message-digest`
+    //   check. Consider dropping the field and having `payload_der()` read `eContent` from
+    //   `signed_data`.
     pub(super) payload_der: Vec<u8>,
-    /// The certificates of `SignedData.certificates`, in the order they were read; for built Evidence, the AK
-    /// certificate and then its intermediates, until it is countersigned, which puts them in their DER order.
+    /// The certificates of `SignedData.certificates`, in the order they were read; for built
+    /// Evidence, the AK certificate and then its intermediates, until it is countersigned, which
+    /// puts them in their DER order.
     pub(super) certificates: Vec<CryptoCertificate>,
-    /// The signer's AK while its signature is still to be attached; `None` once signed, and for decoded Evidence.
+    /// The signer's AK while its signature is still to be attached; `None` once signed, and for
+    /// decoded Evidence.
     pub(super) pending: Option<Ak>,
 
     pub(super) known_element_types: &'reg KnownElementTypes,
@@ -590,12 +605,12 @@ pub struct PkixEvidence<'reg, S: VerificationState> {
     #[cfg(feature = "allow_lenient_parsing")]
     pub(super) parsing_mode: ParsingMode,
 
-    /// What the profile does not list or the registries do not know, in document order: elements and claims, then
-    /// signed and unsigned attributes. The claims of an unrecognized element are not listed separately. Empty for
-    /// Evidence that was built, not decoded.
+    /// What the profile does not list or the registries do not know, in document order: elements
+    /// and claims, then signed and unsigned attributes. The claims of an unrecognized element are
+    /// not listed separately. Empty for Evidence that was built, not decoded.
     ///
-    /// `profile.rs` fills it in every build, and the decoders reject what their mode does not accept, so it holds only
-    /// what was accepted: always empty after a Strict decode.
+    /// `profile.rs` fills it in every build, and the decoders reject what their mode does not
+    /// accept, so it holds only what was accepted: always empty after a Strict decode.
     pub(super) unrecognized: Vec<UnrecognizedItem>,
 
     pub(super) state: S,
@@ -607,11 +622,11 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     ///
     /// `None` for either registry will use the built-in list.
     ///
-    /// This is a Strict decoder: a CMS SignerInfo attribute that the profile does not list,
-    /// or an element or claim that the registries do not know, is [`PkixEvidenceError::Unrecognized`].
+    /// This is a Strict decoder: a CMS SignerInfo attribute that the profile does not list, or an
+    /// element or claim that the registries do not know, is [`PkixEvidenceError::Unrecognized`].
     ///
-    /// The input must be canonical DER with no trailing data, and must satisfy the draft's CMS profile,
-    /// including exactly one `SignerInfo` and a valid `PkixEvidence`.
+    /// The input must be canonical DER with no trailing data, and must satisfy the draft's CMS
+    /// profile, including exactly one `SignerInfo` and a valid `PkixEvidence`.
     ///
     /// The signature is not verified: see [`PkixEvidence::verify`].
     pub fn from_der(
@@ -644,15 +659,16 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     /// Internal constructor.
     /// This backs both `from_der` and `from_der_with`.
     ///
-    /// Everything that every decoding mode requires of received Evidence: canonical DER with no trailing data,
-    /// and every rule of the CMS profile (see `profile.rs`).
-    /// Anything skipped is listed in `unrecognized`, for the caller to decide on; `parsing_mode` is `Strict`.
+    /// Everything that every decoding mode requires of received Evidence: canonical DER with no
+    /// trailing data, and every rule of the CMS profile (see `profile.rs`). Anything skipped is
+    /// listed in `unrecognized`, for the caller to decide on; `parsing_mode` is `Strict`.
     pub(super) fn decode_checked(
         der: &[u8],
         known_element_types: &'reg KnownElementTypes,
         known_claim_types: &'reg KnownClaimTypes,
     ) -> Result<Self, PkixEvidenceError> {
-        // Canonical: the DER decoder by itself accepts, for one, a length that is longer than it needs to be.
+        // Canonical: the DER decoder by itself accepts, for one, a length that is longer than it
+        // needs to be.
         let content_info = profile::decode_canonical::<asn1::ContentInfo>(der)?;
 
         profile::decode_and_validate_profile(&content_info, known_element_types, known_claim_types)
@@ -663,9 +679,10 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         self.pending.iter().cloned().collect()
     }
 
-    /// The message that an external signer signs: the pending signer's signed attributes, DER-encoded with the
-    /// `SET OF` tag (RFC 5652 section 5.4). It depends on the AK: `message-digest` uses the digest algorithm of the
-    /// AK's key type, and `signing-certificate-v2` holds the hash of a certified AK's certificate.
+    /// The message that an external signer signs: the pending signer's signed attributes,
+    /// DER-encoded with the `SET OF` tag (RFC 5652 section 5.4). It depends on the AK:
+    /// `message-digest` uses the digest algorithm of the AK's key type, and
+    /// `signing-certificate-v2` holds the hash of a certified AK's certificate.
     ///
     /// [`PkixEvidenceError::Signer`] if no signer is pending.
     pub fn to_be_signed(&self) -> Result<Vec<u8>, PkixEvidenceError> {
@@ -675,15 +692,18 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         }
     }
 
-    /// Attaches a signature made elsewhere, over [`Self::to_be_signed`], for the pending signer. The signature is
-    /// not verified, and the algorithm is not checked against the AK: both are recorded as given.
+    /// Attaches a signature made elsewhere, over [`Self::to_be_signed`], for the pending signer.
+    /// The signature is not verified, and the algorithm is not checked against the AK: both are
+    /// recorded as given.
     ///
-    /// `digestAlgorithm` and `message-digest` are fixed by the AK's key (for RSA, by its modulus size) and don't
-    /// follow the signature. **The signature must use that hash**: an ECDSA or RSA-PSS signature made with another is
-    /// recorded as given, and then fails verification as `Malformed`.
+    /// `digestAlgorithm` and `message-digest` are fixed by the AK's key (for RSA, by its modulus
+    /// size) and don't follow the signature. **The signature must use that hash**: an ECDSA or
+    /// RSA-PSS signature made with another is recorded as given, and then fails verification as
+    /// `Malformed`.
     ///
-    /// `ak` must be the pending signer, compared by its SPKI (from the certificate for [`Ak::Certificate`]); the
-    /// rest of the `Ak` is not compared. `signature_algorithm_der` is the DER `AlgorithmIdentifier` to record.
+    /// `ak` must be the pending signer, compared by its SPKI (from the certificate for
+    /// [`Ak::Certificate`]); the rest of the `Ak` is not compared. `signature_algorithm_der` is the
+    /// DER `AlgorithmIdentifier` to record.
     ///
     /// # Errors
     /// - [`PkixEvidenceError::Signer`] if no signer is pending, or the signature is empty;
@@ -719,8 +739,8 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         Ok(())
     }
 
-    /// Debug-build check (`cfg(debug_assertions)`) of Evidence that is complete, that is, has no pending signer:
-    /// [`Self::to_der`] encodes it and checks the result.
+    /// Debug-build check (`cfg(debug_assertions)`) of Evidence that is complete, that is, has no
+    /// pending signer: [`Self::to_der`] encodes it and checks the result.
     #[cfg(debug_assertions)]
     fn debug_check_complete(&self) -> Result<(), PkixEvidenceError> {
         if self.pending.is_none() {
@@ -745,15 +765,17 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         self.known_claim_types
     }
 
-    /// The `eContent`: the DER of the `PkixEvidence` that the `SignerInfo` signs, through its `message-digest`.
+    /// The `eContent`: the DER of the `PkixEvidence` that the `SignerInfo` signs, through its
+    /// `message-digest`.
     pub(crate) fn payload_der(&self) -> &[u8] {
         &self.payload_der
     }
 
-    /// The `SignerInfo`: the signature by the Attester's Attestation Key. Decoded Evidence always has it.
+    /// The `SignerInfo`: the signature by the Attester's Attestation Key. Decoded Evidence always
+    /// has it.
     ///
-    /// `None` while the signer of built Evidence is pending: a pending `SignerInfo` is never returned, since it does
-    /// not hold a signature yet.
+    /// `None` while the signer of built Evidence is pending: a pending `SignerInfo` is never
+    /// returned, since it does not hold a signature yet.
     pub fn signer_info(&self) -> Option<&asn1::SignerInfo> {
         match self.pending {
             Some(_) => None,
@@ -761,8 +783,9 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         }
     }
 
-    /// The certificates of `SignedData.certificates`, in the order they were read: the AK certificate, if there is
-    /// one, and any intermediates and countersigners' certificates. None of them is trusted for being included.
+    /// The certificates of `SignedData.certificates`, in the order they were read: the AK
+    /// certificate, if there is one, and any intermediates and countersigners' certificates. None
+    /// of them is trusted for being included.
     pub fn certificates(&self) -> &[CryptoCertificate] {
         &self.certificates
     }
@@ -779,12 +802,12 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         Ok(asn1::ContentInfo { content_type: oids::ID_SIGNED_DATA.clone(), content })
     }
 
-    /// DER-encodes the complete Evidence. Repeatable. Fails with [`PkixEvidenceError::Incomplete`] while the signer is
-    /// pending.
+    /// DER-encodes the complete Evidence. Repeatable. Fails with [`PkixEvidenceError::Incomplete`]
+    /// while the signer is pending.
     pub fn to_der(&self) -> Result<Vec<u8>, PkixEvidenceError> {
         let der = codecs::der::encode(&self.evidence()?).map_err(|_| Invalid::InvalidEncoding)?;
-        // Every check of `from_der` except that the elements and claims are in the registries: those are an
-        // extension point of the draft, and a caller may add ones of its own.
+        // Every check of `from_der` except that the elements and claims are in the registries:
+        // those are an extension point of the draft, and a caller may add ones of its own.
         #[cfg(debug_assertions)]
         PkixEvidence::decode_checked(&der, self.known_element_types, self.known_claim_types)?;
         Ok(der)
@@ -792,13 +815,13 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
 }
 
 impl<'reg> PkixEvidence<'reg, Verified> {
-    /// The Evidence's elements, in document order, as the [`Element`]s that [`PkixEvidenceBuilder::elements`]
-    /// gives for a builder, so claims are read the same way from both, for example to appraise a nonce after
-    /// verification.
+    /// The Evidence's elements, in document order, as the [`Element`]s that
+    /// [`PkixEvidenceBuilder::elements`] gives for a builder, so claims are read the same way from
+    /// both, for example to appraise a nonce after verification.
     ///
-    /// Elements and claims that this evidence's registries do not recognize are included as decoded (only the
-    /// decoders that accept them, which need the `allow_lenient_parsing` feature, can produce such Evidence). Each
-    /// element is a copy: changing it does not change the Evidence.
+    /// Elements and claims that this evidence's registries do not recognize are included as decoded
+    /// (only the decoders that accept them, which need the `allow_lenient_parsing` feature, can
+    /// produce such Evidence). Each element is a copy: changing it does not change the Evidence.
     ///
     /// Only verified Evidence has claims. Decoding alone does not give them:
     ///
@@ -819,18 +842,19 @@ impl<'reg> PkixEvidence<'reg, Verified> {
             .collect()
     }
 
-    /// For display: the form that
-    /// [`EvidenceFormat::to_json`](formats::EvidenceFormat::to_json) gives for unverified Evidence, with
-    /// `"verified": true` and the [`PkixEvidenceVerificationReport`](super::PkixEvidenceVerificationReport) of the verification under
-    /// `"report"`. "Verified" holds for the trust and time that the report records.
+    /// For display: the form that [`EvidenceFormat::to_json`](formats::EvidenceFormat::to_json)
+    /// gives for unverified Evidence, with `"verified": true` and the
+    /// [`PkixEvidenceVerificationReport`](super::PkixEvidenceVerificationReport) of the
+    /// verification under `"report"`. "Verified" holds for the trust and time that the report
+    /// records.
     pub fn to_json(&self) -> Result<String, FormatError> {
         super::json::render_signed(self, Some(self.report()))
     }
 }
 
 impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
-    /// Always an error: signed Evidence cannot be built from JSON. Build a [`PkixEvidenceBuilder`] from JSON and
-    /// sign it.
+    /// Always an error: signed Evidence cannot be built from JSON. Build a [`PkixEvidenceBuilder`]
+    /// from JSON and sign it.
     fn from_json(_json_blob: &str) -> Result<Self, FormatError> {
         Err(FormatError::InvalidEncoding(
             "signed Evidence cannot be built from JSON; build a PkixEvidenceBuilder from JSON and sign it".to_string(),
@@ -844,54 +868,57 @@ impl<'reg> formats::EvidenceFormat for PkixEvidence<'reg, Unverified> {
     ///   "verified": false,
     ///   "PkixEvidence": { "platform": { … }, "key": [ … ] },
     ///   "signerInfo": { "sid": { … }, "digestAlgorithm": "…", "signatureAlgorithm": { … },
-    ///                   "signedAttrs": [ … ], "unsignedAttrs": [ … ], "countersignatures": [ … ] },
+    ///                   "signedAttrs": [ … ], "unsignedAttrs": [ … ],
+    ///                   "countersignatures": [ … ] },
     ///   "certificates": [ "…" ],
     ///   "ignored": [ … ]
     /// }
     /// ```
     ///
-    /// **`"verified": false` means that nothing here is to be believed**: the signature has not been checked, and
-    /// anyone could have made this Evidence. Use [`PkixEvidence::verify`] to get claims to act on; verified Evidence
-    /// has its own [`to_json`](PkixEvidence::to_json).
+    /// **`"verified": false` means that nothing here is to be believed**: the signature has not
+    /// been checked, and anyone could have made this Evidence. Use [`PkixEvidence::verify`] to get
+    /// claims to act on; verified Evidence has its own [`to_json`](PkixEvidence::to_json).
     ///
-    /// `PkixEvidence` has the builder's structured form, except that an element or claim that the registries don't
-    /// know is shown under its dotted OID, in an array, with the base64 of a claim value's DER. Binary values are
-    /// base64. `unsignedAttrs` holds those other than countersignatures. Fails with
-    /// [`PkixEvidenceError::Incomplete`] while the signer is pending.
+    /// `PkixEvidence` has the builder's structured form, except that an element or claim that the
+    /// registries don't know is shown under its dotted OID, in an array, with the base64 of a claim
+    /// value's DER. Binary values are base64. `unsignedAttrs` holds those other than
+    /// countersignatures. Fails with [`PkixEvidenceError::Incomplete`] while the signer is pending.
     fn to_json(&self) -> Result<String, FormatError> {
         super::json::render_signed(self, None)
     }
 
-    /// The DER of the complete Evidence; see [`PkixEvidence::to_der`]. For PEM, see [`PkixEvidence::to_pem`].
+    /// The DER of the complete Evidence; see [`PkixEvidence::to_der`]. For PEM, see
+    /// [`PkixEvidence::to_pem`].
     fn encode(&self) -> Result<Vec<u8>, FormatError> {
         Ok(self.to_der()?)
     }
 
-    /// Decodes received Evidence with the built-in types: from one PEM block labelled `EVIDENCE` when `data`
-    /// decodes as PEM with that label, and otherwise from DER (see [`PkixEvidence::from_der`]). This is Strict.
-    /// Anything that isn't an `EVIDENCE` PEM block, including a PEM block with another label or a damaged one, is
-    /// decoded as DER, and so is reported as invalid DER.
+    /// Decodes received Evidence with the built-in types: from one PEM block labelled `EVIDENCE`
+    /// when `data` decodes as PEM with that label, and otherwise from DER (see
+    /// [`PkixEvidence::from_der`]). This is Strict. Anything that isn't an `EVIDENCE` PEM block,
+    /// including a PEM block with another label or a damaged one, is decoded as DER, and so is
+    /// reported as invalid DER.
     fn decode(data: &[u8]) -> Result<Self, FormatError> {
         let der = codecs::pem::decode_as(data, EVIDENCE_PEM_LABEL);
         Ok(PkixEvidence::from_der(der.as_deref().unwrap_or(data), None, None)?)
     }
 
-    /// Like `decode`, DER or PEM, with the caller's choice of parsing mode; see `PkixEvidence::from_der_with`.
+    /// Like `decode`, DER or PEM, with the caller's choice of parsing mode; see
+    /// `PkixEvidence::from_der_with`.
     #[cfg(feature = "allow_lenient_parsing")]
     fn decode_with(data: &[u8], parsing_mode: ParsingMode) -> Result<Self, FormatError> {
         let der = codecs::pem::decode_as(data, EVIDENCE_PEM_LABEL);
         Ok(PkixEvidence::from_der_with(der.as_deref().unwrap_or(data), parsing_mode, None, None)?)
     }
 
-    /// Certificate extensions that the draft's section "Attestation Key Certificate Chain" requires of
-    /// the AK certificate:
+    /// Certificate extensions that the draft's section "Attestation Key Certificate Chain" requires
+    /// of the AK certificate:
     ///
-    /// > "the certificate MUST include the Extended Key Usage (EKU) certificate extension; containing
-    /// > `id-kp-attestationKey`, as defined in this specification; and, the `KeyUsage` extension (KU)
-    /// > MUST have the `digitalSignature` bit set."
-    /// >
-    /// > "An EKU that includes only a single KeyPurposeId of `id-kp-attestationKey` SHOULD be marked as
-    /// > `critical`." Along with other attestation-related KeyPurposeIds, it SHOULD NOT be critical.
+    /// > "the certificate MUST include the Extended Key Usage (EKU) certificate extension;
+    /// > containing `id-kp-attestationKey`, as defined in this specification; and, the `KeyUsage`
+    /// > extension (KU) MUST have the `digitalSignature` bit set." "An EKU that includes only a
+    /// > single KeyPurposeId of `id-kp-attestationKey` SHOULD be marked as `critical`." Along with
+    /// > other attestation-related KeyPurposeIds, it SHOULD NOT be critical.
     ///
     /// (Quoted from the draft; consult it for the normative text when adding profiles.) The
     /// constraints apply to the AK that signs the `SignerInfo`, not to countersigners.
@@ -954,7 +981,8 @@ impl<'reg> Element<'reg> {
         self.add_claim_with_config(claim, None, replace_if_dup)
     }
 
-    /// [`Self::add_claim`], where `config`, if given, says whether the type may repeat, in place of the registry.
+    /// [`Self::add_claim`], where `config`, if given, says whether the type may repeat, in place of
+    /// the registry.
     fn add_claim_with_config(
         &mut self,
         claim: ReportedClaim,
@@ -1007,8 +1035,8 @@ impl PartialEq<Self> for Element<'_> {
 
 /*** Helper Functions ***/
 
-/// A key ID for a certified signer must be its certificate's Subject Key Identifier, so that the `sid` identifies
-/// the certificate.
+/// A key ID for a certified signer must be its certificate's Subject Key Identifier, so that the
+/// `sid` identifies the certificate.
 pub(super) fn check_certificate_key_id(certificate: &CryptoCertificate, key_id: &[u8]) -> Result<(), PkixEvidenceError> {
     let identifier = certificate.subject_key_identifier().ok().flatten();
     if !identifier.is_some_and(|identifier| ct::ct_eq_bytes(identifier.0.as_bytes(), key_id)) {
@@ -1048,9 +1076,11 @@ fn distinct_certificates(leaf: &CryptoCertificate, chain: &[CryptoCertificate]) 
     certificates
 }
 
-/// The signature `AlgorithmIdentifier` in `der`, or `None` if it is not DER: LibAttest never emits anything else.
+/// The signature `AlgorithmIdentifier` in `der`, or `None` if it is not DER: LibAttest never emits
+/// anything else.
 pub(super) fn signature_algorithm(der: &[u8]) -> Option<AlgorithmIdentifier> {
-    // The parameters are opaque to the type, so comparing a re-encoding alone does not see inside them.
+    // The parameters are opaque to the type, so comparing a re-encoding alone does not see inside
+    // them.
     check_tlv(der).ok()?;
     if !is_canonical_der::<AlgorithmIdentifier>(der) {
         return None;
@@ -1062,8 +1092,8 @@ fn no_pending_signer() -> PkixEvidenceError {
     PkixEvidenceError::Signer("No signer is waiting for a signature.".to_string())
 }
 
-/// A `transaction.timestamp` claim holding the current time. A clock before 1970 is read as 1970. Not looked up in
-/// the registries: a caller's own need not hold the built-in types.
+/// A `transaction.timestamp` claim holding the current time. A clock before 1970 is read as 1970.
+/// Not looked up in the registries: a caller's own need not hold the built-in types.
 fn timestamp_claim() -> Result<ReportedClaim, PkixEvidenceError> {
     let now = ClaimValue::try_from(SystemTime::now()).unwrap_or(ClaimValue::Time(0));
     make_claim(&CLAIM_TRANSACTION_TIMESTAMP, now)
@@ -1160,8 +1190,9 @@ pub enum ClaimValueType {
 
 #[cfg(feature = "allow_lenient_parsing")]
 mod lenient {
-    //! The choice-of-[`ParsingMode`] decoders of `pkixevidence`. This whole module exists only with the
-    //! `allow_lenient_parsing` feature; the Strict decoders it parallels are in `pkix_evidence.rs`.
+    //! The choice-of-[`ParsingMode`] decoders of `pkixevidence`. This whole module exists only with
+    //! the `allow_lenient_parsing` feature; the Strict decoders it parallels are in
+    //! `pkix_evidence.rs`.
     //!
     //! What each mode does with what the draft lets a receiver skip:
     //!
@@ -1171,9 +1202,10 @@ mod lenient {
     //! | `StrictIgnoreUnrecognized` | rejected | accepted, reported |
     //! | `Lenient` | accepted, reported | accepted, reported |
     //!
-    //! An unused `digestAlgorithms` entry is ignored, and not reported, in every mode. A countersignature without
-    //! `signedAttrs` is verified only after `Lenient` decoding (`countersign.rs`); it never affects the Evidence. Every
-    //! other rule is the same in every mode.
+    //! An unused `digestAlgorithms` entry is ignored, and not reported, in every mode. A
+    //! countersignature without `signedAttrs` is verified only after `Lenient` decoding
+    //! (`countersign.rs`); it never affects the Evidence. Every other rule is the same in every
+    //! mode.
 
     use crate::formats;
     use crate::formats::pkixevidence::known_claims::{KnownClaimTypes, BUILTIN_CLAIM_TYPES};
@@ -1185,14 +1217,14 @@ mod lenient {
     use super::{PkixEvidence, Unverified, VerificationState};
 
     impl<'reg> PkixEvidence<'reg, Unverified> {
-        /// Like [`Self::from_der`], with the caller's choice of [`ParsingMode`]. The signature is not verified: see
-        /// [`PkixEvidence::verify`].
+        /// Like [`Self::from_der`], with the caller's choice of [`ParsingMode`]. The signature is
+        /// not verified: see [`PkixEvidence::verify`].
         ///
-        /// `Strict` is exactly [`Self::from_der`]. `StrictIgnoreUnrecognized` accepts elements and claims that are not
-        /// in the registries, and [`Self::unrecognized`] lists them. `Lenient` also accepts the attributes that the
-        /// profile does not list, including `signing-time`, and [`PkixEvidence::verify`] then accepts a
-        /// countersignature without `signedAttrs`, which it otherwise reports as `Malformed`. Every other check is the
-        /// same in every mode.
+        /// `Strict` is exactly [`Self::from_der`]. `StrictIgnoreUnrecognized` accepts elements and
+        /// claims that are not in the registries, and [`Self::unrecognized`] lists them. `Lenient`
+        /// also accepts the attributes that the profile does not list, including `signing-time`,
+        /// and [`PkixEvidence::verify`] then accepts a countersignature without `signedAttrs`,
+        /// which it otherwise reports as `Malformed`. Every other check is the same in every mode.
         ///
         /// Only available with the `allow_lenient_parsing` feature.
         pub fn from_der_with(
@@ -1207,7 +1239,8 @@ mod lenient {
             let known_element_types = known_element_types.unwrap_or(&BUILTIN_ELEMENT_TYPES);
             let known_claim_types = known_claim_types.unwrap_or(&BUILTIN_CLAIM_TYPES);
             let mut decoded = Self::decode_checked(der, known_element_types, known_claim_types)?;
-            // StrictIgnoreUnrecognized accepts unrecognized elements and claims, but not attributes.
+            // StrictIgnoreUnrecognized accepts unrecognized elements and claims, but not
+            // attributes.
             if parsing_mode == ParsingMode::StrictIgnoreUnrecognized {
                 let attribute = decoded.unrecognized.iter().find(|item| {
                     matches!(item, UnrecognizedItem::SignedAttribute(_) | UnrecognizedItem::UnsignedAttribute(_))
@@ -1220,7 +1253,8 @@ mod lenient {
             Ok(decoded)
         }
 
-        /// Like [`Self::from_pem`], with the caller's choice of [`ParsingMode`]; see [`Self::from_der_with`].
+        /// Like [`Self::from_pem`], with the caller's choice of [`ParsingMode`]; see
+        /// [`Self::from_der_with`].
         ///
         /// Only available with the `allow_lenient_parsing` feature.
         pub fn from_pem_with(
@@ -1236,18 +1270,20 @@ mod lenient {
     }
 
     impl<S: VerificationState> PkixEvidence<'_, S> {
-        /// The mode this Evidence was decoded with. Evidence that was built, not decoded, is `Strict`.
+        /// The mode this Evidence was decoded with. Evidence that was built, not decoded, is
+        /// `Strict`.
         ///
         /// Only available with the `allow_lenient_parsing` feature.
         pub fn parsing_mode(&self) -> ParsingMode {
             self.parsing_mode
         }
 
-        /// What this Evidence has that the profile does not list or the registries do not know, and that its decoding
-        /// mode accepted, in document order: elements and claims, then signed and unsigned attributes (`signing-time`
-        /// among them).
+        /// What this Evidence has that the profile does not list or the registries do not know, and
+        /// that its decoding mode accepted, in document order: elements and claims, then signed and
+        /// unsigned attributes (`signing-time` among them).
         ///
-        /// The claims of an unrecognized element are not listed separately. Evidence decoded `Strict` has none.
+        /// The claims of an unrecognized element are not listed separately. Evidence decoded
+        /// `Strict` has none.
         ///
         /// Only available with the `allow_lenient_parsing` feature.
         pub fn unrecognized(&self) -> &[UnrecognizedItem] {

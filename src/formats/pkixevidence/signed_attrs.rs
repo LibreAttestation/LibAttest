@@ -9,22 +9,24 @@ use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::crypto::{digest, DigestAlgorithm};
 use crate::formats::pkixevidence::{asn1, oids, EvidenceValidationError as Invalid, PkixEvidenceError};
 
-/// The digest algorithm of the signer with this key: the Attester's, or a countersigner's. [`PkixEvidenceError::Signer`] for a key type that has none.
+/// The digest algorithm of the signer with this key: the Attester's, or a countersigner's.
+/// [`PkixEvidenceError::Signer`] for a key type that has none.
 pub(super) fn signer_digest(ak: &Ak) -> Result<DigestAlgorithm, PkixEvidenceError> {
     digest_algorithm_for(&ak.spki_der()?).ok_or_else(|| {
         PkixEvidenceError::Signer("No CMS digest algorithm is known for the signer's key type.".to_string())
     })
 }
 
-/// The signed attributes over the `eContent` octets `payload_der`: `content-type`, `message-digest` and, for a
-/// certified AK, `signing-certificate-v2`. Nothing else, and in particular never `signing-time`.
+/// The signed attributes over the `eContent` octets `payload_der`: `content-type`, `message-digest`
+/// and, for a certified AK, `signing-certificate-v2`. Nothing else, and in particular never
+/// `signing-time`.
 ///
-/// > "The `SignerInfo.signedAttrs` MUST contain: exactly one `content-type` attribute, whose value is
-/// > `id-ct-pkixEvidence`; and, exactly one `message-digest` attribute."
+/// > "The `SignerInfo.signedAttrs` MUST contain: exactly one `content-type` attribute, whose value
+/// > is `id-ct-pkixEvidence`; and, exactly one `message-digest` attribute."
 ///
 /// The `ESSCertIDv2` (RFC 5035) is the SHA-256 hash of the certificate's DER, which is the default
-/// `hashAlgorithm` and so is omitted. `issuerSerial` and `policies` are optional and omitted: `certHash` alone
-/// identifies the certificate.
+/// `hashAlgorithm` and so is omitted. `issuerSerial` and `policies` are optional and omitted:
+/// `certHash` alone identifies the certificate.
 pub(super) fn build(
     digest_algorithm: DigestAlgorithm,
     payload_der: &[u8],
@@ -41,9 +43,10 @@ pub(super) fn build(
     Ok(SetOf::from_vec(attributes))
 }
 
-/// The signed attributes of a countersignature over `signature`, the contents octets of the countersigned
-/// `SignerInfo.signature`: `message-digest`, `signing-certificate-v2` for a countersigner with a certificate, and
-/// `extra`. There is no `content-type` (RFC 5652 section 11.4).
+/// The signed attributes of a countersignature over `signature`, the contents octets of the
+/// countersigned `SignerInfo.signature`: `message-digest`, `signing-certificate-v2` for a
+/// countersigner with a certificate, and `extra`. There is no `content-type` (RFC 5652 section
+/// 11.4).
 pub(super) fn build_countersignature(
     digest_algorithm: DigestAlgorithm,
     signature: &[u8],
@@ -75,11 +78,12 @@ fn signing_certificate_attribute(certificate: &CryptoCertificate) -> Result<asn1
 
 /// The message that a signature of `signer_info` is made over: its signed attributes, DER-encoded.
 ///
-/// RFC 5652 section 5.4: "A separate encoding of the signedAttrs field is performed for message digest
-/// calculation. The IMPLICIT [0] tag in the signedAttrs is not used for the message digest calculation; rather, an
-/// EXPLICIT SET OF tag is used." So although the `SignerInfo` holds the attributes under the tag `[0]` (`0xA0`), what
-/// is signed starts with the universal `SET OF` tag (`0x31`); the length and contents are the same. Encoding the
-/// attributes on their own, outside the `SignerInfo`, gives that tag, and `rasn` puts the elements in DER order.
+/// RFC 5652 section 5.4: "A separate encoding of the signedAttrs field is performed for message
+/// digest calculation. The IMPLICIT [0] tag in the signedAttrs is not used for the message digest
+/// calculation; rather, an EXPLICIT SET OF tag is used." So although the `SignerInfo` holds the
+/// attributes under the tag `[0]` (`0xA0`), what is signed starts with the universal `SET OF` tag
+/// (`0x31`); the length and contents are the same. Encoding the attributes on their own, outside
+/// the `SignerInfo`, gives that tag, and `rasn` puts the elements in DER order.
 ///
 /// This is the one place this is done. Local and external signing use it, and so must verification.
 pub(crate) fn signed_attrs_tbs(signer_info: &asn1::SignerInfo) -> Result<Vec<u8>, PkixEvidenceError> {

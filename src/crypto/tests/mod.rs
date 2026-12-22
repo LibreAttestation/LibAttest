@@ -17,7 +17,8 @@ use pkcs8::{AlgorithmIdentifierRef, ObjectIdentifier, PrivateKeyInfo};
 use pkcs8::DecodePublicKey;
 use signature::Verifier;
 
-/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the
+/// past.
 const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 const ALGS: [SigningAlg; 3] = [SigningAlg::MlDsa44, SigningAlg::MlDsa65, SigningAlg::MlDsa87];
@@ -202,9 +203,9 @@ fn rustcrypto_profiles_map_to_oids_and_sign_and_verify() {
     }
 }
 
-/// The hash of an RSA-PSS signature follows the modulus size (RSA-2048 is covered above). The expected
-/// `AlgorithmIdentifier`s are OpenSSL's, from a certificate signed with `-sigopt rsa_padding_mode:pss
-/// -sigopt rsa_pss_saltlen:digest` and the hash.
+/// The hash of an RSA-PSS signature follows the modulus size (RSA-2048 is covered above). The
+/// expected `AlgorithmIdentifier`s are OpenSSL's, from a certificate signed with
+/// `-sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:digest` and the hash.
 #[test]
 fn rsa_pss_hash_follows_the_modulus_size() {
     fn check<D: sha2::Digest + sha2::digest::FixedOutputReset>(bits: u16, pem: &str, expected_algorithm: &str) {
@@ -515,8 +516,8 @@ fn pinned_key_resolver_finds_a_key_by_derived_or_mapped_key_id() {
     ))])
     .with_mapping(b"serial 1", &key);
 
-    // From OpenSSL, over the 65-byte point at the end of the SPKI:
-    // openssl pkey -pubin -in uncertified-ak.spki -outform DER | tail -c 65 | sha1sum   (and sha256sum)
+    // From OpenSSL, over the 65-byte point at the end of the SPKI: openssl pkey -pubin -in
+    // uncertified-ak.spki -outform DER | tail -c 65 | sha1sum (and sha256sum)
     let method_1 = codecs::hex::decode("a2c014cf59030387a88f6452edb9ec985c6a8e70").unwrap();
     assert_eq!(resolver.resolve(&method_1), expected);
     let rfc7093_method_1 = codecs::hex::decode("ca8ed786473c9fed0def91f15ae1cbb8c48acc24").unwrap();
@@ -525,7 +526,8 @@ fn pinned_key_resolver_finds_a_key_by_derived_or_mapped_key_id() {
     assert_eq!(resolver.resolve(b"serial 2"), None);
 }
 
-/// ECDSA verification takes its hash from the algorithm identifier, not from the curve, and doesn't accept SHA-1 or SHA-224.
+/// ECDSA verification takes its hash from the algorithm identifier, not from the curve, and doesn't
+/// accept SHA-1 or SHA-224.
 ///
 /// The vectors are OpenSSL's, each from a fresh key on the curve named in the test:
 /// `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:CURVE -out key`,

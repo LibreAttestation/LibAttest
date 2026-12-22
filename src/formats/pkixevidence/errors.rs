@@ -9,38 +9,41 @@ use crate::formats::pkixevidence::parser::UnrecognizedItem;
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PkixEvidenceError {
-    /// The Evidence breaks a rule of the draft, whether it was received (the input is malformed and is rejected) or
-    /// is being built (the caller's input would make it so, and is refused). This includes DER that is corrupt or
-    /// not canonical.
+    /// The Evidence breaks a rule of the draft, whether it was received (the input is malformed and
+    /// is rejected) or is being built (the caller's input would make it so, and is refused). This
+    /// includes DER that is corrupt or not canonical.
     InvalidEvidence(EvidenceValidationError),
 
-    /// Something in received Evidence that a Strict decoder does not recognize: an element or claim type that the
-    /// registries do not know, or an attribute that the profile does not list. It is the item that
-    /// `StrictIgnoreUnrecognized` or `Lenient` decoding would have skipped and listed in `unrecognized()`. The
-    /// caller may register the type, or decode in a less strict mode.
+    /// Something in received Evidence that a Strict decoder does not recognize: an element or claim
+    /// type that the registries do not know, or an attribute that the profile does not list. It is
+    /// the item that `StrictIgnoreUnrecognized` or `Lenient` decoding would have skipped and listed
+    /// in `unrecognized()`. The caller may register the type, or decode in a less strict mode.
     Unrecognized(UnrecognizedItem),
 
-    /// The builder was given an element or claim type, by name or OID, that the local registry does not have a
-    /// mapping for. The string is what the caller gave, for example `claim "foo"` or `element 1.2.3`. The caller may
-    /// skip it, or register the type.
+    /// The builder was given an element or claim type, by name or OID, that the local registry does
+    /// not have a mapping for. The string is what the caller gave, for example `claim "foo"` or
+    /// `element 1.2.3`. The caller may skip it, or register the type.
     UnregisteredType(String),
 
     /// A type given to [`KnownElementTypes::add`](super::KnownElementTypes::add) or
-    /// [`KnownClaimTypes::add`](super::KnownClaimTypes::add) has a name or OID that already exists in the local registry.
+    /// [`KnownClaimTypes::add`](super::KnownClaimTypes::add) has a name or OID that already exists
+    /// in the local registry.
     RegistryConflict(String),
 
-    /// The Evidence cannot be encoded while a registered signer is still waiting for its externally-generated
-    /// signature. Attach the missing signature made elsewhere, for example in an offboard HSM.
+    /// The Evidence cannot be encoded while a registered signer is still waiting for its
+    /// externally-generated signature. Attach the missing signature made elsewhere, for example in
+    /// an offboard HSM.
     Incomplete(String),
 
-    /// Signature generation failed -- due to an error with the signer's or countersigner's key, certificate, or from
-    /// the underlying cryptographic module. This includes an AK of a key type with no known CMS digest algorithm,
-    /// and asking for, or attaching, an external signature when no signer is pending.
+    /// Signature generation failed -- due to an error with the signer's or countersigner's key,
+    /// certificate, or from the underlying cryptographic module. This includes an AK of a key type
+    /// with no known CMS digest algorithm, and asking for, or attaching, an external signature when
+    /// no signer is pending.
     Signer(String),
 }
 
-/// Specific detail on why the Evidence is malformed: one variant per rule of the draft that LibAttest checks,
-/// in the CMS envelope.
+/// Specific detail on why the Evidence is malformed: one variant per rule of the draft that
+/// LibAttest checks, in the CMS envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EvidenceValidationError {
     /// When decoding: not DER, not canonical DER, not the type it should be, or with data after it.
@@ -54,9 +57,11 @@ pub enum EvidenceValidationError {
     SignedDataVersion,
     /// `SignedData.crls` is present.
     CrlsPresent,
-    /// An element of `SignedData.certificates` uses an alternative of `CertificateChoices` other than `certificate` (X.509).
+    /// An element of `SignedData.certificates` uses an alternative of `CertificateChoices` other
+    /// than `certificate` (X.509).
     CertificateAlternative,
-    /// `SignedData.signerInfos` does not have exactly one `SignerInfo`. The builder raises it for a second signer.
+    /// `SignedData.signerInfos` does not have exactly one `SignerInfo`. The builder raises it for a
+    /// second signer.
     SignerInfoCount,
     /// `SignedData.digestAlgorithms` does not contain the `SignerInfo`'s digest algorithm.
     DigestAlgorithmMissing,
@@ -64,17 +69,21 @@ pub enum EvidenceValidationError {
     EContentType,
     /// `encapContentInfo.eContent` is absent (detached content).
     EContentAbsent,
-    /// `SignerInfo.version` does not match its `sid`: 1 for `issuerAndSerialNumber`, 3 for `subjectKeyIdentifier`.
+    /// `SignerInfo.version` does not match its `sid`: 1 for `issuerAndSerialNumber`, 3 for
+    /// `subjectKeyIdentifier`.
     SignerInfoVersion,
-    /// `SignerInfo.sid` names, by `issuerAndSerialNumber`, a certificate that is not in `SignedData.certificates`.
+    /// `SignerInfo.sid` names, by `issuerAndSerialNumber`, a certificate that is not in
+    /// `SignedData.certificates`.
     SidCertificateNotIncluded,
     /// `SignerInfo.signedAttrs` is absent.
     SignedAttrsAbsent,
-    /// `signedAttrs` has other than exactly one `content-type` or `message-digest` attribute, or more than one
-    /// `signing-certificate-v2`. `countersign()` raises it for an extra signed attribute of a type that it sets
-    /// itself or that a countersignature's `signedAttrs` must not have.
+    /// `signedAttrs` has other than exactly one `content-type` or `message-digest` attribute, or
+    /// more than one `signing-certificate-v2`. `countersign()` raises it for an extra signed
+    /// attribute of a type that it sets itself or that a countersignature's `signedAttrs` must not
+    /// have.
     SignedAttributeCount,
-    /// A `content-type`, `message-digest` or `signing-certificate-v2` attribute has other than exactly one value.
+    /// A `content-type`, `message-digest` or `signing-certificate-v2` attribute has other than
+    /// exactly one value.
     AttributeValueCount,
     /// The `content-type` signed attribute is not `id-ct-pkixEvidence`.
     ContentTypeAttribute,
@@ -86,33 +95,35 @@ pub enum EvidenceValidationError {
     NoReportedElements,
     /// A `ReportedElement` has no claims: each element must contain at least one claim.
     EmptyElement,
-    /// An element or claim type is not a valid OID: fewer than two arcs, a first arc above 2, or a second arc of
-    /// 40 or more under a first arc of 0 or 1.
+    /// An element or claim type is not a valid OID: fewer than two arcs, a first arc above 2, or a
+    /// second arc of 40 or more under a first arc of 0 or 1.
     InvalidObjectIdentifier,
-    /// A claim value that is not valid for its claim type, or, for a claim type the registry does not know, not
-    /// one well-formed DER value.
+    /// A claim value that is not valid for its claim type, or, for a claim type the registry does
+    /// not know, not one well-formed DER value.
     InvalidClaimValue,
     /// A claim type that takes a value was given none.
     MissingClaimValue,
-    /// A known claim type in an element of a type other than the one it belongs to, for example a key claim in the
-    /// `platform` element.
+    /// A known claim type in an element of a type other than the one it belongs to, for example a
+    /// key claim in the `platform` element.
     ClaimElementMismatch,
     /// The `platform` element's `fipslevel` claim is not 1 to 4.
     InvalidFipsLevel,
-    /// The `platform` element's `cceallevel` claim is not in the syntax of the draft's section 5.1.5, when its
-    /// `ccscheme` begins with `ISO15408`, `CCRA` or `EUCC`; see `valid_cc_eal_level` in `asn1.rs`.
+    /// The `platform` element's `cceallevel` claim is not in the syntax of the draft's section
+    /// 5.1.5, when its `ccscheme` begins with `ISO15408`, `CCRA` or `EUCC`; see
+    /// `valid_cc_eal_level` in `asn1.rs`.
     InvalidCcEalLevel,
-    /// A `key` element claims `device-bound` but also claims that the key is not `local`, is `extractable`, or is
-    /// not `never-extractable`.
+    /// A `key` element claims `device-bound` but also claims that the key is not `local`, is
+    /// `extractable`, or is not `never-extractable`.
     ContradictoryDeviceBound,
-    /// A second element of a type that may appear only once: the `transaction` or `platform` element, or a custom
-    /// element type whose registry entry does not allow duplicates.
+    /// A second element of a type that may appear only once: the `transaction` or `platform`
+    /// element, or a custom element type whose registry entry does not allow duplicates.
     DuplicateElement,
     /// A second claim of a type that may appear only once in its element.
     DuplicateClaim,
     /// A `key` element has no `key_identifier` claim, which is mandatory.
     MissingKeyIdentifier,
-    /// Two `key` elements have the same `key_identifier`: each key's identifier must be unique in the Evidence.
+    /// Two `key` elements have the same `key_identifier`: each key's identifier must be unique in
+    /// the Evidence.
     DuplicateKeyIdentifier,
 
     // ---- the signer ----
@@ -120,8 +131,8 @@ pub enum EvidenceValidationError {
     EmptyKeyId,
     /// The signing key's SPKI is not the AK's.
     SignerKeyMismatch,
-    /// A key ID for a certified AK that is not its certificate's Subject Key Identifier, so that the `sid` would not
-    /// identify the certificate.
+    /// A key ID for a certified AK that is not its certificate's Subject Key Identifier, so that
+    /// the `sid` would not identify the certificate.
     SignerKeyIdMismatch,
 }
 

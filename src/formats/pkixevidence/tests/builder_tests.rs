@@ -1,7 +1,7 @@
 //! Building the Evidence payload and registering its signer, through the public API only.
 //!
-//! This is an integration test, so that it shows an outside caller (such as an HSM integration) needs no
-//! crate-private access. Signing is tested in `sign_verify_tests.rs`.
+//! This is an integration test, so that it shows an outside caller (such as an HSM integration)
+//! needs no crate-private access. Signing is tested in `sign_verify_tests.rs`.
 
 use attest::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate};
 use attest::crypto::ak::AkSigner;
@@ -11,7 +11,8 @@ use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
 use attest::{Signer, SigningAlg, SigningKey};
 use rasn::prelude::{ObjectIdentifier, Oid};
 
-/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the
+/// past.
 const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// Structured JSON parsed with the built-in types, as a builder that can borrow keys.
@@ -313,7 +314,8 @@ fn get_tbs_is_the_payload_that_would_be_signed() {
     assert_eq!(tbs, rasn::der::encode(&builder.to_payload_evidence().unwrap()).unwrap());
     assert_eq!(builder.get_tbs().unwrap(), tbs);
 
-    // With `auto_add_timestamp` it holds the timestamp that `sign()` would add, but the builder still has none.
+    // With `auto_add_timestamp` it holds the timestamp that `sign()` would add, but the builder
+    // still has none.
     builder.auto_add_timestamp = true;
     let with_time = builder.get_tbs().unwrap();
     assert_ne!(with_time, tbs);
@@ -325,7 +327,8 @@ fn get_tbs_is_the_payload_that_would_be_signed() {
     given.auto_add_timestamp = false;
     assert_eq!(given.get_tbs().unwrap(), given.get_tbs().unwrap());
 
-    // Empty evidence can't be encoded, unless the timestamp that `sign()` would add makes it not empty.
+    // Empty evidence can't be encoded, unless the timestamp that `sign()` would add makes it not
+    // empty.
     let mut empty = PkixEvidenceBuilder::new();
     assert!(empty.get_tbs().is_ok());
     empty.auto_add_timestamp = false;

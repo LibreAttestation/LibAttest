@@ -21,7 +21,8 @@ use super::*;
 use crate::crypto::x509::{create_test_ca_certificate, issue_test_certificate, test_extension};
 use crate::crypto::{Signer, SigningAlg, SigningKey};
 
-/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the
+/// past.
 const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 struct TestChain {

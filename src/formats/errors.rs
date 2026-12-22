@@ -6,9 +6,9 @@ use crate::formats::pkixevidence::PkixEvidenceError;
 #[non_exhaustive]
 #[derive(Debug, Eq, PartialEq)]
 pub enum FormatError {
-    /// The input is not valid in its encoding (DER, JSON or PEM), or breaks one of the format's rules for it, such
-    /// as an unsigned payload in a PEM block. Also the failure to produce output, such as asking for the PEM form
-    /// of data that has none.
+    /// The input is not valid in its encoding (DER, JSON or PEM), or breaks one of the format's
+    /// rules for it, such as an unsigned payload in a PEM block. Also the failure to produce
+    /// output, such as asking for the PEM form of data that has none.
     InvalidEncoding(String),
     /// An error of the `pkixevidence` module.
     PkixEvidenceError(PkixEvidenceError),

@@ -3,22 +3,24 @@
 //!
 //! # Regenerating this file
 //!
-//! This file is transcribed by hand from `pkix_key_attest_2026_self_contained.asn`, which is the source of truth for
-//! the model. When the draft changes, update the `.asn` file first and validate it with `dbg_tools/check_asn1.sh`
-//! (Glint). Then bring this file back in line, type by type: every `rasn` type's doc comment names the ASN.1 type
-//! it implements, so the two can be compared side by side. The transcription rules are:
+//! This file is transcribed by hand from `pkix_key_attest_2026_self_contained.asn`, which is the
+//! source of truth for the model. When the draft changes, update the `.asn` file first and validate
+//! it with `dbg_tools/check_asn1.sh` (Glint). Then bring this file back in line, type by type:
+//! every `rasn` type's doc comment names the ASN.1 type it implements, so the two can be compared
+//! side by side. The transcription rules are:
 //!
-//! - the `.asn` module is `EXPLICIT TAGS`, so a `[n]` written without `IMPLICIT` is explicit: `tag(explicit(context, n))`
-//!   here. A `[n] IMPLICIT` is `tag(context, n)`, which is `rasn`'s default for a tagged field;
+//! - the `.asn` module is `EXPLICIT TAGS`, so a `[n]` written without `IMPLICIT` is explicit:
+//!   `tag(explicit(context, n))` here. A `[n] IMPLICIT` is `tag(context, n)`, which is `rasn`'s
+//!   default for a tagged field;
 //! - `OPTIONAL` is `Option<..>`, and `DEFAULT` is `#[rasn(default = "...")]`;
-//! - `SET OF` is `SetOf<..>`, which `rasn` encodes in DER order (sorted by encoding). Decoding keeps the order it
-//!   read, so a non-canonical order is caught by re-encoding and comparing (see
+//! - `SET OF` is `SetOf<..>`, which `rasn` encodes in DER order (sorted by encoding). Decoding
+//!   keeps the order it read, so a non-canonical order is caught by re-encoding and comparing (see
 //!   [`PkixEvidence::from_der`](super::PkixEvidence::from_der));
 //! - `Opaque` (the `.asn` file's `ANY`) is [`Any`]: the bytes of one TLV, kept and never decoded.
 //!
-//! The CMS types below are the profile's *model*, not RFC 5652: only what the profile allows is defined, and every
-//! position where RFC 5652 permits more is an opaque [`Any`] slot, classified by tag, OID or presence by
-//! `profile.rs` (see decision 3 of the implementation plan).
+//! The CMS types below are the profile's *model*, not RFC 5652: only what the profile allows is
+//! defined, and every position where RFC 5652 permits more is an opaque [`Any`] slot, classified by
+//! tag, OID or presence by `profile.rs` (see decision 3 of the implementation plan).
 
 use std::collections::HashSet;
 use bouncycastle_utils::ct;
@@ -31,7 +33,8 @@ use crate::formats::pkixevidence::pkix_evidence::ClaimValueType;
 use crate::formats::pkixevidence::known_claims::KNOWN_CLAIMS;
 use crate::formats::pkixevidence::oids::{valid_oid_arcs, ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, ID_EVIDENCE_ELEMENT_KEY, ID_EVIDENCE_ELEMENT_PLATFORM, ID_EVIDENCE_ELEMENT_TRANSACTION};
 
-/// Whether `list` holds `value`, compared against every entry rather than stopping at the first match.
+/// Whether `list` holds `value`, compared against every entry rather than stopping at the first
+/// match.
 fn contains_bytes(list: &[Vec<u8>], value: &[u8]) -> bool {
     list.iter().fold(false, |found, entry| found | ct::ct_eq_bytes(entry, value))
 }
@@ -69,8 +72,8 @@ impl ReportedElement {
     }
 }
 
-/// ASN.1 `PkixEvidence ::= SEQUENCE { version INTEGER (1), reportedElements SEQUENCE SIZE (1..MAX) OF
-/// ReportedElement }`: the content that the CMS `SignedData` encapsulates.
+/// ASN.1 `PkixEvidence ::= SEQUENCE { version INTEGER (1), reportedElements SEQUENCE SIZE (1..MAX)
+/// OF ReportedElement }`: the content that the CMS `SignedData` encapsulates.
 ///
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct PkixEvidence {
@@ -86,7 +89,8 @@ impl PkixEvidence {
         }
     }
 
-    /// Perform a structural validation of the PkixEvidence (not a cryptographic signature verification).
+    /// Perform a structural validation of the PkixEvidence (not a cryptographic signature
+    /// verification).
     pub fn validate(&self) -> Result<(), EvidenceValidationError> {
         use EvidenceValidationError as Error;
 
@@ -179,7 +183,8 @@ impl PkixEvidence {
                 if key_identifiers.is_empty() {
                     return Err(Error::MissingKeyIdentifier);
                 }
-                // Compare every identifier against every previous one, rather than stopping at the first match.
+                // Compare every identifier against every previous one, rather than stopping at the
+                // first match.
                 let mut duplicate = false;
                 for id in &key_identifiers {
                     duplicate |= contains_bytes(&previous_key_identifiers, id);
@@ -222,10 +227,10 @@ impl PkixEvidence {
     }
 }
 
-/// True if `value` is a Common Criteria Evaluation Assurance Level in the syntax that the draft (-08, §5.1.5)
-/// requires of the `cceallevel` platform claim: "When the value of ccscheme begins with "ISO15408", "CCRA" or
-/// "EUCC", cceallevel describes the Evaluation Assurance Level achieved (see \[CC2022P5\]) and MUST use the following
-/// syntax, expressed in EBNF:"
+/// True if `value` is a Common Criteria Evaluation Assurance Level in the syntax that the draft
+/// (-08, §5.1.5) requires of the `cceallevel` platform claim: "When the value of ccscheme begins
+/// with "ISO15408", "CCRA" or "EUCC", cceallevel describes the Evaluation Assurance Level achieved
+/// (see \[CC2022P5\]) and MUST use the following syntax, expressed in EBNF:"
 ///
 /// ```text
 /// EAL_desc        = "EAL", Level, [ "+", SAR, { ",", SAR } ] ;
@@ -238,12 +243,13 @@ impl PkixEvidence {
 /// Digit           = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
 /// ```
 ///
-/// "Valid examples are "EAL1", "EAL4+AVA_VAN.5" and "EAL4+AVA_VAN.5,ALC_FLR.3"." The `+` marks an EAL augmented
-/// with further assurance components (SARs). Anything else is rejected, such as lowercase (`EAL4+ava_van.5`),
-/// spaces, or a trailing `+` or `,`. Only the syntax is checked, not whether a component exists in Common Criteria.
+/// "Valid examples are "EAL1", "EAL4+AVA_VAN.5" and "EAL4+AVA_VAN.5,ALC_FLR.3"." The `+` marks an
+/// EAL augmented with further assurance components (SARs). Anything else is rejected, such as
+/// lowercase (`EAL4+ava_van.5`), spaces, or a trailing `+` or `,`. Only the syntax is checked, not
+/// whether a component exists in Common Criteria.
 ///
-/// The caller applies this only when `ccscheme` begins with one of those three prefixes: the draft gives no syntax
-/// for other schemes. A failure is [`EvidenceValidationError::InvalidCcEalLevel`].
+/// The caller applies this only when `ccscheme` begins with one of those three prefixes: the draft
+/// gives no syntax for other schemes. A failure is [`EvidenceValidationError::InvalidCcEalLevel`].
 fn valid_cc_eal_level(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() < 4 || &bytes[..3] != b"EAL" || !(b'1'..=b'7').contains(&bytes[3]) {
@@ -291,16 +297,17 @@ pub struct KeyPurposes(pub SequenceOf<ObjectIdentifier>);
 
 /*** The CMS model ***/
 
-/// ASN.1 `ContentInfo ::= SEQUENCE { contentType OBJECT IDENTIFIER, content [0] EXPLICIT ANY }` (RFC 5652
-/// section 3).
+/// ASN.1 `ContentInfo ::= SEQUENCE { contentType OBJECT IDENTIFIER, content [0] EXPLICIT ANY }`
+/// (RFC 5652 section 3).
 ///
-/// The profile allows only `id-signedData`, so `content` is a `SignedData`. It is an opaque slot, so that the
-/// `contentType` is read and checked before the content is decoded.
+/// The profile allows only `id-signedData`, so `content` is a `SignedData`. It is an opaque slot,
+/// so that the `contentType` is read and checked before the content is decoded.
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct ContentInfo {
     #[rasn(identifier = "contentType")]
     pub content_type: ObjectIdentifier,
-    /// Opaque slot for RFC 5652's `content [0] EXPLICIT ANY DEFINED BY contentType`. Profile rule: a `SignedData`.
+    /// Opaque slot for RFC 5652's `content [0] EXPLICIT ANY DEFINED BY contentType`. Profile rule:
+    /// a `SignedData`.
     #[rasn(tag(explicit(context, 0)))]
     pub content: Any,
 }
@@ -315,25 +322,25 @@ pub struct SignedData {
     pub digest_algorithms: SetOf<AlgorithmIdentifier>,
     #[rasn(identifier = "encapContentInfo")]
     pub encap_content_info: EncapsulatedContentInfo,
-    /// Opaque slot for the elements of RFC 5652's `CertificateSet`, a `SET OF CertificateChoices`. Profile rule:
-    /// only the `certificate` alternative, which is a universal SEQUENCE and is parsed by `crypto::x509`; the
-    /// `[0]` to `[3]` alternatives are rejected, classified by tag.
+    /// Opaque slot for the elements of RFC 5652's `CertificateSet`, a `SET OF CertificateChoices`.
+    /// Profile rule: only the `certificate` alternative, which is a universal SEQUENCE and is
+    /// parsed by `crypto::x509`; the `[0]` to `[3]` alternatives are rejected, classified by tag.
     #[rasn(tag(context, 0))]
     pub certificates: Option<SetOf<Any>>,
-    /// Opaque slot for the elements of RFC 5652's `RevocationInfoChoices`. Profile rule: absent. Its presence is
-    /// the error.
+    /// Opaque slot for the elements of RFC 5652's `RevocationInfoChoices`. Profile rule: absent.
+    /// Its presence is the error.
     #[rasn(tag(context, 1))]
     pub crls: Option<SetOf<Any>>,
     #[rasn(identifier = "signerInfos")]
     pub signer_infos: SetOf<SignerInfo>,
 }
 
-/// ASN.1 `EncapsulatedContentInfo ::= SEQUENCE { eContentType OBJECT IDENTIFIER, eContent [0] EXPLICIT OCTET
-/// STRING OPTIONAL }` (RFC 5652 section 5.2).
+/// ASN.1 `EncapsulatedContentInfo ::= SEQUENCE { eContentType OBJECT IDENTIFIER, eContent [0]
+/// EXPLICIT OCTET STRING OPTIONAL }` (RFC 5652 section 5.2).
 ///
-/// Profile: `eContentType` is `id-ct-pkixEvidence`, and `eContent` is present, holding exactly one DER
-/// [`PkixEvidence`]. It is `OPTIONAL` here as in RFC 5652, so that its absence is a profile violation and not a
-/// decoding failure.
+/// Profile: `eContentType` is `id-ct-pkixEvidence`, and `eContent` is present, holding exactly one
+/// DER [`PkixEvidence`]. It is `OPTIONAL` here as in RFC 5652, so that its absence is a profile
+/// violation and not a decoding failure.
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct EncapsulatedContentInfo {
     #[rasn(identifier = "eContentType")]
@@ -344,9 +351,9 @@ pub struct EncapsulatedContentInfo {
 
 /// ASN.1 `SignerInfo` (RFC 5652 section 5.3).
 ///
-/// Profile: `version` is 1 with `issuerAndSerialNumber` and 3 with `subjectKeyIdentifier`; `signedAttrs` is
-/// present (it is `OPTIONAL` here so that its absence is a profile violation); `unsignedAttrs` holds only
-/// `countersignature` attributes.
+/// Profile: `version` is 1 with `issuerAndSerialNumber` and 3 with `subjectKeyIdentifier`;
+/// `signedAttrs` is present (it is `OPTIONAL` here so that its absence is a profile violation);
+/// `unsignedAttrs` holds only `countersignature` attributes.
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct SignerInfo {
     pub version: Integer,
@@ -362,8 +369,8 @@ pub struct SignerInfo {
     pub unsigned_attrs: Option<SetOf<Attribute>>,
 }
 
-/// ASN.1 `SignerIdentifier ::= CHOICE { issuerAndSerialNumber IssuerAndSerialNumber, subjectKeyIdentifier [0]
-/// IMPLICIT OCTET STRING }` (RFC 5652 section 5.3).
+/// ASN.1 `SignerIdentifier ::= CHOICE { issuerAndSerialNumber IssuerAndSerialNumber,
+/// subjectKeyIdentifier [0] IMPLICIT OCTET STRING }` (RFC 5652 section 5.3).
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 #[rasn(choice)]
 pub enum SignerIdentifier {
@@ -373,49 +380,53 @@ pub enum SignerIdentifier {
     SubjectKeyIdentifier(OctetString),
 }
 
-/// ASN.1 `IssuerAndSerialNumber ::= SEQUENCE { issuer ANY, serialNumber INTEGER }` (RFC 5652 section 10.2.4).
+/// ASN.1 `IssuerAndSerialNumber ::= SEQUENCE { issuer ANY, serialNumber INTEGER }` (RFC 5652
+/// section 10.2.4).
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct IssuerAndSerialNumber {
-    /// Opaque slot for RFC 5280's `Name`, which the model does not define. Profile rule: it is compared byte for
-    /// byte with the issuer DER of an included certificate.
+    /// Opaque slot for RFC 5280's `Name`, which the model does not define. Profile rule: it is
+    /// compared byte for byte with the issuer DER of an included certificate.
     pub issuer: Any,
     #[rasn(identifier = "serialNumber")]
     pub serial_number: Integer,
 }
 
-/// ASN.1 `Attribute ::= SEQUENCE { attrType OBJECT IDENTIFIER, attrValues SET OF AttributeValue }` (RFC 5652
-/// section 5.3), for both signed and unsigned attributes.
+/// ASN.1 `Attribute ::= SEQUENCE { attrType OBJECT IDENTIFIER, attrValues SET OF AttributeValue }`
+/// (RFC 5652 section 5.3), for both signed and unsigned attributes.
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct Attribute {
     #[rasn(identifier = "attrType")]
     pub attr_type: ObjectIdentifier,
-    /// Opaque slot for RFC 5652's `AttributeValue ::= ANY DEFINED BY attrType`. Profile rule: decoded only for
-    /// the attributes the profile recognizes (`content-type`, `message-digest`, `signing-certificate-v2`);
-    /// `countersignature` is recognized by its OID only. The values of any other attribute are never decoded.
+    /// Opaque slot for RFC 5652's `AttributeValue ::= ANY DEFINED BY attrType`. Profile rule:
+    /// decoded only for the attributes the profile recognizes (`content-type`, `message-digest`,
+    /// `signing-certificate-v2`); `countersignature` is recognized by its OID only. The values of
+    /// any other attribute are never decoded.
     #[rasn(identifier = "attrValues")]
     pub attr_values: SetOf<Any>,
 }
 
-/// ASN.1 `SigningCertificateV2 ::= SEQUENCE { certs SEQUENCE OF ESSCertIDv2, policies ANY OPTIONAL }` (RFC 5035
-/// section 3), the value of the `signing-certificate-v2` attribute.
+/// ASN.1 `SigningCertificateV2 ::= SEQUENCE { certs SEQUENCE OF ESSCertIDv2, policies ANY OPTIONAL
+/// }` (RFC 5035 section 3), the value of the `signing-certificate-v2` attribute.
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct SigningCertificateV2 {
     pub certs: SequenceOf<EssCertIdV2>,
-    /// Opaque slot for RFC 5035's `policies SEQUENCE OF PolicyInformation`. Profile rule: LibAttest never emits it;
-    /// if present it is neither decoded nor checked, and verification reports its DER.
+    /// Opaque slot for RFC 5035's `policies SEQUENCE OF PolicyInformation`. Profile rule: LibAttest
+    /// never emits it; if present it is neither decoded nor checked, and verification reports its
+    /// DER.
     pub policies: Option<Any>,
 }
 
-/// ASN.1 `ESSCertIDv2 ::= SEQUENCE { hashAlgorithm AlgorithmIdentifier DEFAULT sha256, certHash OCTET STRING,
-/// issuerSerial ANY OPTIONAL }` (RFC 5035 section 4).
+/// ASN.1 `ESSCertIDv2 ::= SEQUENCE { hashAlgorithm AlgorithmIdentifier DEFAULT sha256, certHash
+/// OCTET STRING, issuerSerial ANY OPTIONAL }` (RFC 5035 section 4).
 #[derive(AsnType, Debug, Clone, Decode, Encode, PartialEq, Eq, Hash)]
 pub struct EssCertIdV2 {
     #[rasn(default = "sha256_algorithm_identifier", identifier = "hashAlgorithm")]
     pub hash_algorithm: AlgorithmIdentifier,
     #[rasn(identifier = "certHash")]
     pub cert_hash: OctetString,
-    /// Opaque slot for RFC 5035's `issuerSerial IssuerSerial`, which needs `GeneralNames`. Profile rule: LibAttest
-    /// never emits it; if present it is neither decoded nor checked, and verification reports its DER.
+    /// Opaque slot for RFC 5035's `issuerSerial IssuerSerial`, which needs `GeneralNames`. Profile
+    /// rule: LibAttest never emits it; if present it is neither decoded nor checked, and
+    /// verification reports its DER.
     #[rasn(identifier = "issuerSerial")]
     pub issuer_serial: Option<Any>,
 }

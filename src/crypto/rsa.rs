@@ -1,8 +1,9 @@
-//! RSA-PSS on RustCrypto's `rsa` crate: an implementation of [`Signer`], and signature verification.
+//! RSA-PSS on RustCrypto's `rsa` crate: an implementation of [`Signer`], and signature
+//! verification.
 //!
-//! Signing takes the hash from the key's modulus size ([`DigestAlgorithm::for_rsa_pss_signing`]), with MGF1 over the
-//! same hash and a salt of the hash's length. Verification takes the digest and salt length from the signature's
-//! `AlgorithmIdentifier`, whatever the key size.
+//! Signing takes the hash from the key's modulus size ([`DigestAlgorithm::for_rsa_pss_signing`]),
+//! with MGF1 over the same hash and a salt of the hash's length. Verification takes the digest and
+//! salt length from the signature's `AlgorithmIdentifier`, whatever the key size.
 
 use super::{CryptoError, Signer, SigningAlg, verify_signature::DigestAlgorithm};
 use pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
@@ -126,7 +127,8 @@ impl Signer for Key {
     }
 }
 
-/// The DER `AlgorithmIdentifier` of RSA-PSS with `digest`, MGF1 with `digest`, and a salt as long as the digest.
+/// The DER `AlgorithmIdentifier` of RSA-PSS with `digest`, MGF1 with `digest`, and a salt as long
+/// as the digest.
 fn pss_algorithm_identifier(digest: DigestAlgorithm) -> Vec<u8> {
     let arc = digest.oid_last_arc();
     let salt_len = digest.output_len() as u8;

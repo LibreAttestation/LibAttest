@@ -13,7 +13,8 @@
 //! element from a claim whose value is itself nested, so the form keeps the element level fixed.
 //! Custom *claims* on the built-in elements work, given registries that know them.
 //! 
-//! TODO: I'm not actually sure that this is true; custom elements should work, as long as they are registered.
+//! TODO: I'm not actually sure that this is true; custom elements should work, as long as they are
+//! registered.
 //!
 //! Binary claims are base64; time claims are integer Unix seconds or RFC 3339 strings; the
 //! `key_purpose` claim is a list of key capability names (such as `"sign"`) or dotted OIDs.
@@ -116,9 +117,9 @@ fn to_claims(
 /// Parses structured PkixEvidence JSON and adds its elements to `evidence`, in the order
 /// platform, transaction, keys.
 ///
-/// Elements can't exist outside the [`PkixEvidenceBuilder`] that defines their types, so rather than
-/// returning loose elements this fills the evidence you give it. Because the evidence is passed
-/// in, it can carry custom element and claim types.
+/// Elements can't exist outside the [`PkixEvidenceBuilder`] that defines their types, so rather
+/// than returning loose elements this fills the evidence you give it. Because the evidence is
+/// passed in, it can carry custom element and claim types.
 ///
 /// On error, `evidence` may already contain the elements that were added before the failure.
 pub(crate) fn parse_structured(json: &str, evidence: &mut PkixEvidenceBuilder<'_, '_>) -> Result<(), FormatError> {
@@ -192,8 +193,9 @@ fn decode_claim<T: rasn::Decode>(der: &[u8]) -> Result<T, String> {
 pub(crate) enum Unknown {
     /// It is an error: the structured form that [`parse_structured`] accepts names everything.
     Reject,
-    /// It is shown under its dotted OID, always in an array, since nothing says whether it may repeat. A claim's
-    /// value is the base64 of its DER. For displaying signed Evidence, which may hold such items.
+    /// It is shown under its dotted OID, always in an array, since nothing says whether it may
+    /// repeat. A claim's value is the base64 of its DER. For displaying signed Evidence, which may
+    /// hold such items.
     ShowByOid,
 }
 
@@ -259,15 +261,15 @@ fn push(object: &mut serde_json::Map<String, Value>, name: String, value: Value)
 /// {
 ///   "verified": false,
 ///   "PkixEvidence": { … },
-///   "signerInfo": { "sid", "digestAlgorithm", "signatureAlgorithm", "signedAttrs", "unsignedAttrs",
-///                   "countersignatures" },
+///   "signerInfo": { "sid", "digestAlgorithm", "signatureAlgorithm", "signedAttrs",
+///                   "unsignedAttrs", "countersignatures" },
 ///   "certificates": [ … ],
 ///   "ignored": [ … ]
 /// }
 /// ```
 ///
-/// With a `report`, which only verified Evidence has, `verified` is `true` and the report is under `"report"`.
-/// Fails while the signer is pending.
+/// With a `report`, which only verified Evidence has, `verified` is `true` and the report is under
+/// `"report"`. Fails while the signer is pending.
 pub(super) fn render_signed<S: VerificationState>(
     evidence: &PkixEvidence<'_, S>,
     report: Option<&PkixEvidenceVerificationReport>,

@@ -1,4 +1,5 @@
-//! That signed PKIX Evidence behaves as every [`EvidenceFormat`] must, through the shared framework in `test_framework/src/evidence_format_tests.rs`.
+//! That signed PKIX Evidence behaves as every [`EvidenceFormat`] must, through the shared framework
+//! in `test_framework/src/evidence_format_tests.rs`.
 
 use attest::crypto::ak::AkSigner;
 use attest::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder, Unverified};

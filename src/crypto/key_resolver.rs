@@ -38,9 +38,10 @@ pub enum ResolvedKey {
 
 /// The stock key ID resolver, over pinned AK public keys.
 ///
-/// A key ID resolves to the key that it was explicitly mapped to with [`Self::with_mapping`], and otherwise to the
-/// pinned key from which it is derived: by RFC 5280 section 4.2.1.2 method (1), or by method 1, 2 or 3 of RFC 7093
-/// section 2. Any other key ID resolves to nothing. The keys are trusted as given, as uncertified AKs.
+/// A key ID resolves to the key that it was explicitly mapped to with [`Self::with_mapping`], and
+/// otherwise to the pinned key from which it is derived: by RFC 5280 section 4.2.1.2 method (1), or
+/// by method 1, 2 or 3 of RFC 7093 section 2. Any other key ID resolves to nothing. The keys are
+/// trusted as given, as uncertified AKs.
 ///
 /// A [`KeyIdResolver`] is a closure, so give the verifier one that calls [`Self::resolve`]:
 ///
@@ -95,8 +96,9 @@ impl PinnedKeyResolver {
     }
 }
 
-/// The key IDs of the DER `SubjectPublicKeyInfo` of a [`PublicKey`]: RFC 5280's method (1), then the leftmost 160
-/// bits of the SHA-256, SHA-384 and SHA-512 hashes of the `subjectPublicKey` bits (RFC 7093 methods 1 to 3).
+/// The key IDs of the DER `SubjectPublicKeyInfo` of a [`PublicKey`]: RFC 5280's method (1), then
+/// the leftmost 160 bits of the SHA-256, SHA-384 and SHA-512 hashes of the `subjectPublicKey` bits
+/// (RFC 7093 methods 1 to 3).
 fn derived_key_ids(spki_der: &[u8]) -> [Vec<u8>; 4] {
     const PARSED: &str = "a PublicKey holds a SubjectPublicKeyInfo that has been parsed";
     let spki = SubjectPublicKeyInfoOwned::from_der(spki_der).expect(PARSED);

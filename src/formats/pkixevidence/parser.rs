@@ -7,14 +7,16 @@ use rasn::prelude::ObjectIdentifier;
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 
 
-/// Something in received Evidence that this module's decoders do not recognize, and that a decoding mode may skip.
+/// Something in received Evidence that this module's decoders do not recognize, and that a decoding
+/// mode may skip.
 ///
 /// It is shown with dotted OIDs, as `Display` text and as JSON, for example
 /// `{"type": "signed_attribute", "oid": "1.2.840.113549.1.9.5"}` or
 /// `{"type": "claim", "element_type": "...", "claim_type": "..."}`.
 ///
-/// There is no signer in the attribute variants: the Evidence has exactly one `SignerInfo`, and the attributes of
-/// a countersignature's `SignerInfo` are never reported (they are exempt in every mode).
+/// There is no signer in the attribute variants: the Evidence has exactly one `SignerInfo`, and the
+/// attributes of a countersignature's `SignerInfo` are never reported (they are exempt in every
+/// mode).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnrecognizedItem {
     /// An element type that the registry does not know.
@@ -25,8 +27,8 @@ pub enum UnrecognizedItem {
         claim_type: ObjectIdentifier,
     },
     /// A signed attribute of the `SignerInfo` other than `content-type`, `message-digest` and
-    /// `signing-certificate-v2`. That includes `signing-time`, which the draft forbids but which LibAttest never
-    /// reads.
+    /// `signing-certificate-v2`. That includes `signing-time`, which the draft forbids but which
+    /// LibAttest never reads.
     SignedAttribute(ObjectIdentifier),
     /// An unsigned attribute of the `SignerInfo` other than `countersignature`.
     UnsignedAttribute(ObjectIdentifier),

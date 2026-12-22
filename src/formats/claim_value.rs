@@ -1,4 +1,5 @@
-//! [`ClaimValue`], the format-independent value of a claim, and its conversions to and from Rust's standard types.
+//! [`ClaimValue`], the format-independent value of a claim, and its conversions to and from Rust's
+//! standard types.
 
 /// General abstract data types supported by attestation formats.
 /// Not all types will be supported by all
@@ -14,8 +15,9 @@ pub enum ClaimValue {
     /// This is the library-wide standard; some formats may need to convert this into a different
     /// datetime representation.
     ///
-    /// This is a plain integer rather than `SystemTime` or a `chrono` type so that the data model has no dependency
-    /// on `std` or on a date-time crate, and matches the `u64` seconds taken by the verifier.
+    /// This is a plain integer rather than `SystemTime` or a `chrono` type so that the data model
+    /// has no dependency on `std` or on a date-time crate, and matches the `u64` seconds taken by
+    /// the verifier.
     Time(u64),
 
     Array(Vec<ClaimValue>),
@@ -52,13 +54,14 @@ impl std::error::Error for TimeConversionError {}
 
 // Conversions between `ClaimValue::Time` and the standard Rust time types.
 //
-// These are `TryFrom`, not `From`: a `SystemTime` or `DateTime` before 1970 has no `ClaimValue::Time`, and a
-// `ClaimValue` that is not `Time` has no time. A caller therefore writes `SystemTime::now().try_into()?`, since
-// `add_claim_by_name` and friends take `impl Into<ClaimValue>`. Sub-second precision is dropped (rounded down).
+// These are `TryFrom`, not `From`: a `SystemTime` or `DateTime` before 1970 has no
+// `ClaimValue::Time`, and a `ClaimValue` that is not `Time` has no time. A caller therefore writes
+// `SystemTime::now().try_into()?`, since `add_claim_by_name` and friends take
+// `impl Into<ClaimValue>`. Sub-second precision is dropped (rounded down).
 //
-// TODO: these use `std::time::SystemTime` and `chrono`, so they will need to be feature-gated out of the future
-//       `no_std` build. `ClaimValue::Time` itself is a plain `u64` and stays. For `chrono`, that build will also need
-//       `default-features = false`.
+// TODO: these use `std::time::SystemTime` and `chrono`, so they will need to be feature-gated out
+//       of the future `no_std` build. `ClaimValue::Time` itself is a plain `u64` and stays. For
+//       `chrono`, that build will also need `default-features = false`.
 
 impl TryFrom<std::time::SystemTime> for ClaimValue {
     type Error = TimeConversionError;

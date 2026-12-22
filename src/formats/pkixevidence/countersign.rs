@@ -1,12 +1,13 @@
-//! Countersignatures (RFC 5652 section 11.4) on the Attester's `SignerInfo`: [`PkixEvidence::countersign`] makes
-//! them, and [`PkixEvidence::verify`] lists and checks them.
+//! Countersignatures (RFC 5652 section 11.4) on the Attester's `SignerInfo`:
+//! [`PkixEvidence::countersign`] makes them, and [`PkixEvidence::verify`] lists and checks them.
 //!
-//! The key of a countersigner, such as a third-party Endorser, is an EK (Endorser Key). EK trust, [`EkTrust`], is
-//! kept apart from AK trust, and the two never stand in for each other.
+//! The key of a countersigner, such as a third-party Endorser, is an EK (Endorser Key). EK trust,
+//! [`EkTrust`], is kept apart from AK trust, and the two never stand in for each other.
 //!
-//! The draft says that it defines no processing rules for countersignatures. LibAttest applies RFC 5652 section
-//! 11.4 and, for `signing-certificate-v2`, the rules it applies to the AK. Countersignatures of countersignatures
-//! are not processed. See `draft-ambiguities.md`, questions 4, 10, 18 and 19.
+//! The draft says that it defines no processing rules for countersignatures. LibAttest applies RFC
+//! 5652 section 11.4 and, for `signing-certificate-v2`, the rules it applies to the AK.
+//! Countersignatures of countersignatures are not processed. See `draft-ambiguities.md`, questions
+//! 4, 10, 18 and 19.
 
 use bouncycastle_utils::ct;
 use rasn::prelude::{Any, Integer, OctetString, SetOf};
@@ -35,18 +36,19 @@ use crate::verifier::verification_report::SignatureStatus;
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::ParsingMode;
 
-/// The label of a pinned EK key in [`CountersignatureReport::ek_identity`]; `ek_spki` says which key it is.
+/// The label of a pinned EK key in [`CountersignatureReport::ek_identity`]; `ek_spki` says which
+/// key it is.
 const PINNED_EK: &str = "explicitly-trusted EK key";
 
-/// The EK keys and certificates LibAttest verifies countersignatures against. Separate from the AK trust
-/// store, so that an EK is never accepted as an AK, or the reverse.
+/// The EK keys and certificates LibAttest verifies countersignatures against. Separate from the AK
+/// trust store, so that an EK is never accepted as an AK, or the reverse.
 ///
 /// With all three empty, countersignatures are listed and not verified, as without an `EkTrust`.
 #[derive(Clone, Copy)]
 pub struct EkTrust<'ek> {
-    /// Pinned raw EK public keys, trusted as given. A countersigner certificate for one of them needs no path, but
-    /// must still have the `digitalSignature` key usage. The report returns it as
-    /// [`CountersignatureReport::ek_certificate`].
+    /// Pinned raw EK public keys, trusted as given. A countersigner certificate for one of them
+    /// needs no path, but must still have the `digitalSignature` key usage. The report returns it
+    /// as [`CountersignatureReport::ek_certificate`].
     pub ek_keys: &'ek [SubjectPublicKey],
     /// EK certificates not carried in the Evidence, and intermediates for path building.
     pub ek_certificates: &'ek [CryptoCertificate],
@@ -54,22 +56,25 @@ pub struct EkTrust<'ek> {
     pub trust_anchors: &'ek [CryptoCertificate],
 }
 
-/// One countersignature, as found and (with an [`EkTrust`]) verified. Everything a caller needs to apply its
-/// own countersignature policy.
+/// One countersignature, as found and (with an [`EkTrust`]) verified. Everything a caller needs to
+/// apply its own countersignature policy.
 ///
-/// Nothing here affects whether the Evidence passes. Unless `status` is `Ok`, treat every field as unverified
-/// input: a countersignature is an unsigned attribute, which anyone can add to the Evidence.
+/// Nothing here affects whether the Evidence passes. Unless `status` is `Ok`, treat every field as
+/// unverified input: a countersignature is an unsigned attribute, which anyone can add to the
+/// Evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CountersignatureReport {
     /// `NotVerified` (no EK trust was given), `Ok`, `InvalidSignature` (a bad signature or a wrong
     /// `message-digest`), `Malformed`, `Unsupported` or `ValidButUntrusted`.
     pub status: SignatureStatus,
     pub status_msg: Option<String>,
-    /// The EK's identity for display and for the caller's policy: the EK certificate's subject DN, or a
-    /// label for a pinned key, whether or not there is a certificate for it. `None` if the EK wasn't resolved.
+    /// The EK's identity for display and for the caller's policy: the EK certificate's subject DN,
+    /// or a label for a pinned key, whether or not there is a certificate for it. `None` if the EK
+    /// wasn't resolved.
     pub ek_identity: Option<String>,
-    /// The EK certificate the countersignature was checked with, as DER. `None` if the EK wasn't resolved, or is a
-    /// pinned key with no certificate at hand. The caller applies any further certificate policy to it.
+    /// The EK certificate the countersignature was checked with, as DER. `None` if the EK wasn't
+    /// resolved, or is a pinned key with no certificate at hand. The caller applies any further
+    /// certificate policy to it.
     ///
     /// For a pinned key no path is checked, only that the certificate is for that key and asserts
     /// `digitalSignature`: nobody has vouched for its names, validity period or extensions.
@@ -84,28 +89,32 @@ pub struct CountersignatureReport {
     pub format_specific_details: PkixCountersignatureDetails,
 }
 
-/// What only PKIX Evidence reports about a countersignature, as the `format_specific_details` of its
-/// [`CountersignatureReport`]: what is CMS's own, namely its `SignerInfo` fields and attributes.
+/// What only PKIX Evidence reports about a countersignature, as the `format_specific_details` of
+/// its [`CountersignatureReport`]: what is CMS's own, namely its `SignerInfo` fields and
+/// attributes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PkixCountersignatureDetails {
-    /// The countersignature's `sid`, serialized as the base64 of its DER. `None` if the value doesn't decode.
+    /// The countersignature's `sid`, serialized as the base64 of its DER. `None` if the value
+    /// doesn't decode.
     #[serde(serialize_with = "serialize_sid")]
     pub sid: Option<asn1::SignerIdentifier>,
     /// The OID of the countersignature's digest algorithm, for display.
     pub digest_algorithm: Option<String>,
     /// The countersignature's signature algorithm, for display.
     pub algorithm: Option<String>,
-    /// The signed attributes, raw: everything except `message-digest`, which LibAttest checks itself. That includes
-    /// `signing-certificate-v2`, whose `policies` and `issuerSerial` are reported and not checked. Authenticated by
-    /// the EK only when `status` is `Ok`; otherwise listed for information.
+    /// The signed attributes, raw: everything except `message-digest`, which LibAttest checks
+    /// itself. That includes `signing-certificate-v2`, whose `policies` and `issuerSerial` are
+    /// reported and not checked. Authenticated by the EK only when `status` is `Ok`; otherwise
+    /// listed for information.
     pub attrs: Vec<asn1::Attribute>,
-    /// The countersignature's unsigned attributes, a countersignature of this countersignature among them. None is
-    /// processed, and **none is ever authenticated**, whatever `status` is.
+    /// The countersignature's unsigned attributes, a countersignature of this countersignature
+    /// among them. None is processed, and **none is ever authenticated**, whatever `status` is.
     pub unsigned_attrs: Vec<asn1::Attribute>,
 }
 
-/// As `{"oid": "…", "values": ["…"]}`, each value being the base64 of its DER, like the binary values in the rest of
-/// the JSON display. A list of attributes is a list of such objects, so each OID stays with its own values.
+/// As `{"oid": "…", "values": ["…"]}`, each value being the base64 of its DER, like the binary
+/// values in the rest of the JSON display. A list of attributes is a list of such objects, so each
+/// OID stays with its own values.
 impl Serialize for asn1::Attribute {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let values: Vec<String> =
@@ -141,31 +150,33 @@ fn serialize_sid<S: Serializer>(sid: &Option<asn1::SignerIdentifier>, serializer
 }
 
 impl<'reg> PkixEvidence<'reg, Unverified> {
-    /// Countersigns the Attester's signature with the EK `key` (RFC 5652 section 11.4), as an Endorser does. The
-    /// countersignature is added to the `SignerInfo`'s `unsignedAttrs`, and `cert` and `chain` to
-    /// `SignedData.certificates`, each once. Neither is covered by the AK's signature, which stays valid, and
-    /// countersignatures already there are kept.
+    /// Countersigns the Attester's signature with the EK `key` (RFC 5652 section 11.4), as an
+    /// Endorser does. The countersignature is added to the `SignerInfo`'s `unsignedAttrs`, and
+    /// `cert` and `chain` to `SignedData.certificates`, each once. Neither is covered by the AK's
+    /// signature, which stays valid, and countersignatures already there are kept.
     ///
-    /// Nothing is verified: not the AK's signature, and not the certificates. An Endorser that should only endorse
-    /// verified Evidence verifies it first, and then uses `into_unverified()`.
+    /// Nothing is verified: not the AK's signature, and not the certificates. An Endorser that
+    /// should only endorse verified Evidence verifies it first, and then uses `into_unverified()`.
     ///
-    /// - With `cert`, the `sid` is its `issuerAndSerialNumber`, or with `key_id` a `subjectKeyIdentifier`, and
-    ///   `key_id` must then be the certificate's Subject Key Identifier.
-    /// - Without `cert`, the `sid` is a `subjectKeyIdentifier`: `key_id`, or if `None` the one derived from the key
-    ///   by RFC 5280 method (1).
+    /// - With `cert`, the `sid` is its `issuerAndSerialNumber`, or with `key_id` a
+    ///   `subjectKeyIdentifier`, and `key_id` must then be the certificate's Subject Key
+    ///   Identifier.
+    /// - Without `cert`, the `sid` is a `subjectKeyIdentifier`: `key_id`, or if `None` the one
+    ///   derived from the key by RFC 5280 method (1).
     ///
-    /// There are always signed attributes: `message-digest`, `signing-certificate-v2` if there is a `cert`, and
-    /// `extra_signed_attrs`, such as the attribute that the draft says SHOULD name the type of the
-    /// countersignature.
+    /// There are always signed attributes: `message-digest`, `signing-certificate-v2` if there is a
+    /// `cert`, and `extra_signed_attrs`, such as the attribute that the draft says SHOULD name the
+    /// type of the countersignature.
     ///
     /// # Errors
     /// - [`PkixEvidenceError::Incomplete`] while the Attester's signer is pending;
-    /// - [`Invalid::EmptyKeyId`], or [`Invalid::SignerKeyIdMismatch`] for a `key_id` that is not the certificate's;
+    /// - [`Invalid::EmptyKeyId`], or [`Invalid::SignerKeyIdMismatch`] for a `key_id` that is not
+    ///   the certificate's;
     /// - [`Invalid::SignedAttributeCount`] for an extra `content-type`, `message-digest`,
     ///   `signing-certificate-v2` or `countersignature` attribute;
     /// - [`Invalid::InvalidEncoding`] for an extra attribute value that is not one DER value;
-    /// - [`PkixEvidenceError::Signer`] if `cert` doesn't match `key`, the key's type is not supported, or signing
-    ///   fails.
+    /// - [`PkixEvidenceError::Signer`] if `cert` doesn't match `key`, the key's type is not
+    ///   supported, or signing fails.
     ///
     /// On any error, `self` is unchanged.
     pub fn countersign(
@@ -265,8 +276,8 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         });
         signed_data.signer_infos = SetOf::from_vec(vec![signer_info]);
 
-        // Read the result back as a decoder does: it is checked before `self` changes, and the sets are then held in
-        // the DER order that a receiver sees.
+        // Read the result back as a decoder does: it is checked before `self` changes, and the sets
+        // are then held in the DER order that a receiver sees.
         let content = codecs::der::encode_any(&signed_data).map_err(|_| Invalid::InvalidEncoding)?;
         let content_info = asn1::ContentInfo { content_type: oids::ID_SIGNED_DATA.clone(), content };
         let der = codecs::der::encode(&content_info).map_err(|_| Invalid::InvalidEncoding)?;
@@ -277,8 +288,8 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     }
 }
 
-/// The attributes that `countersign()` sets itself, or that a countersignature's signed attributes must not have:
-/// `content-type` and `countersignature` (RFC 5652 sections 11.1 and 11.4).
+/// The attributes that `countersign()` sets itself, or that a countersignature's signed attributes
+/// must not have: `content-type` and `countersignature` (RFC 5652 sections 11.1 and 11.4).
 fn check_extra_signed_attributes(attributes: &[asn1::Attribute]) -> Result<(), PkixEvidenceError> {
     for attribute in attributes {
         let reserved = [
@@ -313,8 +324,8 @@ impl From<Outcome> for Endorsement {
 }
 
 impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
-    /// The report on each countersignature of the `SignerInfo`, in order of appearance; none while the signer is
-    /// pending.
+    /// The report on each countersignature of the `SignerInfo`, in order of appearance; none while
+    /// the signer is pending.
     pub(super) fn countersignature_reports(
         &self,
         ek_trust: Option<&EkTrust<'_>>,
@@ -336,7 +347,8 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             .collect()
     }
 
-    /// The report on the countersignature `value` of `countersigned`. Without `ek_trust` it is only listed.
+    /// The report on the countersignature `value` of `countersigned`. Without `ek_trust` it is only
+    /// listed.
     fn countersignature_report(
         &self,
         countersigned: &asn1::SignerInfo,
@@ -393,8 +405,8 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         report
     }
 
-    /// Verifies `countersignature` over `countersigned`'s signature, finds its EK and establishes trust in it. The
-    /// AK trust store is never consulted.
+    /// Verifies `countersignature` over `countersigned`'s signature, finds its EK and establishes
+    /// trust in it. The AK trust store is never consulted.
     fn check_countersignature(
         &self,
         countersigned: &asn1::SignerInfo,
@@ -535,8 +547,8 @@ impl<S: VerificationState> PkixEvidence<'_, S> {
     }
 }
 
-/// RFC 5652 section 11.4: there is no `content-type`, and `message-digest` is that of the countersigned
-/// `SignerInfo`'s signature.
+/// RFC 5652 section 11.4: there is no `content-type`, and `message-digest` is that of the
+/// countersigned `SignerInfo`'s signature.
 fn check_countersignature_attributes(
     countersigned: &asn1::SignerInfo,
     countersignature: &asn1::SignerInfo,
@@ -561,7 +573,8 @@ fn check_countersignature_attributes(
     Ok(())
 }
 
-/// An EK certificate needs the `digitalSignature` key usage. Path validation doesn't check a leaf's key usage.
+/// An EK certificate needs the `digitalSignature` key usage. Path validation doesn't check a leaf's
+/// key usage.
 fn check_ek_key_usage(certificate: &CryptoCertificate) -> Result<(), Outcome> {
     let unacceptable = |why: &str| Outcome::malformed(format!("The EK certificate is unacceptable: {why}"));
     match certificate.key_usage() {
@@ -572,9 +585,10 @@ fn check_ek_key_usage(certificate: &CryptoCertificate) -> Result<(), Outcome> {
     }
 }
 
-/// A countersigner with no certificate at hand: it may be any of the pinned EK keys, since a countersignature
-/// carries no key of its own. If none verifies, but the `sid` is a key ID derived from one of them (by the methods of
-/// [`PinnedKeyResolver`]), that key is the signer's and the signature is bad.
+/// A countersigner with no certificate at hand: it may be any of the pinned EK keys, since a
+/// countersignature carries no key of its own. If none verifies, but the `sid` is a key ID derived
+/// from one of them (by the methods of [`PinnedKeyResolver`]), that key is the signer's and the
+/// signature is bad.
 fn check_pinned_ek(
     countersignature: &asn1::SignerInfo,
     message: &[u8],

@@ -1,9 +1,9 @@
 //! PEM (RFC 7468), a passthrough to bc-rust's `bouncycastle_pkix::pem`.
 //!
-//! What is accepted is bc-rust's decision: the first block of the input, whose boundaries are lines of their own and
-//! whose labels match; Base64 lines of any length, with whitespace among them; LF, CRLF or CR line endings. Text
-//! outside the block is ignored. A block on one line is rejected. Encoding writes RFC 7468's strict form: Base64 in
-//! lines of 64 characters, LF line endings.
+//! What is accepted is bc-rust's decision: the first block of the input, whose boundaries are lines
+//! of their own and whose labels match; Base64 lines of any length, with whitespace among them; LF,
+//! CRLF or CR line endings. Text outside the block is ignored. A block on one line is rejected.
+//! Encoding writes RFC 7468's strict form: Base64 in lines of 64 characters, LF line endings.
 
 use bouncycastle_pkix::pem;
 use super::CodecError;
@@ -13,8 +13,8 @@ pub(crate) fn encode(label: &str, der: &[u8]) -> Result<String, CodecError> {
     pem::encode(label, der).map_err(|error| CodecError(error.to_string()))
 }
 
-/// Decodes the first PEM block of `input` to its label and contents. Checking the label is up to the caller.
-/// Returns `(pem_label, der)`
+/// Decodes the first PEM block of `input` to its label and contents. Checking the label is up to
+/// the caller. Returns `(pem_label, der)`
 #[allow(dead_code)]
 pub(crate) fn decode(input: &[u8]) -> Result<(&str, Vec<u8>), CodecError> {
     let block = pem::parse(input).map_err(|error| CodecError(error.to_string()))?;

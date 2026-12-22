@@ -1,5 +1,5 @@
-//! Verification of countersignatures that `countersign()` doesn't produce: each is built by it, edited, and signed
-//! again.
+//! Verification of countersignatures that `countersign()` doesn't produce: each is built by it,
+//! edited, and signed again.
 
 use rasn::prelude::{Any, OctetString, SetOf};
 
@@ -26,7 +26,8 @@ fn ek_certificate() -> Certificate {
     certificate(include_bytes!("fixtures/countersigner.crt"))
 }
 
-/// Another certificate for the EK, with the same Subject Key Identifier, which chains to no EK trust anchor here.
+/// Another certificate for the EK, with the same Subject Key Identifier, which chains to no EK
+/// trust anchor here.
 fn self_signed() -> Certificate {
     certificate(include_bytes!("fixtures/countersigner-selfsigned.crt"))
 }
@@ -58,8 +59,8 @@ fn evidence() -> PkixEvidence<'static, Unverified> {
     builder.sign().unwrap()
 }
 
-/// The countersignature that `countersign()` makes with the EK certificate, or with `sid_is_key_id` with its
-/// Subject Key Identifier as the `sid`.
+/// The countersignature that `countersign()` makes with the EK certificate, or with `sid_is_key_id`
+/// with its Subject Key Identifier as the `sid`.
 fn countersignature(sid_is_key_id: bool) -> asn1::SignerInfo {
     let mut evidence = evidence();
     let certificate = ek_certificate();
@@ -110,7 +111,8 @@ fn set_signing_certificate(info: &mut asn1::SignerInfo, certs: Option<Vec<asn1::
     replace_attribute(info, oid, replacement.into_iter().collect());
 }
 
-/// Signs `info` with the EK: over its signed attributes, or, without them, over the countersigned signature.
+/// Signs `info` with the EK: over its signed attributes, or, without them, over the countersigned
+/// signature.
 fn sign(info: &mut asn1::SignerInfo, countersigned: &[u8]) {
     let message = match info.signed_attrs {
         Some(_) => signed_attrs::signed_attrs_tbs(info).unwrap(),
@@ -119,7 +121,8 @@ fn sign(info: &mut asn1::SignerInfo, countersigned: &[u8]) {
     info.signature = OctetString::from(ek().sign(&message).unwrap());
 }
 
-/// `evidence` with these `countersignature` values, in one attribute, and these certificates added to it.
+/// `evidence` with these `countersignature` values, in one attribute, and these certificates added
+/// to it.
 fn attach(
     mut evidence: PkixEvidence<'static, Unverified>,
     values: Vec<Any>,
@@ -153,8 +156,8 @@ fn edited(
     attach(evidence, vec![encode_any(&info).unwrap()], certificates)
 }
 
-/// The countersignature reports of `evidence`, which passes, with these EK certificates and the root as the EK
-/// trust anchor.
+/// The countersignature reports of `evidence`, which passes, with these EK certificates and the
+/// root as the EK trust anchor.
 fn reports(
     evidence: PkixEvidence<'static, Unverified>,
     ek_keys: &[SubjectPublicKey],
@@ -172,7 +175,8 @@ fn assert_report(report: &CountersignatureReport, status: SignatureStatus, messa
     assert!(report.status_msg.as_deref().unwrap_or_default().contains(message), "{report:?}");
 }
 
-/// The report on the one countersignature of `evidence`, with the EK certificate and intermediate included.
+/// The report on the one countersignature of `evidence`, with the EK certificate and intermediate
+/// included.
 fn assert_edit(edit: impl FnOnce(&mut asn1::SignerInfo), status: SignatureStatus, message: &str) {
     let found = reports(edited(false, &[ek_certificate()], edit), &[], &[]);
     assert_eq!(found.len(), 1);
@@ -381,7 +385,8 @@ fn a_nested_countersignature_is_not_processed() {
     assert_eq!(found.len(), 1);
     assert_report(&found[0], SignatureStatus::Ok, "");
     assert_eq!(found[0].format_specific_details.unsigned_attrs, vec![expected]);
-    // The only signed attribute that is listed is the raw `signing-certificate-v2`; `message-digest` is not.
+    // The only signed attribute that is listed is the raw `signing-certificate-v2`;
+    // `message-digest` is not.
     assert!(found[0].format_specific_details.attrs.iter().all(|attribute| attribute.attr_type == *oids::ID_AA_SIGNING_CERTIFICATE_V2));
 }
 

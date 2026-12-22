@@ -1,8 +1,9 @@
-//! Tests of the data model of draft-ietf-rats-pkix-key-attestation: how claim values are
-//! encoded, what the builder accepts and rejects, the OIDs and claim catalog, and the payload's ASN.1
+//! Tests of the data model of draft-ietf-rats-pkix-key-attestation: how claim values are encoded,
+//! what the builder accepts and rejects, the OIDs and claim catalog, and the payload's ASN.1
 //! structure (known-answer DER and structural validation).
 //!
-//! The envelope is tested in `asn1_tests.rs`, and the registries through the public API in `custom_claim_tests.rs`.
+//! The envelope is tested in `asn1_tests.rs`, and the registries through the public API in
+//! `custom_claim_tests.rs`.
 
 use super::known_claims::{ClaimConfig, KNOWN_CLAIMS, has_duplicate_names};
 use super::pkix_evidence::Element;
@@ -239,10 +240,10 @@ fn repeated_key_identifiers_are_allowed() {
     assert!(builder.to_payload_evidence().is_ok());
 }
 
-/// The draft removed the `ak-spki` claim and reserved its OID, `{ id-evidence-claim-transaction 2 }`.
-/// Nothing here knows it any more: the builder rejects it by name and by OID, and a payload that
-/// carries it (from a producer following an earlier draft) has an ordinary unrecognized claim, with no
-/// uniqueness rule of its own.
+/// The draft removed the `ak-spki` claim and reserved its OID,
+/// `{ id-evidence-claim-transaction 2 }`. Nothing here knows it any more: the builder rejects it by
+/// name and by OID, and a payload that carries it (from a producer following an earlier draft) has
+/// an ordinary unrecognized claim, with no uniqueness rule of its own.
 #[test]
 fn the_reserved_ak_spki_oid_is_an_ordinary_unrecognized_claim() {
     let reserved = oid(&[&**oids::ID_EVIDENCE_CLAIM_TRANSACTION, &[2u32][..]].concat().as_slice());

@@ -1,8 +1,7 @@
 //! Evidence built with non-builtin registries of element and claim types.
 //!
-//! This is an integration test, so it only uses what
-//! `attest` exports: it is also the check that the registry API is complete enough to be used from outside the
-//! crate.
+//! This is an integration test, so it only uses what `attest` exports: it is also the check that
+//! the registry API is complete enough to be used from outside the crate.
 
 use attest::crypto::key_resolver::PinnedKeyResolver;
 use attest::crypto::x509::TrustedKeysAndCerts;
@@ -235,8 +234,8 @@ fn builder_elements<'reg>(
     builder.elements().clone()
 }
 
-/// A claim needs a config, not a place in the builder's registry: it signs, and a receiver that has the config
-/// recognizes it when decoding Strict.
+/// A claim needs a config, not a place in the builder's registry: it signs, and a receiver that has
+/// the config recognizes it when decoding Strict.
 #[test]
 fn a_claim_added_by_config_alone_is_signed_and_recognized_by_a_receiver_that_has_the_config() {
     let config =
@@ -369,8 +368,8 @@ fn evidence_with_custom_claims_verifies_without_their_registries() {
         evidence.verify(&trust, None, None, 0).map(|verified| verified.report().clone()).map_err(|failed| failed.report)
     };
 
-    // The decoder knows only the built-in types, so to it the claim is unrecognized. That does not stop the
-    // Evidence from verifying.
+    // The decoder knows only the built-in types, so to it the claim is unrecognized. That does not
+    // stop the Evidence from verifying.
     let report = verify(&der).unwrap();
     assert_eq!(report.signature.status, SignatureStatus::Ok);
 

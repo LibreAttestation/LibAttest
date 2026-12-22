@@ -1,8 +1,9 @@
-//! ECDSA on RustCrypto's `p224`, `p256`, `p384` and `p521` crates: an implementation of [`Signer`], and signature
-//! verification.
+//! ECDSA on RustCrypto's `p224`, `p256`, `p384` and `p521` crates: an implementation of [`Signer`],
+//! and signature verification.
 //!
-//! P-224 and P-256 sign with SHA-256, P-384 with SHA-384 and P-521 with SHA-512. Verification takes the hash from the
-//! signature's `AlgorithmIdentifier`, whatever the curve: any [`SignatureHash`] on any of the four curves.
+//! P-224 and P-256 sign with SHA-256, P-384 with SHA-384 and P-521 with SHA-512. Verification takes
+//! the hash from the signature's `AlgorithmIdentifier`, whatever the curve: any [`SignatureHash`]
+//! on any of the four curves.
 
 use super::{CryptoError, Signer, SigningAlg};
 use der::{Decode, Encode};
@@ -13,8 +14,9 @@ use signature::RandomizedSigner;
 use signature::hazmat::{PrehashVerifier, RandomizedPrehashSigner};
 use spki::{AlgorithmIdentifierOwned, ObjectIdentifier};
 
-/// The hash that an ECDSA signature algorithm names: those of RFC 5912's `SignatureAlgs`, except SHA-1 and SHA-224. It applies to signatures
-/// only; it is not a [`DigestAlgorithm`](super::DigestAlgorithm).
+/// The hash that an ECDSA signature algorithm names: those of RFC 5912's `SignatureAlgs`, except
+/// SHA-1 and SHA-224. It applies to signatures only; it is not a
+/// [`DigestAlgorithm`](super::DigestAlgorithm).
 #[derive(Debug, Clone, Copy)]
 pub(super) enum SignatureHash {
     Sha256,
@@ -66,9 +68,10 @@ impl PublicKey {
     }
 
     pub(super) fn verify(&self, hash: SignatureHash, message: &[u8], signature: &[u8]) -> Result<(), CryptoError> {
-        // FIPS 186 takes the hash as an integer, so one shorter than the field is padded with zeros on the left.
-        // RustCrypto's `verify_prehash` does that itself only down to half the field size, and rejects a shorter one,
-        // such as SHA-256 on P-521. It cuts a longer one to its leftmost bytes, as FIPS 186 does.
+        // FIPS 186 takes the hash as an integer, so one shorter than the field is padded with zeros
+        // on the left. RustCrypto's `verify_prehash` does that itself only down to half the field
+        // size, and rejects a shorter one, such as SHA-256 on P-521. It cuts a longer one to its
+        // leftmost bytes, as FIPS 186 does.
         let field_len = match self {
             Self::P224(_) => 28,
             Self::P256(_) => 32,

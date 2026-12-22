@@ -3,8 +3,9 @@
 //! This module is the *only* place in the crate that touches a cryptographic or X.509 backend
 //! (currently Bouncy Castle for ML-DSA and randomness, and RustCrypto's `x509-cert` for
 //! certificates and CSRs). Everything outside of it works with the backend-independent types and
-//! traits defined here ([`Signer`], [`SigningKey`], [`Certificate`], [`ExtensionRequests`]) and with
-//! complete DER encodings. Replacing a backend therefore requires no changes outside `src/crypto`.
+//! traits defined here ([`Signer`], [`SigningKey`], [`Certificate`], [`ExtensionRequests`]) and
+//! with complete DER encodings. Replacing a backend therefore requires no changes outside
+//! `src/crypto`.
 //!
 //! The crypto layer knows nothing about PKIX Evidence or any other attestation format. Formats
 //! declare the extensions they need as plain data ([`ExtensionRequests`]) and consume the DER
@@ -25,14 +26,15 @@ use std::fmt;
 
 use x509::Certificate;
 
-/// A supported signature algorithm. ML-DSA is used in its randomized pure form with an empty context.
+/// A supported signature algorithm. ML-DSA is used in its randomized pure form with an empty
+/// context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SigningAlg {
     MlDsa44,
     MlDsa65,
     MlDsa87,
-    /// RSA-PSS with a modulus of this many bits. Signing hashes with SHA-256 for 2048 bits, SHA-384 for 3072 and
-    /// SHA-512 for 4096; verification accepts any of the three for any size.
+    /// RSA-PSS with a modulus of this many bits. Signing hashes with SHA-256 for 2048 bits, SHA-384
+    /// for 3072 and SHA-512 for 4096; verification accepts any of the three for any size.
     RsaPss(u16),
     Ecdsa(u16),
 }
@@ -72,8 +74,8 @@ impl SigningAlg {
     }
 }
 
-/// Display names of the signature algorithms this library can verify, keyed by the dotted OID that appears in a
-/// signature's `AlgorithmIdentifier`.
+/// Display names of the signature algorithms this library can verify, keyed by the dotted OID that
+/// appears in a signature's `AlgorithmIdentifier`.
 ///
 /// The OID names the signature scheme, not the key, so the names describe the scheme: P-224 and
 /// P-256 keys both sign under ecdsa-with-SHA256, and RSASSA-PSS carries its hash in its parameters.
@@ -325,7 +327,8 @@ pub enum KeyUsageBit {
     KeyCertSign,
 }
 
-/// Backend-independent description of the extensions a format requires of a CSR or issued certificate.
+/// Backend-independent description of the extensions a format requires of a CSR or issued
+/// certificate.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExtensionRequests {
     pub key_usage: Vec<KeyUsageBit>,

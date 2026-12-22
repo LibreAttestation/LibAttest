@@ -1,19 +1,20 @@
 //! # Codecs
 //!
-//! Interoperability layer for general-purpose encoders and decoders to abstract away which underlying
-//! library is used.
+//! Interoperability layer for general-purpose encoders and decoders to abstract away which
+//! underlying library is used.
 //!
 //! # Errors
 //!
-//! Every codec fails with [`CodecError`], a message. Input that isn't in the encoding at all is malformed input for
-//! that encoding and is reported the same way, and a decoder never returns `Ok` for input it didn't decode. Each
-//! caller maps [`CodecError`] into its own error type. A caller that guesses the encoding tries the decoders in turn, for
-//! example PEM first and then DER.
+//! Every codec fails with [`CodecError`], a message. Input that isn't in the encoding at all is
+//! malformed input for that encoding and is reported the same way, and a decoder never returns `Ok`
+//! for input it didn't decode. Each caller maps [`CodecError`] into its own error type. A caller
+//! that guesses the encoding tries the decoders in turn, for example PEM first and then DER.
 
-// TODO: `codecs` may inherit the library-wide `allow_lenient_parsing` feature to offer lenient modes of the
-//      underlying parsing libraries (BER instead of DER, unpadded Base64, ...). Those would follow the pattern of
-//      the format modules: the existing functions stay strict, and a gated `*_with(.., ParsingMode)` is added. Each
-//      decoder carries a `TODO` at the site where that would go.
+// TODO: `codecs` may inherit the library-wide `allow_lenient_parsing` feature to offer lenient
+//      modes of the underlying parsing libraries (BER instead of DER, unpadded Base64, ...). Those
+//      would follow the pattern of the format modules: the existing functions stay strict, and a
+//      gated `*_with(.., ParsingMode)` is added. Each decoder carries a `TODO` at the site where
+//      that would go.
 
 pub mod base64;
 pub mod cms;

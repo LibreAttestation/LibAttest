@@ -21,8 +21,8 @@ fn pending(certified: bool) -> PkixEvidence<'static, Unverified> {
     builder.sign().unwrap()
 }
 
-/// RFC 5652 section 5.4: the message is the attributes under the universal `SET OF` tag, while the `SignerInfo`
-/// holds the same length and contents under `[0]`.
+/// RFC 5652 section 5.4: the message is the attributes under the universal `SET OF` tag, while the
+/// `SignerInfo` holds the same length and contents under `[0]`.
 #[test]
 fn the_message_is_the_stored_attributes_retagged_as_set_of() {
     let mut evidence = pending(true);
@@ -38,9 +38,9 @@ fn the_message_is_the_stored_attributes_retagged_as_set_of() {
     assert!(signer_info.windows(stored.len()).any(|window| ct::ct_eq_bytes(window, &stored)));
 }
 
-/// `content-type`, `message-digest` and, for a certified AK only, `signing-certificate-v2`: no `signing-time`.
-/// The `ESSCertIDv2` holds only the certificate's SHA-256 hash (RFC 5035: `hashAlgorithm` is the DEFAULT, and
-/// `issuerSerial` is OPTIONAL).
+/// `content-type`, `message-digest` and, for a certified AK only, `signing-certificate-v2`: no
+/// `signing-time`. The `ESSCertIDv2` holds only the certificate's SHA-256 hash (RFC 5035:
+/// `hashAlgorithm` is the DEFAULT, and `issuerSerial` is OPTIONAL).
 #[test]
 fn the_attributes_are_exactly_those_of_the_profile() {
     for certified in [true, false] {

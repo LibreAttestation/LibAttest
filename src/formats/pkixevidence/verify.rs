@@ -1,4 +1,5 @@
-//! Verification of PKIX Evidence, [`PkixEvidence::verify`], and the verification state that guards its claims.
+//! Verification of PKIX Evidence, [`PkixEvidence::verify`], and the verification state that guards
+//! its claims.
 //!
 //! Claims of received Evidence are reachable only through verification: they are accessors of
 //! `PkixEvidence<'reg, Verified>`, which only [`PkixEvidence::verify`] returns.
@@ -20,28 +21,32 @@ use crate::formats::pkixevidence::{
     asn1, oids, profile, signed_attrs, validate_ak_certificate, EkTrust, PkixEvidence,
 };
 
-/// The most included certificates that may match a `sid`. `SignedData.certificates` is not signed, so anyone can
-/// append certificates to it, and each candidate costs a signature verification and a path validation.
+/// The most included certificates that may match a `sid`. `SignedData.certificates` is not signed,
+/// so anyone can append certificates to it, and each candidate costs a signature verification and a
+/// path validation.
 pub(super) const MAX_SKID_CANDIDATES: usize = 8;
 
 mod sealed {
     pub trait Sealed {}
 }
 
-/// Whether a [`PkixEvidence`] has been verified: [`Unverified`] or [`Verified`]. No other crate can add a state.
+/// Whether a [`PkixEvidence`] has been verified: [`Unverified`] or [`Verified`]. No other crate can
+/// add a state.
 pub trait VerificationState: sealed::Sealed {}
 
-/// What only the verification of PKIX Evidence reports, as the `details` of its [`VerificationReport`].
+/// What only the verification of PKIX Evidence reports, as the `details` of its
+/// [`VerificationReport`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PkixVerificationReportDetails {
     /// The name and OID of the `SignerInfo`'s signature algorithm.
     pub algorithm: Option<String>,
-    /// The DER of `SigningCertificateV2.policies`, if another producer sent it. It is reported, not checked, and
-    /// authenticated only when the signature's `status` is `Ok`.
+    /// The DER of `SigningCertificateV2.policies`, if another producer sent it. It is reported, not
+    /// checked, and authenticated only when the signature's `status` is `Ok`.
     #[serde(serialize_with = "serialize_optional_bytes")]
     pub scv2_policies: Option<Vec<u8>>,
-    /// The DER of each `ESSCertIDv2.issuerSerial` that another producer sent, with the index of its entry in
-    /// SCv2's `certs`. Reported, not checked, and authenticated only when the signature's `status` is `Ok`.
+    /// The DER of each `ESSCertIDv2.issuerSerial` that another producer sent, with the index of its
+    /// entry in SCv2's `certs`. Reported, not checked, and authenticated only when the signature's
+    /// `status` is `Ok`.
     #[serde(serialize_with = "serialize_indexed_bytes")]
     pub scv2_issuer_serials: Vec<(usize, Vec<u8>)>,
 }
@@ -49,12 +54,13 @@ pub struct PkixVerificationReportDetails {
 /// The [`VerificationReport`] of PKIX Evidence.
 pub type PkixEvidenceVerificationReport = VerificationReport<PkixVerificationReportDetails>;
 
-/// The state of Evidence that has not been verified: it was decoded or built. It has no claim accessors.
+/// The state of Evidence that has not been verified: it was decoded or built. It has no claim
+/// accessors.
 #[derive(Debug, Clone)]
 pub struct Unverified;
 
-/// The state of Evidence that [`PkixEvidence::verify`] accepted. It holds that verification's report, and only
-/// `verify` can make one.
+/// The state of Evidence that [`PkixEvidence::verify`] accepted. It holds that verification's
+/// report, and only `verify` can make one.
 #[derive(Debug, Clone)]
 pub struct Verified {
     report: PkixEvidenceVerificationReport,
@@ -65,7 +71,8 @@ impl VerificationState for Unverified {}
 impl sealed::Sealed for Verified {}
 impl VerificationState for Verified {}
 
-/// A failed [`PkixEvidence::verify`]: the Evidence, in the state it was in, and the failed attempt's report.
+/// A failed [`PkixEvidence::verify`]: the Evidence, in the state it was in, and the failed
+/// attempt's report.
 #[derive(Debug, Clone)]
 pub struct VerificationFailed<'reg, S: VerificationState> {
     pub evidence: PkixEvidence<'reg, S>,
@@ -89,8 +96,8 @@ impl Outcome {
         Self::failed(SignatureStatus::Malformed, status_msg)
     }
 
-    /// For a public key that could not be used: unsupported when its algorithm is one this library does not
-    /// handle, malformed otherwise. `what` names the key, for the message.
+    /// For a public key that could not be used: unsupported when its algorithm is one this library
+    /// does not handle, malformed otherwise. `what` names the key, for the message.
     fn unusable_key(what: &str, error: &CryptoError) -> Self {
         if error.is_unsupported() {
             Self::failed(SignatureStatus::Unsupported, format!("{what} uses an unsupported algorithm: {error}"))
@@ -101,46 +108,52 @@ impl Outcome {
 }
 
 impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
-    /// Verifies the signature of the Attestation Key (AK) and establishes trust in the AK, as of `time`, in
-    /// seconds since the Unix epoch.
+    /// Verifies the signature of the Attestation Key (AK) and establishes trust in the AK, as of
+    /// `time`, in seconds since the Unix epoch.
     ///
-    /// It consumes the Evidence. On success the result gives access to the claims, and holds this verification's
-    /// [`report`](PkixEvidence::report). On failure [`VerificationFailed`] gives the Evidence back, in the state it
-    /// was in, with the report of this attempt. Verified Evidence can be verified again, for example against other
-    /// trust anchors.
+    /// It consumes the Evidence. On success the result gives access to the claims, and holds this
+    /// verification's [`report`](PkixEvidence::report). On failure [`VerificationFailed`] gives the
+    /// Evidence back, in the state it was in, with the report of this attempt. Verified Evidence
+    /// can be verified again, for example against other trust anchors.
     ///
-    /// Countersignatures are listed in the report, and verified if `ek_trust` holds an EK key, EK certificate or EK
-    /// trust anchor; see [`EkTrust`]. **They never affect the result**, and neither does `ek_trust`.
+    /// Countersignatures are listed in the report, and verified if `ek_trust` holds an EK key, EK
+    /// certificate or EK trust anchor; see [`EkTrust`]. **They never affect the result**, and
+    /// neither does `ek_trust`.
     ///
     /// The `SignerInfo` of the Attester is checked as follows.
     ///
-    /// 1. The signed `message-digest` must be the digest of `eContent`, by the `SignerInfo`'s `digestAlgorithm`.
+    /// 1. The signed `message-digest` must be the digest of `eContent`, by the `SignerInfo`'s
+    ///    `digestAlgorithm`.
     /// 2. The signer is found from the `sid`, in the included certificates.
-    ///    - An `issuerAndSerialNumber` names one certificate, by the contract of a certification authority: the first
-    ///      that matches, in `certificates` order, is the signer's.
+    ///    - An `issuerAndSerialNumber` names one certificate, by the contract of a certification
+    ///      authority: the first that matches, in `certificates` order, is the signer's.
     ///    - A `subjectKeyIdentifier` matches the Subject Key Identifier of up to 8 certificates.
-    ///      `signing-certificate-v2` selects one, and otherwise the first that passes steps 4 and 5 is the signer's.
+    ///      `signing-certificate-v2` selects one, and otherwise the first that passes steps 4 and 5
+    ///      is the signer's.
     ///
-    ///    If no included certificate matches, a `subjectKeyIdentifier` is looked up with `resolver`. If that knows
-    ///    nothing, or the `sid` is an `issuerAndSerialNumber`, the `sid` is matched against `trust.ak_certificates` in
-    ///    the same way. Last, a `subjectKeyIdentifier` may be derived from one of `trust.ak_keys`, by the methods of
+    ///    If no included certificate matches, a `subjectKeyIdentifier` is looked up with
+    ///    `resolver`. If that knows nothing, or the `sid` is an `issuerAndSerialNumber`, the `sid`
+    ///    is matched against `trust.ak_certificates` in the same way. Last, a
+    ///    `subjectKeyIdentifier` may be derived from one of `trust.ak_keys`, by the methods of
     ///    [`PinnedKeyResolver`]: the signer is then uncertified.
     /// 3. `signing-certificate-v2`, if present, must identify the signer's certificate.
     /// 4. The signature over the signed attributes must verify.
-    /// 5. A key or certificate from `resolver` is trusted as it is, and so is a key of `trust.ak_keys`. A certificate
-    ///    for a key in `ak_keys` must still be acceptable as an AK certificate, but needs no path. Any other
-    ///    certificate must be acceptable as an AK certificate and chain to one of `trust`'s trust anchors, through
-    ///    the included certificates.
+    /// 5. A key or certificate from `resolver` is trusted as it is, and so is a key of
+    ///    `trust.ak_keys`. A certificate for a key in `ak_keys` must still be acceptable as an AK
+    ///    certificate, but needs no path. Any other certificate must be acceptable as an AK
+    ///    certificate and chain to one of `trust`'s trust anchors, through the included
+    ///    certificates.
     ///
-    ///    For that, a certificate of `trust.ak_certificates` with the signer's public key takes the place of the
-    ///    included one: the first such, with no fallback. It does not when `signing-certificate-v2` is present, since
-    ///    that names the signer's certificate.
+    ///    For that, a certificate of `trust.ak_certificates` with the signer's public key takes the
+    ///    place of the included one: the first such, with no fallback. It does not when
+    ///    `signing-certificate-v2` is present, since that names the signer's certificate.
     ///
     /// `trust.ak_certificates` are not trust anchors, and are not used as intermediates.
     ///
-    /// SHA-256, SHA-384 and SHA-512 are accepted as the `digestAlgorithm` and the `ESSCertIDv2.hashAlgorithm`,
-    /// whatever the key. The hash of an ECDSA or RSA-PSS signature must be the `digestAlgorithm` (RFC 5753 section
-    /// 2.1.1, RFC 4056 section 3), else the signature is `Malformed`.
+    /// SHA-256, SHA-384 and SHA-512 are accepted as the `digestAlgorithm` and the
+    /// `ESSCertIDv2.hashAlgorithm`, whatever the key. The hash of an ECDSA or RSA-PSS signature
+    /// must be the `digestAlgorithm` (RFC 5753 section 2.1.1, RFC 4056 section 3), else the
+    /// signature is `Malformed`.
     pub fn verify(
         self,
         trust: &TrustedKeysAndCerts<'_>,
@@ -301,8 +314,8 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         Ok(())
     }
 
-    /// Steps 4 and 5 for a signer certified by a certificate that the Evidence or `trust.ak_certificates` holds.
-    /// `is_bound` says that `signing-certificate-v2` names it.
+    /// Steps 4 and 5 for a signer certified by a certificate that the Evidence or
+    /// `trust.ak_certificates` holds. `is_bound` says that `signing-certificate-v2` names it.
     fn check_certified_signer(
         &self,
         signer_info: &asn1::SignerInfo,
@@ -360,8 +373,8 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
 }
 
 impl<'reg> PkixEvidence<'reg, Verified> {
-    /// The report of the verification: which AK signed, how it was trusted and at what time. "Verified" holds for
-    /// that trust at that time.
+    /// The report of the verification: which AK signed, how it was trusted and at what time.
+    /// "Verified" holds for that trust at that time.
     pub fn report(&self) -> &PkixEvidenceVerificationReport {
         &self.state.report
     }
@@ -372,8 +385,8 @@ impl<'reg> PkixEvidence<'reg, Verified> {
     }
 }
 
-/// Those of `certificates` that `sid` names, in their order. Every certificate is compared, rather than stopping at
-/// the first match.
+/// Those of `certificates` that `sid` names, in their order. Every certificate is compared, rather
+/// than stopping at the first match.
 pub(super) fn matching_certificates<'c>(
     certificates: &'c [CryptoCertificate],
     sid: &asn1::SignerIdentifier,
@@ -394,8 +407,8 @@ pub(super) fn matching_certificates<'c>(
         .collect()
 }
 
-/// The first of the caller's AK certificates whose public key is `spki_der`. Every certificate is compared, rather
-/// than stopping at the first match.
+/// The first of the caller's AK certificates whose public key is `spki_der`. Every certificate is
+/// compared, rather than stopping at the first match.
 fn provided_certificate<'c>(certificates: &'c [CryptoCertificate], spki_der: &[u8]) -> Option<&'c CryptoCertificate> {
     let mut provided = None;
     for certificate in certificates {
@@ -407,7 +420,8 @@ fn provided_certificate<'c>(certificates: &'c [CryptoCertificate], spki_der: &[u
     provided
 }
 
-/// Checks that `certificate` is acceptable as an AK certificate, and returns its subject DN for the report.
+/// Checks that `certificate` is acceptable as an AK certificate, and returns its subject DN for the
+/// report.
 fn check_ak_certificate(certificate: &CryptoCertificate) -> Result<Option<String>, Outcome> {
     let signer = Some(certificate.subject_name().to_string());
     match validate_ak_certificate(certificate) {
@@ -419,8 +433,8 @@ fn check_ak_certificate(certificate: &CryptoCertificate) -> Result<Option<String
     }
 }
 
-/// A signer known only by a key ID that the resolver does not know, and that no certificate has: it may be derived
-/// from one of `trust.ak_keys`.
+/// A signer known only by a key ID that the resolver does not know, and that no certificate has: it
+/// may be derived from one of `trust.ak_keys`.
 fn check_pinned_key_id(
     signer_info: &asn1::SignerInfo,
     signing_certificate: Option<&asn1::SigningCertificateV2>,
@@ -450,7 +464,8 @@ fn check_pinned_key_id(
     }
 }
 
-/// A signer whose key comes from the resolver or from `trust.ak_keys` by its key ID, and is trusted for that.
+/// A signer whose key comes from the resolver or from `trust.ak_keys` by its key ID, and is trusted
+/// for that.
 fn check_uncarried_signer(
     signer_info: &asn1::SignerInfo,
     signing_certificate: Option<&asn1::SigningCertificateV2>,
@@ -513,8 +528,9 @@ pub(super) fn scv2_issuer_serials(signing_certificate: &asn1::SigningCertificate
         .collect()
 }
 
-/// The one of `certificates` that the first `ESSCertIDv2` identifies. RFC 5035 section 3: "The first certificate
-/// identified in the sequence of certificate identifiers MUST be the certificate used to verify the signature".
+/// The one of `certificates` that the first `ESSCertIDv2` identifies. RFC 5035 section 3: "The
+/// first certificate identified in the sequence of certificate identifiers MUST be the certificate
+/// used to verify the signature".
 pub(super) fn identified_certificate<'c>(
     signing_certificate: &asn1::SigningCertificateV2,
     certificates: &[&'c CryptoCertificate],
@@ -533,7 +549,8 @@ pub(super) fn identified_certificate<'c>(
     identified.ok_or_else(|| Outcome::malformed("signing-certificate-v2 does not match the signer's certificate"))
 }
 
-/// The digest algorithm with this OID. The parameters are not consulted: the OID alone identifies it.
+/// The digest algorithm with this OID. The parameters are not consulted: the OID alone identifies
+/// it.
 pub(super) fn supported_digest(oid: &str) -> Result<DigestAlgorithm, Outcome> {
     DigestAlgorithm::from_oid(oid).ok_or_else(|| {
         Outcome::failed(SignatureStatus::Unsupported, format!("Digest algorithm {oid} is not supported"))
@@ -547,11 +564,12 @@ pub(super) fn certificate_key(certificate: &CryptoCertificate, what: &str) -> Re
         .map_err(|error| Outcome::unusable_key(what, &error))
 }
 
-/// The hash that the signature algorithm names must be the `digestAlgorithm`. RFC 5753 section 2.1.1, for ECDSA:
-/// "The hash algorithm identified in the name of the signature algorithm MUST be the same as the digestAlgorithm".
-/// RFC 4056 section 3, for RSA-PSS: "The same one-way hash function MUST be used for computing the message digest on
-/// the signedAttributes and as the hashAlgorithm in the RSA-PSS-params structure." An algorithm that names no hash
-/// passes, and so does one that [`check_signature_over`] will report as unusable.
+/// The hash that the signature algorithm names must be the `digestAlgorithm`. RFC 5753 section
+/// 2.1.1, for ECDSA: "The hash algorithm identified in the name of the signature algorithm MUST be
+/// the same as the digestAlgorithm". RFC 4056 section 3, for RSA-PSS: "The same one-way hash
+/// function MUST be used for computing the message digest on the signedAttributes and as the
+/// hashAlgorithm in the RSA-PSS-params structure." An algorithm that names no hash passes, and so
+/// does one that [`check_signature_over`] will report as unusable.
 pub(super) fn check_signature_digest(
     signer_info: &asn1::SignerInfo,
     digest_algorithm: DigestAlgorithm,

@@ -1,10 +1,10 @@
 //! OIDs of draft-ietf-rats-pkix-key-attestation, and
 //! of the CMS (RFC 5652) structures that it profiles.
 //!
-//! Each evidence identifier is the draft's ASN.1 name, upper-cased with `-` as `_`: e.g. the draft's
-//! `id-evidence-claim-key-identifier` is [`ID_EVIDENCE_CLAIM_KEY_IDENTIFIER`]. The doc comment on
-//! each gives that ASN.1 name and its arc, so the two can be compared by eye. The CMS OIDs follow
-//! the evidence ones; each names the RFC and ASN.1 module that defines it.
+//! Each evidence identifier is the draft's ASN.1 name, upper-cased with `-` as `_`: e.g. the
+//! draft's `id-evidence-claim-key-identifier` is [`ID_EVIDENCE_CLAIM_KEY_IDENTIFIER`]. The doc
+//! comment on each gives that ASN.1 name and its arc, so the two can be compared by eye. The CMS
+//! OIDs follow the evidence ones; each names the RFC and ASN.1 module that defines it.
 
 use rasn::prelude::{ObjectIdentifier, Oid};
 use std::sync::LazyLock;
@@ -325,7 +325,8 @@ pub static ID_EVIDENCE_KEY_CAPABILITY_ENCAPSULATE: LazyLock<ObjectIdentifier> = 
 // the ASN.1 module that defines the value. The pkcs-7 arc is { iso(1) member-body(2) us(840)
 // rsadsi(113549) pkcs(1) pkcs-7(7) } and the pkcs-9 arc is the same with pkcs-9(9).
 
-/// `id-ct-pkixEvidence`, the content type of the encapsulated Evidence: a **provisional placeholder**.
+/// `id-ct-pkixEvidence`, the content type of the encapsulated Evidence: a **provisional
+/// placeholder**.
 ///
 /// The draft's ASN.1 module (`PKIX-Evidence-2025`) defines it as
 /// `{ iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs-9(9) smime(16) ct(1) TBD }`, in the
@@ -338,14 +339,15 @@ pub static ID_CT_PKIX_EVIDENCE: LazyLock<ObjectIdentifier> =
     LazyLock::new(|| Oid::new(&[1u32, 3, 6, 1, 4, 1, 32473, 100, 9998]).unwrap().to_owned());
 
 /// `id-data` ::= `{ iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs7(7) 1 }`,
-/// 1.2.840.113549.1.7.1. RFC 5652 section 4 (ASN.1 module `CryptographicMessageSyntax2004`, RFC 5652 section 12).
-/// The draft uses `id-ct-pkixEvidence`, not `id-data`, as the encapsulated content type.
+/// 1.2.840.113549.1.7.1. RFC 5652 section 4 (ASN.1 module `CryptographicMessageSyntax2004`, RFC
+/// 5652 section 12). The draft uses `id-ct-pkixEvidence`, not `id-data`, as the encapsulated
+/// content type.
 pub static ID_DATA: LazyLock<ObjectIdentifier> =
     LazyLock::new(|| Oid::new(&[1u32, 2, 840, 113549, 1, 7, 1]).unwrap().to_owned());
 
 /// `id-signedData` ::= `{ iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs7(7) 2 }`,
-/// 1.2.840.113549.1.7.2. RFC 5652 section 5.1 (ASN.1 module `CryptographicMessageSyntax2004`, RFC 5652 section 12). The only
-/// `ContentInfo` content type that the profile allows.
+/// 1.2.840.113549.1.7.2. RFC 5652 section 5.1 (ASN.1 module `CryptographicMessageSyntax2004`, RFC
+/// 5652 section 12). The only `ContentInfo` content type that the profile allows.
 pub static ID_SIGNED_DATA: LazyLock<ObjectIdentifier> =
     LazyLock::new(|| Oid::new(&[1u32, 2, 840, 113549, 1, 7, 2]).unwrap().to_owned());
 
@@ -404,8 +406,9 @@ pub static ID_SHA384: LazyLock<ObjectIdentifier> =
 pub static ID_SHA512: LazyLock<ObjectIdentifier> =
     LazyLock::new(|| Oid::new(&[2u32, 16, 840, 1, 101, 3, 4, 2, 3]).unwrap().to_owned());
 
-/// A key capability, from Table 3 of draft-08: something a key can be used for, reported as an OID in
-/// the `key_purpose` claim. The names and the PKCS#11 attributes they are based on come from the draft.
+/// A key capability, from Table 3 of draft-08: something a key can be used for, reported as an OID
+/// in the `key_purpose` claim. The names and the PKCS#11 attributes they are based on come from the
+/// draft.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyCapability {
     /// The draft's name for the capability, such as `sign` or `verify-recover`.
@@ -413,7 +416,8 @@ pub struct KeyCapability {
     pub oid: ObjectIdentifier,
 }
 
-/// The prefix of the draft's ASN.1 names for the capabilities, as in `id-evidence-key-capability-sign`.
+/// The prefix of the draft's ASN.1 names for the capabilities, as in
+/// `id-evidence-key-capability-sign`.
 const KEY_CAPABILITY_ASN1_PREFIX: &str = "id-evidence-key-capability-";
 
 static KEY_CAPABILITIES: LazyLock<Vec<KeyCapability>> = LazyLock::new(|| {
@@ -527,8 +531,9 @@ mod cms_oid_tests {
 
     /// The CMS OIDs, as dotted strings from their RFCs (and checked against OpenSSL's objects.txt).
     ///
-    /// This is a second transcription of the values in the doc comments above, and the only check on them until the
-    /// Evidence is parsed by an independent CMS implementation (§6.2 of the plan). Delete it then.
+    /// This is a second transcription of the values in the doc comments above, and the only check
+    /// on them until the Evidence is parsed by an independent CMS implementation (§6.2 of the
+    /// plan). Delete it then.
     // TODO: (§6.2) delete this module when the `cms`-crate interop check exists.
     #[test]
     fn cms_oids_are_the_rfc_values() {

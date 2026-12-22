@@ -1,7 +1,8 @@
 //! # Attester
 //!
-//! The `attester` module provides building blocks for building an Attester according to the following general architecture diagram.
-//! Specifically, it contains APIs for parsing Attestation Requests and assembling measured Claims into a standardized Evidence format.
+//! The `attester` module provides building blocks for building an Attester according to the
+//! following general architecture diagram. Specifically, it contains APIs for parsing Attestation
+//! Requests and assembling measured Claims into a standardized Evidence format.
 //! 
 //! 
 //! ~~~text
@@ -43,8 +44,9 @@
 //!                                           Result
 //! ~~~
 //!
-//! [`attest_json_claims`] turns claims in JSON into Evidence of a chosen [`SupportedFormat`]. An Attester that wants more control
-//! uses the format's own builder, for PKIX Evidence [`PkixEvidenceBuilder`] (see [`crate::formats::pkixevidence`]).
+//! [`attest_json_claims`] turns claims in JSON into Evidence of a chosen [`SupportedFormat`]. An
+//! Attester that wants more control uses the format's own builder, for PKIX Evidence
+//! [`PkixEvidenceBuilder`] (see [`crate::formats::pkixevidence`]).
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
@@ -76,10 +78,11 @@ impl Display for AttesterError {
 
 impl Error for AttesterError {}
 
-/// Turns the claims in `claims_json` into Evidence of `format`, adding the time if the claims have none.
+/// Turns the claims in `claims_json` into Evidence of `format`, adding the time if the claims have
+/// none.
 ///
-/// With a `signer` the result is signed Evidence: DER, or with `pem` its PEM form. Without one it is the unsigned,
-/// to-be-signed payload, which has no PEM form, so `pem` is then an error. See
+/// With a `signer` the result is signed Evidence: DER, or with `pem` its PEM form. Without one it
+/// is the unsigned, to-be-signed payload, which has no PEM form, so `pem` is then an error. See
 /// [`PkixEvidenceBuilder::from_json_with_types`] for the form of the claims.
 pub fn attest_json_claims(
     format: SupportedFormat,

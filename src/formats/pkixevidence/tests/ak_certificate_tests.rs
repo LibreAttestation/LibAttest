@@ -1,4 +1,5 @@
-/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the past.
+/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the
+/// past.
 const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 use super::*;

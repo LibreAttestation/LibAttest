@@ -1,7 +1,7 @@
 //! DER encoding and decoding on `rasn`, independent of any certificate or attestation format.
 //!
-//! These functions own the `rasn::der` encode and decode calls; the type definitions (and their derives) stay in
-//! the modules that declare them.
+//! These functions own the `rasn::der` encode and decode calls; the type definitions (and their
+//! derives) stay in the modules that declare them.
 
 use bouncycastle_utils::ct;
 
@@ -47,10 +47,10 @@ const MAX_TLV_DEPTH: usize = 64;
 
 /// Checks, without a schema, that `bytes` is exactly one well-formed DER TLV and nothing else.
 ///
-/// Every length must be definite and minimally encoded, a high tag number must be used only when needed and be
-/// minimally encoded, and the end-of-contents marker is not a value. Constructed values are checked recursively
-/// down to [`MAX_TLV_DEPTH`] levels. The contents of primitive values are not examined: whether a `BOOLEAN` is
-/// `0x00` or `0xFF`, say, takes a schema.
+/// Every length must be definite and minimally encoded, a high tag number must be used only when
+/// needed and be minimally encoded, and the end-of-contents marker is not a value. Constructed
+/// values are checked recursively down to [`MAX_TLV_DEPTH`] levels. The contents of primitive
+/// values are not examined: whether a `BOOLEAN` is `0x00` or `0xFF`, say, takes a schema.
 pub(crate) fn check_tlv(bytes: &[u8]) -> Result<(), CodecError> {
     let consumed = check_one_tlv(bytes, 0)?;
     if consumed != bytes.len() {
@@ -161,7 +161,8 @@ mod tests {
             let error = check_tlv(input).unwrap_err();
             assert!(error.0.contains(expected), "{input:02x?}: {error}");
         }
-        // Nested deeper than the bound: SEQUENCE { SEQUENCE { ... NULL } }, lengths in minimal form.
+        // Nested deeper than the bound: SEQUENCE { SEQUENCE { ... NULL } }, lengths in minimal
+        // form.
         let mut deep = vec![0x05, 0x00];
         for _ in 0..=MAX_TLV_DEPTH {
             let header = match deep.len() {

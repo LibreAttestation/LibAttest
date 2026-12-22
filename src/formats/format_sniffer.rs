@@ -3,19 +3,18 @@
 //! A sniffer is a lenient parser by definition, since it guesses by trying decoders,
 //! so it decodes with [`ParsingMode::Lenient`].
 //!
-//! Only available with the `allow_lenient_parsing` feature since this entire module is feature-gated
-//! in [`crate::formats`].
+//! Only available with the `allow_lenient_parsing` feature since this entire module is
+//! feature-gated in [`crate::formats`].
 
 use crate::formats::{EvidenceData, EvidenceFormat, ParsingMode};
 use crate::formats::pkixevidence::PkixEvidence;
 
-/// Tries every supported [`EvidenceData`] format, returning the first one that decodes successfully,
-/// or None if none do.
-/// The formats are generally tried from most to least structured in order to reduce the likelihood
-/// that a looser parser claims data meant for a stricter one.
-/// Decodes with [`ParsingMode::Lenient`], so unrecognized elements and claims are accepted.
-/// To check the parsing mode after sniffing, decode again with [`decode_as`](crate::formats::decode_as)
-/// or [`decode_as_with`](crate::formats::decode_as_with).
+/// Tries every supported [`EvidenceData`] format, returning the first one that decodes
+/// successfully, or None if none do. The formats are generally tried from most to least structured
+/// in order to reduce the likelihood that a looser parser claims data meant for a stricter one.
+/// Decodes with [`ParsingMode::Lenient`], so unrecognized elements and claims are accepted. To
+/// check the parsing mode after sniffing, decode again with
+/// [`decode_as`](crate::formats::decode_as) or [`decode_as_with`](crate::formats::decode_as_with).
 ///
 /// Only available with the `allow_lenient_parsing` feature.
 ///

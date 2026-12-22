@@ -1,6 +1,6 @@
 //! LibAttest's signed output, read by the independent `cms` crate (through
-//! `test_framework/src/cms_checks.rs`): one round trip each for ML-DSA-44, ECDSA P-256 and RSA-PSS with a
-//! certified AK, one for an uncertified AK, and one for an external signature.
+//! `test_framework/src/cms_checks.rs`): one round trip each for ML-DSA-44, ECDSA P-256 and RSA-PSS
+//! with a certified AK, one for an uncertified AK, and one for an external signature.
 
 mod common;
 
@@ -21,8 +21,8 @@ fn builder<'ak>() -> PkixEvidenceBuilder<'static, 'ak> {
     PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap()
 }
 
-/// The `cms` crate's checks, plus what they don't cover: that LibAttest decodes and verifies its own output, for
-/// every algorithm, ML-DSA included.
+/// The `cms` crate's checks, plus what they don't cover: that LibAttest decodes and verifies its
+/// own output, for every algorithm, ML-DSA included.
 fn check(der: &[u8], expected: ExpectedShape) {
     assert_parses_as_cms(der, &expected);
     let evidence = PkixEvidence::from_der(der, None, None).unwrap();
@@ -70,7 +70,8 @@ fn rsa_pss() {
     certified(common::rsa_ak());
 }
 
-/// The digest, and so the signature's hash, follows the modulus size: SHA-384 for RSA-3072, SHA-512 for RSA-4096.
+/// The digest, and so the signature's hash, follows the modulus size: SHA-384 for RSA-3072, SHA-512
+/// for RSA-4096.
 #[test]
 fn rsa_pss_hash_follows_the_modulus_size() {
     for (bits, digest_oid) in [(3072, "2.16.840.1.101.3.4.2.2"), (4096, "2.16.840.1.101.3.4.2.3")] {
@@ -85,8 +86,9 @@ fn rsa_pss_hash_follows_the_modulus_size() {
     }
 }
 
-/// The `subjectKeyIdentifier` of an AK given as an SPKI, without a key ID, is RFC 5280 method (1): SHA-1 of the
-/// BIT STRING's contents, which for a P-256 key is the 65-byte point at the end of the SPKI.
+/// The `subjectKeyIdentifier` of an AK given as an SPKI, without a key ID, is RFC 5280 method (1):
+/// SHA-1 of the BIT STRING's contents, which for a P-256 key is the 65-byte point at the end of the
+/// SPKI.
 #[test]
 fn uncertified_signer_with_a_derived_key_id() {
     let (key, spki) = common::uncertified_ak();

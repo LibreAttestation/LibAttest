@@ -10,7 +10,8 @@ pub struct ClaimConfig {
     /// Where this is a port of an EAT claim, this is the EAT name of the claim.
     pub name: String,
 
-    /// Alternative names by which the claim is known, for example as known in different specifications.
+    /// Alternative names by which the claim is known, for example as known in different
+    /// specifications.
     pub alt_names: Vec<String>,
 
     /// OID of this claim.
@@ -459,8 +460,8 @@ pub static CLAIM_TRANSACTION_TIMESTAMP: LazyLock<ClaimConfig> = LazyLock::new(||
     allow_duplicates: false,
 });
 
-/// The set of claim types that a [`PkixEvidenceBuilder`](super::PkixEvidenceBuilder) and its Elements recognize:
-/// the built-in ones plus any custom ones.
+/// The set of claim types that a [`PkixEvidenceBuilder`](super::PkixEvidenceBuilder) and its
+/// Elements recognize: the built-in ones plus any custom ones.
 ///
 /// This is built up front and then borrowed immutably (`&'reg KnownClaimTypes`) by every
 /// PkixEvidenceBuilder and Element that uses it, so it cannot change while they exist.
@@ -485,10 +486,11 @@ impl KnownClaimTypes {
 
     /// Add a custom claim type.
     ///
-    /// Idempotent: replaces a claim config with the same OID, or adds a new one (even a built-in one).
+    /// Idempotent: replaces a claim config with the same OID, or adds a new one (even a built-in
+    /// one).
     ///
-    /// Returns [`PkixEvidenceError::RegistryConflict`](super::PkixEvidenceError::RegistryConflict) if its canonical or alternate names
-    /// collide with an existing known claim.
+    /// Returns [`PkixEvidenceError::RegistryConflict`](super::PkixEvidenceError::RegistryConflict)
+    /// if its canonical or alternate names collide with an existing known claim.
     pub fn add(&mut self, claim_config: ClaimConfig) -> Result<(), super::PkixEvidenceError> {
         let replacing_index = self.configs.iter().position(|c| c.oid == claim_config.oid);
         if claim_config_names_collide(&self.configs, &claim_config, replacing_index) {

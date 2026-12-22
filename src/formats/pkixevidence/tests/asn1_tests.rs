@@ -1,9 +1,9 @@
 //! The light CMS model needs no opaque slot for in-profile Evidence, and re-encodes it exactly.
 //!
-//! The Evidence is LibAttest's own signed output: a certified signer (`issuerAndSerialNumber`, one certificate,
-//! `signing-certificate-v2`) and an uncertified one (`subjectKeyIdentifier`, no certificates) cover the two `sid`
-//! forms. The tests that need something LibAttest doesn't emit edit that output, which decoding accepts since it
-//! doesn't verify signatures.
+//! The Evidence is LibAttest's own signed output: a certified signer (`issuerAndSerialNumber`, one
+//! certificate, `signing-certificate-v2`) and an uncertified one (`subjectKeyIdentifier`, no
+//! certificates) cover the two `sid` forms. The tests that need something LibAttest doesn't emit
+//! edit that output, which decoding accepts since it doesn't verify signatures.
 
 use rasn::prelude::{Any, ObjectIdentifier, Oid, SetOf};
 use rasn_pkix::AlgorithmIdentifier;
@@ -52,7 +52,8 @@ fn wrap(signed_data: &SignedData) -> Vec<u8> {
     encode(&content_info).unwrap()
 }
 
-/// RFC 5754 section 2: SHA-2 parameters may be absent or NULL, so they don't decide which digest an entry names.
+/// RFC 5754 section 2: SHA-2 parameters may be absent or NULL, so they don't decide which digest an
+/// entry names.
 #[test]
 fn digest_algorithms_are_matched_by_oid_alone() {
     let mut signed_data = signed_data(false);
@@ -153,7 +154,8 @@ fn unrecognized_items_are_shown_with_dotted_oids() {
     }
 }
 
-/// In-profile Evidence with one extra unsigned attribute, of a type nobody knows; and that attribute, as reported.
+/// In-profile Evidence with one extra unsigned attribute, of a type nobody knows; and that
+/// attribute, as reported.
 fn evidence_with_unknown_unsigned_attribute() -> (Vec<u8>, crate::formats::pkixevidence::UnrecognizedItem) {
     let unknown = Oid::new(&[1u32, 2, 3, 4]).unwrap().to_owned();
     let mut signed_data = signed_data(false);
@@ -163,7 +165,8 @@ fn evidence_with_unknown_unsigned_attribute() -> (Vec<u8>, crate::formats::pkixe
     (wrap(&signed_data), crate::formats::pkixevidence::UnrecognizedItem::UnsignedAttribute(unknown))
 }
 
-/// A Strict decoder rejects what it does not recognize with the same item that a lenient decode reports.
+/// A Strict decoder rejects what it does not recognize with the same item that a lenient decode
+/// reports.
 #[test]
 fn strict_decoding_rejects_an_unrecognized_item_with_the_item() {
     use crate::formats::pkixevidence::PkixEvidenceError;
@@ -171,7 +174,8 @@ fn strict_decoding_rejects_an_unrecognized_item_with_the_item() {
     assert_eq!(PkixEvidence::from_der(&der, None, None).unwrap_err(), PkixEvidenceError::Unrecognized(item));
 }
 
-/// `StrictIgnoreUnrecognized` rejects an unrecognized attribute like Strict; `Lenient` accepts and reports it.
+/// `StrictIgnoreUnrecognized` rejects an unrecognized attribute like Strict; `Lenient` accepts and
+/// reports it.
 #[cfg(feature = "allow_lenient_parsing")]
 #[test]
 fn lenient_decoding_reports_the_item_that_strict_decoding_rejects() {
@@ -199,8 +203,9 @@ fn in_profile_evidence_reports_nothing_in_any_mode() {
     }
 }
 
-/// Through `EvidenceFormat`, signed Evidence is DER or PEM in, DER out; its JSON form says that it is unverified; and a PEM block must
-/// be labelled `EVIDENCE` and hold signed Evidence (a bare payload is not a CMS `ContentInfo`).
+/// Through `EvidenceFormat`, signed Evidence is DER or PEM in, DER out; its JSON form says that it
+/// is unverified; and a PEM block must be labelled `EVIDENCE` and hold signed Evidence (a bare
+/// payload is not a CMS `ContentInfo`).
 #[test]
 fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
     use crate::formats::FormatError;

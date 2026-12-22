@@ -1,5 +1,6 @@
-//! Verification of Evidence whose signed attributes or certificates LibAttest itself doesn't produce. The Evidence
-//! is edited while its signer is pending, and then signed by the external path.
+//! Verification of Evidence whose signed attributes or certificates LibAttest itself doesn't
+//! produce. The Evidence is edited while its signer is pending, and then signed by the external
+//! path.
 
 use rasn::prelude::{Any, OctetString, SetOf};
 
@@ -24,7 +25,8 @@ fn ak() -> Certificate {
     certificate(include_bytes!("fixtures/ak-ecdsa.crt"))
 }
 
-/// Another certificate for the same key, with the same Subject Key Identifier, which chains to no trust anchor.
+/// Another certificate for the same key, with the same Subject Key Identifier, which chains to no
+/// trust anchor.
 fn self_signed() -> Certificate {
     certificate(include_bytes!("fixtures/ak-ecdsa-selfsigned.crt"))
 }
@@ -57,9 +59,9 @@ fn set_signing_certificate(signer_info: &mut asn1::SignerInfo, certs: Option<Vec
     signer_info.signed_attrs = Some(SetOf::from_vec(attributes));
 }
 
-/// Evidence of the fixture AK whose `sid` is its certificate's Subject Key Identifier, holding `certificates` in
-/// this order, with its `SignerInfo` changed by `edit` before it is signed. `edit` finds the
-/// `signing-certificate-v2` of the AK certificate.
+/// Evidence of the fixture AK whose `sid` is its certificate's Subject Key Identifier, holding
+/// `certificates` in this order, with its `SignerInfo` changed by `edit` before it is signed.
+/// `edit` finds the `signing-certificate-v2` of the AK certificate.
 fn evidence(certificates: &[Certificate], edit: impl FnOnce(&mut asn1::SignerInfo)) -> PkixEvidence<'static, Unverified> {
     let key_identifier = ak().subject_key_identifier().unwrap().unwrap().0.as_bytes().to_vec();
     let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
@@ -105,8 +107,9 @@ fn assert_status(evidence: PkixEvidence<'static, Unverified>, status: SignatureS
     assert!(report.status_msg.as_deref().unwrap_or_default().contains(message), "{report:?}");
 }
 
-/// Verification takes the hash from the Evidence, not from the key size: here a 3072-bit key, for which LibAttest
-/// would produce SHA-384, signs with SHA-512 as both the `digestAlgorithm` and the RSA-PSS hash.
+/// Verification takes the hash from the Evidence, not from the key size: here a 3072-bit key, for
+/// which LibAttest would produce SHA-384, signs with SHA-512 as both the `digestAlgorithm` and the
+/// RSA-PSS hash.
 #[test]
 fn an_rsa_pss_signature_with_another_hash_than_the_key_size_gives_verifies() {
     use rsa::pkcs8::DecodePrivateKey;
@@ -167,7 +170,8 @@ fn a_re_certified_ak_passes_with_whichever_certificate_path_validates() {
     );
 }
 
-/// `signing-certificate-v2` selects the candidate: the other one is not tried, whether it would pass or not.
+/// `signing-certificate-v2` selects the candidate: the other one is not tried, whether it would
+/// pass or not.
 #[test]
 fn signing_certificate_v2_selects_the_signers_certificate() {
     let certificates = [self_signed(), ak(), intermediate()];
@@ -186,8 +190,8 @@ fn more_than_eight_certificates_for_the_sid_are_not_tried() {
     assert_status(evidence(&certificates, |_| {}), SignatureStatus::Malformed, "More than 8");
 }
 
-/// A certification authority does not issue two certificates with one serial number, so an `issuerAndSerialNumber`
-/// takes the first that matches: there is no cap, and no other is tried.
+/// A certification authority does not issue two certificates with one serial number, so an
+/// `issuerAndSerialNumber` takes the first that matches: there is no cap, and no other is tried.
 #[test]
 fn an_issuer_and_serial_number_takes_the_first_matching_certificate() {
     let mut certificates = vec![ak(); 9];
@@ -220,8 +224,8 @@ fn a_provided_ak_certificate_takes_the_place_of_the_included_one() {
     assert_eq!(failed.report.signature.status, SignatureStatus::ValidButUntrusted);
 }
 
-/// The signer's certificate is not in the Evidence: the caller's one serves, and `signing-certificate-v2` is checked
-/// against it. It is not a trust anchor.
+/// The signer's certificate is not in the Evidence: the caller's one serves, and
+/// `signing-certificate-v2` is checked against it. It is not a trust anchor.
 #[test]
 fn a_provided_ak_certificate_serves_when_none_is_included() {
     let root = [certificate(include_bytes!("fixtures/root.crt"))];
@@ -235,8 +239,8 @@ fn a_provided_ak_certificate_serves_when_none_is_included() {
     assert_eq!(failed.report.signature.status, SignatureStatus::ValidButUntrusted);
 }
 
-/// Another producer's `signing-certificate-v2`: another hash, and `policies` and `issuerSerial`, which are reported
-/// and not checked.
+/// Another producer's `signing-certificate-v2`: another hash, and `policies` and `issuerSerial`,
+/// which are reported and not checked.
 #[test]
 fn another_producers_signing_certificate_v2_is_accepted_and_reported() {
     let mut id = cert_id(&ak());

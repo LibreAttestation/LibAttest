@@ -1,7 +1,7 @@
-//! Signing and verification, through the public API: the signer's states, the `sid` forms, the signed output's
-//! PEM form, and what verification accepts and rejects. The round trips per algorithm, checked with an independent
-//! CMS implementation, are in `cms_crate_tests.rs`. Tests that need to edit signed attributes or certificates are
-//! unit tests, in `verify_tests.rs`.
+//! Signing and verification, through the public API: the signer's states, the `sid` forms, the
+//! signed output's PEM form, and what verification accepts and rejects. The round trips per
+//! algorithm, checked with an independent CMS implementation, are in `cms_crate_tests.rs`. Tests
+//! that need to edit signed attributes or certificates are unit tests, in `verify_tests.rs`.
 
 // The fixtures module is shared with `cms_crate_tests.rs`, which uses all of it.
 #[allow(dead_code)]
@@ -102,8 +102,9 @@ fn subject_key_identifier(certificate: &Certificate) -> Vec<u8> {
     extension.unwrap().1 .0.into_bytes()
 }
 
-/// The `sid` forms that `cms_crate_tests.rs` doesn't cover: those with a key ID, which for a certified AK is its
-/// certificate's Subject Key Identifier. Also, `certificates` holds each certificate once.
+/// The `sid` forms that `cms_crate_tests.rs` doesn't cover: those with a key ID, which for a
+/// certified AK is its certificate's Subject Key Identifier. Also, `certificates` holds each
+/// certificate once.
 #[test]
 fn a_key_id_is_the_subject_key_identifier() {
     let (key, certificate) = common::ecdsa_ak();
@@ -177,7 +178,8 @@ fn certified_evidence(chain: Vec<Certificate>) -> PkixEvidence<'static, Unverifi
     signed_by(&key, AkSigner::from_certificate(certificate, chain))
 }
 
-/// `sign()` signs what `get_tbs()` gives, so the payload that `get_tbs()` shows is the one inside the Evidence.
+/// `sign()` signs what `get_tbs()` gives, so the payload that `get_tbs()` shows is the one inside
+/// the Evidence.
 #[test]
 fn signing_encapsulates_exactly_the_get_tbs_payload() {
     let (key, certificate) = common::ecdsa_ak();
@@ -273,8 +275,8 @@ fn an_uncertified_signer_needs_a_resolver_that_knows_it() {
     let report = report_of(evidence.clone(), &[], Some(&resolver));
     assert_status(&report, SignatureStatus::Unsupported, "uses an unsupported algorithm");
 
-    // SEQUENCE { SEQUENCE { OID 2.16.840.1.101.3.4.3.17 (ML-DSA-44) }, BIT STRING aa bb cc }: a known algorithm,
-    // but nowhere near the right length for its public key.
+    // SEQUENCE { SEQUENCE { OID 2.16.840.1.101.3.4.3.17 (ML-DSA-44) }, BIT STRING aa bb cc }: a
+    // known algorithm, but nowhere near the right length for its public key.
     let malformed = [
         0x30, 0x13, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11, 0x03, 0x04, 0x00,
         0xaa, 0xbb, 0xcc,
@@ -284,7 +286,8 @@ fn an_uncertified_signer_needs_a_resolver_that_knows_it() {
     assert_status(&report, SignatureStatus::Malformed, "");
 }
 
-/// The report of verifying `evidence` with only these pinned AK keys: no trust anchor and no resolver.
+/// The report of verifying `evidence` with only these pinned AK keys: no trust anchor and no
+/// resolver.
 fn report_with_pinned_key(evidence: PkixEvidence<'static, Unverified>, spki_der: &[u8]) -> PkixEvidenceVerificationReport {
     let keys = [SubjectPublicKey { spki_der: spki_der.to_vec(), public_key: common::public_key(spki_der) }];
     let trust = TrustedKeysAndCerts { ak_keys: &keys, ak_certificates: &[], trust_anchors: &[] };
@@ -372,8 +375,8 @@ fn an_ecdsa_hash_other_than_the_digest_algorithm_is_malformed() {
     assert_status(&report, SignatureStatus::Malformed, "is not the digestAlgorithm");
 }
 
-/// Here `digestAlgorithm` and `message-digest` are SHA-384, for the 3072-bit key, and the signature's hash is
-/// SHA-512.
+/// Here `digestAlgorithm` and `message-digest` are SHA-384, for the 3072-bit key, and the
+/// signature's hash is SHA-512.
 #[test]
 fn an_rsa_pss_hash_other_than_the_digest_algorithm_is_malformed() {
     use rsa::pkcs8::DecodePrivateKey;
@@ -445,7 +448,8 @@ fn vendor_attribute() -> Attribute {
     Attribute { attr_type: oid, attr_values: rasn::prelude::SetOf::from_vec(vec![value]) }
 }
 
-/// Certified AK Evidence that the countersigner countersigned with its certificate, and its intermediate.
+/// Certified AK Evidence that the countersigner countersigned with its certificate, and its
+/// intermediate.
 fn countersigned() -> PkixEvidence<'static, Unverified> {
     let (ek, certificate) = common::countersigner();
     let mut evidence = certified_evidence(vec![common::int_ca()]);
@@ -773,7 +777,8 @@ fn ml_dsa_and_rsa_ek_keys_countersign() {
 
 #[test]
 fn a_bad_countersignature_whose_sid_names_a_pinned_ek_is_an_invalid_signature() {
-    // Without a certificate, the key ID alone says whose signature it claims to be: here, one derived from the key.
+    // Without a certificate, the key ID alone says whose signature it claims to be: here, one
+    // derived from the key.
     let bad = |key_id: &[u8]| {
         let mut evidence = certified_evidence(vec![common::int_ca()]);
         evidence.countersign(&BadSigner(common::countersigner().0), None, Some(key_id), None, &[]).unwrap();

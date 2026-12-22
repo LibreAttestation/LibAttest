@@ -3,26 +3,27 @@
 //!
 //! # Feature flags
 //!
-//! - `allow_lenient_parsing` (on by default): lenient parsers are more complex and often hide vulnerabilities,
-//!   both inside this library and in the calling code that has to handle their more complex error cases.
-//!   Turning the feature off (`default-features = false`) gives a build with smaller compiled code, less complex
-//!   internal logic, and fewer footguns in the public API: every decoder is Strict, and the code that would
-//!   accept anything else is not compiled.
+//! - `allow_lenient_parsing` (on by default): lenient parsers are more complex and often hide
+//!   vulnerabilities, both inside this library and in the calling code that has to handle their
+//!   more complex error cases. Turning the feature off (`default-features = false`) gives a build
+//!   with smaller compiled code, less complex internal logic, and fewer footguns in the public API:
+//!   every decoder is Strict, and the code that would accept anything else is not compiled.
 //!
-//!   Features change the API, not behaviour. An item that exists in both builds behaves identically in both. Code
-//!   that wants Lenient parsing fails to compile without the feature, instead of silently behaving differently.
-//!   Every item that needs the feature says so in its documentation. They are `ParsingMode` and what takes or returns
-//!   it (the `*_with` decoders such as `EvidenceFormat::decode_with`, `decode_as_with`, and
-//!   the `parsing_mode()` accessors), `unrecognized()` on decoded Evidence, the format sniffer
-//!   (`formats::format_sniffer`), and the fields `parsing_mode` and `ignored` of the verification reports.
+//!   Features change the API, not behaviour. An item that exists in both builds behaves identically
+//!   in both. Code that wants Lenient parsing fails to compile without the feature, instead of
+//!   silently behaving differently. Every item that needs the feature says so in its documentation.
+//!   They are `ParsingMode` and what takes or returns it (the `*_with` decoders such as
+//!   `EvidenceFormat::decode_with`, `decode_as_with`, and the `parsing_mode()` accessors),
+//!   `unrecognized()` on decoded Evidence, the format sniffer (`formats::format_sniffer`), and the
+//!   fields `parsing_mode` and `ignored` of the verification reports.
 //!
 //! # Terminology
 //!
-//! Throughout the library's public API and documentation an effort is made to use consistent terminology.
-//! The overarching set of terminology, including the overall architecture of the library follows the
-//! IETF's RFC 9334: Remote ATtestation procedureS (RATS) Architecture.
-//! In particular, terms such as Evidence or Attestation Key are written capitalized when they are
-//! used in conformance to RFC 9334.
+//! Throughout the library's public API and documentation an effort is made to use consistent
+//! terminology. The overarching set of terminology, including the overall architecture of the
+//! library follows the IETF's RFC 9334: Remote ATtestation procedureS (RATS) Architecture. In
+//! particular, terms such as Evidence or Attestation Key are written capitalized when they are used
+//! in conformance to RFC 9334.
 //!
 //! Each format will adhere to the terminology of its relevant specifications within its own APIs
 //! and documentation.
@@ -35,10 +36,11 @@
 //! * **Verify**: Check the cryptographic signature on Evidence as well as the overall act of
 //!               establishing trust in the Attestation Key.
 //!
-//! The term "path validation", referring to checking an X.509 certificate chain, is defined in RFC 5280
-//! and is a noted exception to this terminology.
+//! The term "path validation", referring to checking an X.509 certificate chain, is defined in RFC
+//! 5280 and is a noted exception to this terminology.
 
-// Module documentation lives in `//!` comments, so a broken link is a build error, not a stale page.
+// Module documentation lives in `//!` comments, so a broken link is a build error, not a stale
+// page.
 #![deny(rustdoc::broken_intra_doc_links)]
 
 pub mod attester;

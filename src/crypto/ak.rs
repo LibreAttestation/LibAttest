@@ -1,4 +1,5 @@
-//! Attestation Keys (AKs): generic utility functionality for keys that sign Evidence, in any attestation format.
+//! Attestation Keys (AKs): generic utility functionality for keys that sign Evidence, in any
+//! attestation format.
 
 use std::borrow::Cow;
 
@@ -18,8 +19,9 @@ pub enum Ak {
 }
 
 impl Ak {
-    /// The AK's DER SubjectPublicKeyInfo: borrowed for [`Ak::Spki`]; for [`Ak::Certificate`], encoded from the
-    /// parsed certificate, since the certificate type keeps no SPKI bytes to borrow.
+    /// The AK's DER SubjectPublicKeyInfo: borrowed for [`Ak::Spki`]; for [`Ak::Certificate`],
+    /// encoded from the parsed certificate, since the certificate type keeps no SPKI bytes to
+    /// borrow.
     pub(crate) fn spki_der(&self) -> Result<Cow<'_, [u8]>, CryptoError> {
         match self {
             Ak::Certificate { certificate, .. } => Ok(Cow::Owned(certificate.subject_public_key_info_der()?)),
@@ -28,7 +30,8 @@ impl Ak {
     }
 }
 
-/// One Attestation Key that will sign Evidence, how it is identified, and optionally its private key.
+/// One Attestation Key that will sign Evidence, how it is identified, and optionally its private
+/// key.
 ///
 /// `'ak` is the lifetime of the private key attached with [`AkSigner::with_key`], if any.
 #[derive(Clone)]
@@ -50,8 +53,8 @@ impl std::fmt::Debug for AkSigner<'_> {
 }
 
 impl<'ak> AkSigner<'ak> {
-    /// A certified AK. `chain` holds intermediate CA certificates to carry with it; don't include the trust
-    /// anchor.
+    /// A certified AK. `chain` holds intermediate CA certificates to carry with it; don't include
+    /// the trust anchor.
     pub fn from_certificate(certificate: Certificate, chain: Vec<Certificate>) -> Self {
         AkSigner { ak: Ak::Certificate { certificate, chain }, key_id: None, priv_key: None }
     }
@@ -61,15 +64,15 @@ impl<'ak> AkSigner<'ak> {
         AkSigner { ak: Ak::Spki(spki_der), key_id: None, priv_key: None }
     }
 
-    /// The key ID that identifies this signer, instead of one derived from the AK. It must not be empty; the
-    /// format's builder checks, and may restrict it further.
+    /// The key ID that identifies this signer, instead of one derived from the AK. It must not be
+    /// empty; the format's builder checks, and may restrict it further.
     pub fn with_key_id(mut self, key_id: Vec<u8>) -> Self {
         self.key_id = Some(key_id);
         self
     }
 
-    /// Attaches the private key of this AK. The format's builder checks that it matches the AK's certificate or
-    /// SPKI.
+    /// Attaches the private key of this AK. The format's builder checks that it matches the AK's
+    /// certificate or SPKI.
     pub fn with_key(mut self, key: &'ak dyn Signer) -> Self {
         self.priv_key = Some(key);
         self

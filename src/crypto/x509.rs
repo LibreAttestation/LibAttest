@@ -222,10 +222,10 @@ impl Certificate {
         self.extension("2.5.29.54")
     }
 
-    /// Whether this certificate's issuer name is `issuer`'s subject name, using the RFC 5280 §7.1 matching
-    /// rules: attribute types are compared by OID, string values with case folding and whitespace
-    /// normalization regardless of their string type, and multi-valued RDNs as sets. Returns an error, not
-    /// `false`, when a name cannot be compared safely.
+    /// Whether this certificate's issuer name is `issuer`'s subject name, using the RFC 5280 §7.1
+    /// matching rules: attribute types are compared by OID, string values with case folding and
+    /// whitespace normalization regardless of their string type, and multi-valued RDNs as sets.
+    /// Returns an error, not `false`, when a name cannot be compared safely.
     pub(crate) fn issuer_matches(&self, issuer: &Certificate) -> Result<bool, CryptoError> {
         names_match(
             &self.inner.tbs_certificate.issuer,
@@ -520,8 +520,8 @@ fn ec_uncompressed_point(spki: &SubjectPublicKeyInfoOwned, algorithm: SigningAlg
 }
 
 /// Parse certificates from the content of a file, detecting the format by content rather than name.
-/// DER input is one or more concatenated certificates; PEM input is one or more `CERTIFICATE` blocks.
-/// Anything else, including unrelated PEM blocks or stray text, is rejected.
+/// DER input is one or more concatenated certificates; PEM input is one or more `CERTIFICATE`
+/// blocks. Anything else, including unrelated PEM blocks or stray text, is rejected.
 pub fn parse_certificates(input: &[u8]) -> Result<Vec<Certificate>, CryptoError> {
     let invalid = |e: &str| CryptoError::InvalidCertificate(e.to_string());
     let trimmed = input.trim_ascii_start();
@@ -661,8 +661,8 @@ fn extension<T: Encode>(oid: &str, critical: bool, value: &T) -> Result<Extensio
 
 fn requested_extensions(requests: &ExtensionRequests) -> Result<Vec<Extension>, CryptoError> {
     let mut extensions = Vec::new();
-    // draft-ietf-rats-pkix-key-attestation-08: the KeyUsage extension MUST have digitalSignature set,
-    // whatever else was requested.
+    // draft-ietf-rats-pkix-key-attestation-08: the KeyUsage extension MUST have digitalSignature
+    // set, whatever else was requested.
     let mut key_usage = requests.key_usage.clone();
     if !key_usage.contains(&KeyUsageBit::DigitalSignature) {
         key_usage.push(KeyUsageBit::DigitalSignature);
@@ -709,9 +709,9 @@ fn basic_constraints(ca: bool) -> Result<Extension, CryptoError> {
 }
 
 /// Create a PKCS#10 CSR for `signer`'s public key, with a proof-of-possession signature over the
-/// DER `CertificationRequestInfo`. The extension request always includes a KeyUsage with `digitalSignature` set
-/// (draft-ietf-rats-pkix-key-attestation-08).
-/// `subject_dn` is an RFC 4514 string such as `CN=Attestation Key,O=Example\, Inc.`.
+/// DER `CertificationRequestInfo`. The extension request always includes a KeyUsage with
+/// `digitalSignature` set (draft-ietf-rats-pkix-key-attestation-08). `subject_dn` is an RFC 4514
+/// string such as `CN=Attestation Key,O=Example\, Inc.`.
 pub fn create_csr(
     signer: &dyn Signer,
     subject_dn: &str,
@@ -760,7 +760,8 @@ fn unix_now() -> Result<u64, CryptoError> {
         .as_secs())
 }
 
-/// RFC 5280 section 4.1.2.5: validity dates through 2049 are UTCTime, 2050 and later GeneralizedTime.
+/// RFC 5280 section 4.1.2.5: validity dates through 2049 are UTCTime, 2050 and later
+/// GeneralizedTime.
 ///
 /// `Time::try_from(SystemTime)` always yields GeneralizedTime, and the crate's own
 /// `rfc5280_adjust_utc_time` is private to its certificate builder, so the choice is made here
@@ -775,12 +776,13 @@ fn time(seconds: u64) -> Result<Time, CryptoError> {
     }
 }
 
-/// How far before now the test CA helpers start a certificate's validity, so that a certificate issued a moment
-/// after a caller reads the clock is already valid at that time.
+/// How far before now the test CA helpers start a certificate's validity, so that a certificate
+/// issued a moment after a caller reads the clock is already valid at that time.
 const TEST_CERT_BACKDATE_SECONDS: u64 = 5 * 60;
 
-/// The validity of a test certificate issued now by a CA valid from `ca_not_before` to `ca_not_after` (or a
-/// self-signed one, with no limits): from 5 minutes ago to `lifetime` from now, within the CA's own validity.
+/// The validity of a test certificate issued now by a CA valid from `ca_not_before` to
+/// `ca_not_after` (or a self-signed one, with no limits): from 5 minutes ago to `lifetime` from
+/// now, within the CA's own validity.
 fn test_validity(lifetime: Duration, ca_not_before: u64, ca_not_after: u64) -> Result<Validity, CryptoError> {
     let now = unix_now()?;
     let not_before = now.saturating_sub(TEST_CERT_BACKDATE_SECONDS).max(ca_not_before);
@@ -791,15 +793,17 @@ fn test_validity(lifetime: Duration, ca_not_before: u64, ca_not_after: u64) -> R
     Ok(Validity { not_before: time(not_before)?, not_after: time(not_after)? })
 }
 
-/// The key identifier of a DER `SubjectPublicKeyInfo` by RFC 5280 section 4.2.1.2 method (1): "the 160-bit SHA-1
-/// hash of the value of the BIT STRING subjectPublicKey (excluding the tag, length, and number of unused bits)".
+/// The key identifier of a DER `SubjectPublicKeyInfo` by RFC 5280 section 4.2.1.2 method (1): "the
+/// 160-bit SHA-1 hash of the value of the BIT STRING subjectPublicKey (excluding the tag, length,
+/// and number of unused bits)".
 pub(crate) fn rfc5280_key_identifier(spki_der: &[u8]) -> Result<Vec<u8>, CryptoError> {
     let spki = SubjectPublicKeyInfoOwned::from_der(spki_der)
         .map_err(|error| CryptoError::InvalidPublicKey(error.to_string()))?;
     Ok(SHA1::hash(spki.subject_public_key.raw_bytes()))
 }
 
-/// RFC 7093 section 2 method 1: the leftmost 160 bits of the SHA-256 of the subjectPublicKey BIT STRING value.
+/// RFC 7093 section 2 method 1: the leftmost 160 bits of the SHA-256 of the subjectPublicKey BIT
+/// STRING value.
 fn key_identifier(spki: &SubjectPublicKeyInfoOwned) -> Result<OctetString, CryptoError> {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(spki.subject_public_key.raw_bytes());
@@ -853,7 +857,9 @@ fn assemble(
     Certificate::from_der(&certificate.to_der().map_err(encoding)?)
 }
 
-/// Create a self-signed CA certificate (CA basic constraints, `keyCertSign` and `digitalSignature`) valid from 5 minutes ago to `lifetime` from now, with matching subject and authority key identifiers.
+/// Create a self-signed CA certificate (CA basic constraints, `keyCertSign` and `digitalSignature`)
+/// valid from 5 minutes ago to `lifetime` from now, with matching subject and authority key
+/// identifiers.
 ///
 /// **For development and testing only.** This is not a production CA; never use it to issue
 /// certificates that anything should trust.
@@ -884,9 +890,9 @@ pub fn create_test_ca_certificate(
 
 /// **For development and testing only**, together with [`create_test_ca_certificate`].
 ///
-/// Issue an end-entity certificate for `subject_spki_der` from `ca`, signed by `ca_signer`, which must
-/// hold the CA certificate's key. The validity is from 5 minutes ago to `lifetime` from now, never
-/// extending past the CA certificate's own validity.
+/// Issue an end-entity certificate for `subject_spki_der` from `ca`, signed by `ca_signer`, which
+/// must hold the CA certificate's key. The validity is from 5 minutes ago to `lifetime` from now,
+/// never extending past the CA certificate's own validity.
 pub fn issue_certificate(
     ca: &Certificate,
     ca_signer: &dyn Signer,

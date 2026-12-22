@@ -1,8 +1,11 @@
 //! # Verifier
 //!
-//! The `verifier` module provides building blocks for building a Verifier according to the following general architecture diagram.
-//! Specifically, it contains APIs for parsing Evidence in a standardized format, appraising it against a given Appraisal Policy, and producing an Attestation Result.
-//! The Appraisal Policy can include a range of different types of information, including the cryptographic Trust Anchors to use for verifying the signatures on Evidence, as well as Reference Values against which to appraise the claims.
+//! The `verifier` module provides building blocks for building a Verifier according to the
+//! following general architecture diagram. Specifically, it contains APIs for parsing Evidence in a
+//! standardized format, appraising it against a given Appraisal Policy, and producing an
+//! Attestation Result. The Appraisal Policy can include a range of different types of information,
+//! including the cryptographic Trust Anchors to use for verifying the signatures on Evidence, as
+//! well as Reference Values against which to appraise the claims.
 //!
 //!
 //! ~~~text
@@ -44,11 +47,12 @@
 //!                                           Result
 //! ~~~
 //!
-//! [`verify`] verifies decoded Evidence of any format, as from [`decode_as`](crate::formats::decode_as). A Verifier
-//! that knows the format can instead call the format's own type directly for more control over the verification.
-//! Verification checks signatures, signer identity, AK certificate key usage and EKU, and certification paths.
-//! It does not appraise claims (including nonces), and does not check revocation (CRL or OCSP). [`pinned_key`]
-//! and [`add_distinct_certificate`] help build the trust that verification takes.
+//! [`verify`] verifies decoded Evidence of any format, as from
+//! [`decode_as`](crate::formats::decode_as). A Verifier that knows the format can instead call the
+//! format's own type directly for more control over the verification. Verification checks
+//! signatures, signer identity, AK certificate key usage and EKU, and certification paths. It does
+//! not appraise claims (including nonces), and does not check revocation (CRL or OCSP).
+//! [`pinned_key`] and [`add_distinct_certificate`] help build the trust that verification takes.
 
 
 use bouncycastle_utils::ct;
@@ -89,9 +93,11 @@ impl Outcome<'_> {
     }
 }
 
-/// Verifies `data` against the trust given, at `time` (Unix seconds). `ek_trust` is for countersignatures.
+/// Verifies `data` against the trust given, at `time` (Unix seconds). `ek_trust` is for
+/// countersignatures.
 ///
-/// `None` if `data` is in a format that has nothing to verify. Every format supported so far can be verified.
+/// `None` if `data` is in a format that has nothing to verify. Every format supported so far can be
+/// verified.
 pub fn verify<'a>(
     data: &EvidenceData<'a>,
     trust: &TrustedKeysAndCerts<'_>,
@@ -106,8 +112,8 @@ pub fn verify<'a>(
     }
 }
 
-/// Parses a bare public key to pin (DER `SubjectPublicKeyInfo` or PEM `PUBLIC KEY`; certificates are rejected), for
-/// [`TrustedKeysAndCerts::ak_keys`](crate::crypto::x509::TrustedKeysAndCerts) or
+/// Parses a bare public key to pin (DER `SubjectPublicKeyInfo` or PEM `PUBLIC KEY`; certificates
+/// are rejected), for [`TrustedKeysAndCerts::ak_keys`](crate::crypto::x509::TrustedKeysAndCerts) or
 /// [`EkTrust::ek_keys`](crate::formats::pkixevidence::EkTrust::ek_keys).
 pub fn pinned_key(key: &[u8]) -> Result<SubjectPublicKey, CryptoError> {
     let spki_der = public_key_spki_der(key)?;

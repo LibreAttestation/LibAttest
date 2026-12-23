@@ -785,7 +785,7 @@ Still to do.
 | File | Change |
 |---|---|
 | `src/formats/mod.rs`, `format_sniffer.rs`, and `mod lenient` in `pkixevidence/pkix_evidence.rs` (once `lenient.rs`) | `SupportedFormat::PkixEvidence`, `AttestationData` variants, `decode_as` / `decode_as_with` for CMS; the sniffer tries CMS first (Phase 5) |
-| `cli/` | `--format pkix-evidence` across `attest`, `verify` and `create-ak`; one signer for CMS; `verify` trust options (`--ak-key` combinable with `--ak-cert` / `--ca-certs`) and EK options (`--ek-key`, `--ek-cert`, `--ek-ca-certs`); new `countersign` command (`countersign_cmd.rs`) (Phase 5.5) |
+| `cli/` | `--format pkix-evidence` across `attest`, `verify` and `create-ak`; one signer for CMS; `verify` trust options (`--ak-key` combinable with `--ak-cert` / `--ca-certs`) and EK options (`--ek-key`, `--ek-cert`, `--ek-ca-certs`); new `countersign` command (`countersign_cmd.rs`) (Phase 5) |
 | `cli/tests/` | CMS round trips; OpenSSL interop script (Phases 5 and 7) |
 | `cli/samples/pkixevidence/` | `generate_rfc_samples.sh`, which makes the in-profile samples (Phase 8) |
 | `src/formats/pkixevidence/tests/` | the generator of out-of-profile samples and its `main.rs`, with an `[[example]]` target in `Cargo.toml` (Phase 8) |

@@ -16,30 +16,30 @@ tests are the record of what was built.
 
 ## 0. Status and how to resume
 
-Last updated 2026-12-23. Update this section at the end of every phase, along with anything the phase made untrue.
+Last updated 2026-12-23, when the maintainer finished the code review of Phases 2 to 7. Update this section at the end of every phase, along with anything the phase made untrue.
 
-**Start here:** read all of §0, then §7 Phase 8. The maintainer is doing a full manual code review after Phase 6.
+**Start here:** read all of §0, then §7 Phase 8. The maintainer's full manual code review of Phases 2 to 7 is finished.
 
 | Phase | State | Commit on `cms` |
 |---|---|---|
 | 0 Clone and scaffold | done, reviewed | `b2b069b` |
 | 1 CMS ASN.1 model and profile validation | done, reviewed | `8f85f54`, review commits through `04e3673` |
-| 2 Generation (signing) | done, awaiting review | `1bcb599` |
-| 3 Verification | done, awaiting review | `9e6e8e0`, then `47555a1`, `7838b6c`, `efa1153`, `8dea2f6` |
+| 2 Generation (signing) | done, reviewed | `1bcb599` |
+| 3 Verification | done, reviewed | `9e6e8e0`, then `47555a1`, `7838b6c`, `efa1153`, `8dea2f6` |
 | 4 Countersignatures | done, reviewed | `fb3ac11` |
-| 5 Format, CLI and JSON integration | done, awaiting review | "Phase 5: Format, CLI and JSON integration" |
-| 6 Delete `pkixevidence` and rename | done, awaiting review | "Phase 6: …", two commits: deletion, rename |
-| 7 Remove the `Attester` and `Verifier` layers | done, awaiting review | "Phase 7: …" |
+| 5 Format, CLI and JSON integration | done, reviewed | "Phase 5: Format, CLI and JSON integration" |
+| 6 Delete `pkixevidence` and rename | done, reviewed | "Phase 6: …", two commits: deletion, rename |
+| 7 Remove the `Attester` and `Verifier` layers | done, reviewed | "Phase 7: …" |
 | 8 Sample corpus | **next** | |
 | 9 Incorporate draft ambiguities | not started | |
 | 10 to 13 | not started | |
 
-**Code review progress** (working outside to inside): reviewed so far are the CLI changes, the sample code
-(`docs/sample_code/pkixevidence`), the `attester`, `verifier` and `formats/mod.rs` modules, and the countersignatures
-feature (the `endorse countersign` and `endorse create-ek` commands, the countersignature report and its examples), and
-the module docs of `pkixevidence/mod.rs`.
-**Next:
-`pkixevidence/pkix_evidence.rs` (1,300 lines; could be split into building, signing and decoding).**
+**Code review** (outside to inside) is finished for Phases 2 to 7, which covers every file those phases touched: the
+CLI, the sample code, `attester`, `verifier`, `formats`, the whole of `pkixevidence` (`pkix_evidence.rs`, `verify.rs`,
+`countersign.rs`, `json.rs`, `cms_profile.rs`, `signed_attrs.rs`, `asn1.rs`, the registries and `oids.rs`), `codecs/`,
+`crypto/` and `test_framework/`. Its outcome is in the code and in the commits `abcae35` to `b03221f` on `cms`
+(the API slimmed down; `EvidenceFormat` on every state; the `low_memory` feature; the helpers moved to `crypto/`,
+`codecs/` and `asn1.rs`; `crypto::ct_eq_bytes`), and the decisions that came out of it are in §0.1, §0.7 and §2.
 
 **What works today.** `pkixevidence` is the only PKIX Evidence format (`SupportedFormat::PkixEvidence`, CLI
 `--format pkix-evidence`): it is sniffed, built, signed, decoded, verified and countersigned through the library and the

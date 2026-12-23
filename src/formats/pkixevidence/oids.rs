@@ -1,5 +1,5 @@
-//! OIDs of draft-ietf-rats-pkix-key-attestation-09, and
-//! of the CMS (RFC 5652) structures that it profiles.
+//! The list of OIDs from draft-ietf-rats-pkix-key-attestation-09, and
+//! CMS (RFC 5652).
 //!
 //! Each evidence identifier is the draft's ASN.1 name, upper-cased with `-` as `_`: e.g. the
 //! draft's `id-evidence-claim-key-identifier` is [`ID_EVIDENCE_CLAIM_KEY_IDENTIFIER`]. The doc

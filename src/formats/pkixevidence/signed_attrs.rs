@@ -1,11 +1,12 @@
-//! The signed attributes of a `SignerInfo`: building them, and encoding them for signing.
+//! The parts of a `SignerInfo` that come from the signer's key: its digest algorithm and its `sid`,
+//! and the signed attributes: building them, and encoding them for signing.
 
-use rasn::prelude::{Any, ObjectIdentifier, OctetString, SetOf};
+use rasn::prelude::{Any, Integer, ObjectIdentifier, OctetString, SetOf};
 
 use crate::codecs::cms::digest_algorithm_for;
-use crate::codecs::der::{encode, encode_any};
+use crate::codecs::der::{decode_der_exact, encode, encode_any};
 use crate::crypto::ak::Ak;
-use crate::crypto::x509::Certificate as CryptoCertificate;
+use crate::crypto::x509::{rfc5280_key_identifier, Certificate as CryptoCertificate};
 use crate::crypto::{digest, DigestAlgorithm};
 use crate::formats::pkixevidence::{asn1, oids};
 use crate::formats::pkixevidence::errors::{EvidenceValidationError as Invalid, PkixEvidenceError};
@@ -16,6 +17,22 @@ pub(super) fn signer_digest(ak: &Ak) -> Result<DigestAlgorithm, PkixEvidenceErro
     digest_algorithm_for(&ak.spki_der()?).ok_or_else(|| {
         PkixEvidenceError::Signer("No CMS digest algorithm is known for the signer's key type.".to_string())
     })
+}
+
+/// The `sid` that names `ak`; see [`PkixEvidenceBuilder::sign`].
+pub(super) fn signer_identifier(ak: &Ak, key_id: Option<&[u8]>) -> Result<asn1::SignerIdentifier, PkixEvidenceError> {
+    let subject_key_identifier = match (key_id, ak) {
+        (Some(key_id), _) => key_id.to_vec(),
+        (None, Ak::Spki(spki)) => rfc5280_key_identifier(spki)?,
+        (None, Ak::Certificate { certificate, .. }) => {
+            return Ok(asn1::SignerIdentifier::IssuerAndSerialNumber(asn1::IssuerAndSerialNumber {
+                issuer: Any::new(certificate.issuer_der()?),
+                serial_number: decode_der_exact::<Integer>(&certificate.serial_number_der()?)
+                    .map_err(|_| Invalid::InvalidEncoding)?,
+            }));
+        }
+    };
+    Ok(asn1::SignerIdentifier::SubjectKeyIdentifier(OctetString::from(subject_key_identifier)))
 }
 
 /// The signed attributes over the `eContent` octets `payload_der`: `content-type`, `message-digest`

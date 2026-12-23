@@ -16,7 +16,7 @@ tests are the record of what was built.
 
 ## 0. Status and how to resume
 
-Last updated 2026-12-22. Update this section at the end of every phase, along with anything the phase made untrue.
+Last updated 2026-12-23. Update this section at the end of every phase, along with anything the phase made untrue.
 
 **Start here:** read all of §0, then §7 Phase 8. The maintainer is doing a full manual code review after Phase 6.
 
@@ -31,7 +31,8 @@ Last updated 2026-12-22. Update this section at the end of every phase, along wi
 | 6 Delete `pkixevidence` and rename | done, awaiting review | "Phase 6: …", two commits: deletion, rename |
 | 7 Remove the `Attester` and `Verifier` layers | done, awaiting review | "Phase 7: …" |
 | 8 Sample corpus | **next** | |
-| 9 to 12 | not started | |
+| 9 Incorporate draft ambiguities | not started | |
+| 10 to 13 | not started | |
 
 **Code review progress** (working outside to inside): reviewed so far are the CLI changes, the sample code
 (`docs/sample_code/pkixevidence`), the `attester`, `verifier` and `formats/mod.rs` modules, and the countersignatures
@@ -74,7 +75,7 @@ removed the `Verifier` that 5 and 6 are about:
 - `VerificationFailed` implements `Display` and `std::error::Error` (2026-12-22), so that `verify(..)?` works into
   `Box<dyn Error>`; that needs `'reg: 'static`, which holds for the built-in registries. Clippy's `result_large_err`
   still applies to it.
-- `payload_der` has a TODO. The re-exports in `mod.rs` are gone (2026-12-22): `asn1`, `errors`, `known_claims` and
+- The re-exports in `mod.rs` are gone (2026-12-22): `asn1`, `errors`, `known_claims` and
   `known_elements` are `pub mod`s, and their types are imported from them, for example
   `pkixevidence::errors::PkixEvidenceError` and `pkixevidence::asn1::SignerInfo`. `asn1` is public for advanced users who
   want to work with the ASN.1; `asn1::PkixEvidence` is only the signed payload, not the Evidence type of `pkix_evidence.rs`.
@@ -121,6 +122,7 @@ removed the `Verifier` that 5 and 6 are about:
 ```sh
 cargo test                          # the library
 cargo test --no-default-features    # the library, Strict-only build
+cargo test --features low_memory    # the library with the low-memory ML-DSA implementation (§3.5)
 cargo test --workspace              # the library and the CLI
 cargo doc --no-deps                 # no warnings, also with --no-default-features
 cli/tests/test_all.sh               # when the CLI or anything it uses changed
@@ -136,9 +138,15 @@ whole build, so the Strict-only run must not include it.
   `verify(self, trust, resolver, ek_trust, time)`, which returns `VerificationFailed { evidence, report }` on failure.
   `countersign()` and the external-signing calls exist only on `Unverified` (decision 14).
 - `impl EvidenceFormat for PkixEvidence<'_, Unverified>`: `encode` is `to_der`, `decode` / `decode_with` read PEM
-  or DER (a bare payload in PEM is rejected), `from_json` is an error. `Verified` Evidence has its own `to_json`.
+  or DER (a bare payload in PEM is rejected), `from_json` is an error. `EvidenceFormat` is implemented for every state (`impl<S: VerificationState> EvidenceFormat for PkixEvidence<'reg, S>`) with `type Decoded = PkixEvidence<'reg, Unverified>`, so `decode` gives `Unverified` whichever state it is called on, and `Verified` gets `to_json` (with the report, `"verified": true`) and `encode` from the same impl. Calling a static method of the trait needs the state spelled: `PkixEvidence::<Unverified>::decode(..)`.
 - `PkixEvidenceBuilder::from_json` reads structured claims into a builder, and `sign()` adds
-  the time. The builder takes exactly one `AkSigner` (`crypto::ak`).
+  the time. The builder takes exactly one `AkSigner` (`crypto::ak`). In the structured form every top-level key names an
+  element type in the builder's registry, so a registered custom element type can be read as well as written (before
+  2026-12-22 only `platform`, `transaction` and `key` could). An element is an object of claims or an array of such
+  objects, whatever its type, and each goes to `add_element_with_claims`: the builder alone decides what the profile
+  allows, for example `DuplicateElement` for a second element of a type that may not repeat, so `json.rs` has no
+  profile rules of its own. Elements are added in document order; an unknown element name and a repeated top-level key
+  are errors. `to_json` writes an array for an element type that may repeat and an object for one that may not.
 - `VerificationReport` and `CountersignatureReport` are `Serialize`; `asn1::Attribute` serializes as `{oid, values}`, each value
   the base64 of its DER, like every other binary value in the JSON display (2026-12-22).
 - The feature-gated parts are the inline `lenient` module of `pkix_evidence.rs`, and the report's `parsing_mode` and
@@ -148,7 +156,7 @@ whole build, so the Strict-only run must not include it.
 ### 0.5 Leftovers for later phases
 
 - Each format tests its own sniffing; `format_sniffer.rs` keeps only `sniffer_rejects_unrecognized_data`.
-- **Phase 9:** `cargo-fuzz` isn't installed on the development machine, so the fuzz target is conditional on it.
+- **Phase 10:** `cargo-fuzz` isn't installed on the development machine, so the fuzz target is conditional on it.
   Countersignatures have not been checked against OpenSSL.
 
 ### 0.6 The pre-CMS module is gone
@@ -202,13 +210,13 @@ The maintainer's review of Phases 0 and 1 corrected the patterns below. Follow t
   (`ValidatedEvidence` and `PkixEvidence::new` were removed).
 - **No needless copies or re-encodings.** Compare the bytes already in hand rather than decoding and re-encoding them
   to canonicalise (decoding already enforces DER; `canonical_spki` was removed). Return borrowed data where the
-  source owns it (`Ak::spki_der()` returns a `Cow`). Don't store a copy of bytes another field already holds
-  (`payload_der` has a TODO).
+  source owns it (`Ak::spki_der()` returns a `Cow`). Don't store a copy of bytes another field already holds (the
+  `payload_der` field was removed on 2026-12-23 for that reason: `payload_der()` reads `eContent` from `signed_data`).
 - **Code that isn't specific to a format goes in a shared module,** not in the format that first needed it: `Ak` and
   `AkSigner` are in `crypto::ak`, and their docs name no format.
 - **Descriptive lifetime names** that say what is borrowed (`'reg`, `'ak`), not `'a` / `'k`.
 - **Rust API conventions:** getters have no `get_` prefix. Write `std::` paths for now; the `core::` / `alloc::`
-  conversion is Phase 11.
+  conversion is Phase 12.
 
 **Security and API shape**
 - **Make the safe path the only one the types allow.** When misuse is the easiest code to write (decoding Evidence and
@@ -424,8 +432,9 @@ pub enum ParsingMode {
 - **Generation is always strict.** LibAttest never emits malformed, forbidden or non-canonical output. This is enforced
   by tests: every round-trip test decodes its own output with `from_der`, and also parses it with the `cms` crate (§6.2).
 - **Custom elements and claims are not a deviation.** They are a deliberate extension point of the draft. `sign()`
-  accepts any that the caller has a config for, in every build, including ones added with `add_claim_by_config` that
-  aren't in the builder's registries. A receiver whose registries have the same configs recognizes them, in Strict
+  accepts any that are in the registries the caller gave the builder, in every build. (`add_claim_by_config`, which took
+  a claim type that wasn't in the registry, was removed on 2026-12-23: a claim type has to be registered first, so that it
+  can be read back and rendered like any other.) A receiver whose registries have the same configs recognizes them, in Strict
   mode too.
 
 ### 3.2 Where it applies
@@ -441,7 +450,7 @@ pub enum ParsingMode {
 | CLI `countersign` | decodes its input with `from_der` (Phase 5): out-of-profile input is refused | — |
 | `plainjson`, structured JSON input (`from_json`) | not affected | not affected |
 
-Custom claim and element registries (`PkixEvidenceBuilder::new_with_types`) are a separate axis: they decide what
+Custom claim and element registries (`PkixEvidenceBuilder::new_with_registries`) are a separate axis: they decide what
 counts as *recognized*. The parsing mode decides what to do with the rest.
 
 ### 3.3 Order of work
@@ -455,12 +464,25 @@ the report fields `parsing_mode` and `ignored` are not compiled. **Behaviour doe
 does.** Lenient code stays in separate items (inline `mod lenient`), and every gated item's doc comment says that it
 needs the feature. The CLI always enables it. See `STYLE_AND_QUALITY.md`.
 
+### 3.5 The `low_memory` Cargo feature (2026-12-23)
+
+Off by default; `attesttool` doesn't enable it, so the CLI uses the faster, larger ML-DSA. It selects bc-rust's
+`mldsa_lowmemory` in place of `mldsa`, in `src/crypto/mldsa.rs` only (the one file that imports it). Measured on a
+release build, ML-DSA-44 `sign()` takes 30.7 KB of stack instead of 114.7 KB, and `add_signer` with a key 22 KB instead
+of 94.8 KB. bc-rust's own figures say signing is about four times slower and ML-DSA-44 verifying about 25% slower;
+other algorithms are not affected. **It is the one feature that changes behaviour,** for ML-DSA private keys only: the
+key is a seed, so a generated key is exported in the `seed` form; seed and seed-plus-expanded PKCS#8 keys import (the
+expanded half is checked against the seed); an expanded-only key is `InvalidPrivateKey`. Not checked: that the two
+builds verify each other's signatures. The low-memory key's `*_SK_LEN` constants are the seed length, so
+`mldsa.rs` uses the `*_FULL_SK_LEN` names, which both modules have; using the wrong one wrote the seed under the
+expanded tag and compiled.
+
 ## 4. Module layout
 
 ```
 src/formats/pkixevidence/
   mod.rs              module docs, the `pub mod` declarations, AK certificate checks
-  errors.rs  parser.rs  oids.rs  known_claims.rs  known_elements.rs  json.rs
+  errors.rs  oids.rs  known_claims.rs  known_elements.rs  json.rs
   asn1.rs             payload and light CMS model (from the .asn file)
   profile.rs          rules that hold in every mode
   signed_attrs.rs     signed attributes and the bytes that are signed
@@ -719,7 +741,48 @@ All samples are based on the same claim set as `single_key_attestation.json`. Al
 2. Unregistered Claims inside both the Platform and Key elements.
 3. Unregistered SignerInfo signed attr.
 
-### Phase 9: Interop and hardening
+### Phase 9: Incorporate draft ambiguities
+
+Take the current list of draft ambiguities, `draft-ambiguities.md`, and spin a new version of the IETF draft that
+resolves them: `draft-ietf-rats-pkix-key-attestation-10`, from the `cms` branch of `ietf-rats-wg/key-attestation`,
+which is where the `-09` text this plan follows lives. Doing it after Phase 8 means that the new draft can carry the
+sample corpus, and doing it before Phase 10 means that interop runs against the text that will be submitted.
+
+LibAttest has to pick a behaviour for every ambiguity in order to be implemented at all, and the Strict and Lenient
+modes and the tests encode those picks. This phase turns each pick into a proposal in the draft's own words.
+
+1. **Triage every entry.** Each question in `draft-ambiguities.md` becomes one of:
+   - *withdrawn*: the draft has dropped the text it was about (questions 5, 7 and 8 already are);
+   - *answered*: the authors have answered it, so record the answer, and the section of the draft that it is to change;
+   - *open*: it needs a proposal. Start from the entry's **Suggestion** and the **LibAttest** behaviour, and write the
+     replacement text (a change to a normative sentence, a new sentence, or an ASN.1 change).
+2. **Group the changes by what they do to a conforming implementation.** Separate editorial fixes (typos and stale
+   cross-references, question 14) from changes that pick a behaviour (for example question 1, whether an extra signed
+   attribute conforms, and question 18, whether a countersignature needs `signedAttrs`) and from changes that would
+   make something that conforms today stop conforming. Say which each one is, since the authors and the working group
+   will want to discuss the last two apart from the rest.
+3. **Edit the draft source** on a branch of `ietf-rats-wg/key-attestation`:
+   - the prose of each affected section;
+   - the ASN.1 module, and keep `pkix_key_attest_2026_self_contained.asn` identical to it;
+   - the sample data (`sampledata/`) regenerated from the Phase 8 corpus, in-profile and out-of-profile, with the
+     out-of-profile ones marked as such;
+   - the change log of the new version, with one line per resolved question.
+4. **Check the draft against the implementation.** The ASN.1 module compiles with an ASN.1 compiler, and
+   `pkixevidence` parses and verifies every sample of the new `sampledata/` in its default mode (Strict, unless the
+   new text makes a sample Lenient-only, and then the draft must say so).
+5. **Send it to the authors** as a pull request or an issue per group of changes, with the matching section of
+   `draft-ambiguities.md` quoted in each. The authors submit the new version to the datatracker; LibAttest does not.
+6. **Bring LibAttest back in line** with what was accepted:
+   - rename the draft version everywhere it is named (it is `-09` today, in the docs and code comments);
+   - for each ambiguity that was resolved, delete its entry from `draft-ambiguities.md` and change the Strict and
+     Lenient behaviour, the tests and the doc comments that cite its question number if the new text differs from the
+     LibAttest pick; for each that was not, keep the entry, with the authors' response;
+   - re-run Phase 8's generators against the new text.
+
+Done when every entry in `draft-ambiguities.md` is withdrawn, resolved in the new draft text, or kept with a reason,
+the new draft's samples verify, and LibAttest's docs name the new version.
+
+### Phase 10: Interop, hardening, and docs
 
 1. **Interop:**
    - verify LibAttest output with `openssl cms -verify -inform DER -binary -CAfile root.crt -purpose any`
@@ -727,33 +790,51 @@ All samples are based on the same claim set as `single_key_attestation.json`. Al
    - run this in a dev script;
    - the `cms` crate checks (§6.2) already run in `cargo test`. OpenSSL adds a second, C implementation, with full
      signature and path verification.
-2. **Reference implementation:** once the implementation in `ietf-rats-wg/key-attestation` emits CMS,
-   cross-verify each other's samples and regenerate the draft's `sampledata/`.
-   - Its Go code (`go-src/pkg/evidence/oids.go`) names `1.3.6.1.5.5.999` as `OIDPkixEvidence`. That is the
-     stand-in root for its element and claim OIDs, not the draft's content-type prototyping value. Agree on
-     `1.3.6.1.4.1.32473.100.9998` with its authors before cross-verifying.
-3. **Hardening:**
+2. **Hardening:**
    - size caps on `eContent` and `certificates`;
    - caps on the number of `SignerInfo`s, countersignatures and attributes (each signature costs a
      verification, a DoS concern for verifiers inside an HSM). The `SignerInfo` itself needs no cap: more than one is
      rejected at decode time;
    - a fuzz target on `PkixEvidence::from_der` in every mode if `cargo-fuzz` is set up, and in the
      Strict-only build.
+3. **docs:** add `#[forbid(missing_docs)]` to lib.rs and add any missing docstrings.
 
-### Phase 10: feature = "json"
+### Phase 11: feature = "json"
 
 Add a cargo feature that guards all json-based processing. Intended for embedded systems, this reduces the library down to bare accessor APIs.
 
-### Phase 11: no_std + alloc
+### Phase 12: no_std + alloc
 
 Have the entire library build in no_std. Since we make heavy use of vec for lists of claims, etc, we need an allocator. This phase involves doing some research to find a well-supported basic arena allocator crate that can be a library dependency only in no_std build mode. There should be a compile-time parameter for how much stack memory to assign to the arena allocator. Public documentation should clearly state how the allocator works and how to tune the amount of memory assigned to it in order to cover the necessary constructors.
 
-#### Phase 11a: Pass for memory efficiency
+#### Phase 12a: Pass for memory efficiency
+
+Measured on 2026-12-23 (release build, ML-DSA-44, a bare SPKI AK, two claims, with a throwaway
+`examples/profile_sign.rs` that counts heap with a global allocator and finds the stack high-water by painting it; it
+is not committed). Stack is the deepest call chain, not a sum. **Before the changes below:** `sign()` 109 KB, of which
+`key.sign()` alone is 108 KB (bc-rust's `sign_internal`); with no private key `sign()` was 43.8 KB for ML-DSA and 28.6 KB
+for ECDSA, nearly all of it `PublicKey::from_spki_der` (34.5 KB and 19.3 KB), which `digest_algorithm_for` called only to
+learn the algorithm. Heap peak was about 4 KB for a 2.8 KB result, and about 150 B per claim. Done:
+
+- `digest_algorithm_for` reads the algorithm from the SPKI (`crypto::signing_alg_from_spki_der`) and no longer builds
+  the key: ECDSA `sign()` 28.6 KB to 5.6 KB. The key is not validated in `sign()` any more.
+- The `payload_der` field of `PkixEvidence` is gone, and the decoder borrows `eContent` instead of copying it.
+- `PkixEvidence` holds `elements: Vec<Element>` in place of the decoded `asn1::PkixEvidence`, built once by moving the
+  decoded or signed payload's elements (`Element::from_reported`). So `Verified::elements()` returns `&[Element]` like
+  the builder's, and `get_element_by_name/oid` return references; before, each call cloned every claim.
+- `countersign()` assigns the new `signed_data` and certificates directly (insertion order, which has no meaning) and
+  reads the result back through `decode_checked` in debug builds only.
+- `low_memory` (§3.5).
+
+Not done, and the findings: `get_tbs()` stays `&self` and clones the claims (a move would need `&mut self` and an exact
+undo, for about 150 B per claim); `sign()` could move the elements instead of cloning them (small, and needs `self` to be
+taken apart); and `add_signer` with an ML-DSA key derives the public key to check it against the SPKI (93 KB on the default
+implementation).
 
 In this phase, we attempt to reduce the dynamic memory footprint of the library's core data structures.
 Builder interface objects inherently require dynamic memory usage and then an encoding phase at the end, but parsers could be done more cleverly either using the `zerocopy` crate, or a similar approach that attempts to leave large content in its enceded form and only keep a pointer structure to it and do just-in-time decoding. Exact design pattern to be sorted out as part of this phase.
 
-### Phase 12: Add evidence encryption to draft and implementation
+### Phase 13: Add evidence encryption to draft and implementation
 
 TODO
 
@@ -763,17 +844,24 @@ What Phase 5 wires up. `cargo doc` has the rest.
 
 ```rust
 pub mod pkixevidence {
-    pub struct PkixEvidenceBuilder;    // from_json_with_types, add_signer(AkSigner), sign(self)
+    pub struct PkixEvidenceBuilder;    // from_json_with_registries, add_signer(AkSigner), sign(self)
     pub struct PkixEvidence<'reg, S: VerificationState>;
     // Unverified: from_der, from_pem (+ *_with), is_signature_pending, to_be_signed, add_external_signature,
     //             countersign(key, cert, key_id, chain, extra_signed_attrs)
     // Both:       to_der, to_pem, signer_info, certificates,
     //             verify(trust, resolver, ek_trust, time)   (so Verified Evidence can be verified again, for
     //             example with an `EkTrust` after an AK-only verification; it replaces the report)
-    // Verified:   elements, get_element_by_name, get_element_by_oid, report, into_unverified
-    // Builder:    add_claim_by_name/oid/config, add_element, elements, get_element_by_name, get_element_by_oid
-    // Element:    claims, add_claim, get_claim_by_name, get_claim_by_oid (-> Result<Option<ClaimValue>>), and
-    //             `ClaimValue::as_str()`
+    // Verified:   elements (a slice), get_element_by_name, get_element_by_oid (both give references), report,
+    //             into_unverified
+    // Builder:    new_with_registries, from_json_with_registries, add_claim_by_name/oid, add_element (the type
+    //             must be in the builder's registry, and the element made from its registries),
+    //             add_element_with_claims (always a new element), new_element_from_string, elements (a slice),
+    //             get_element_by_name/oid, `replace_if_dup` (a pub field; there is no setter).
+    //             Gone (2026-12-23): add_claim_by_config, add_claim_to_element, to_payload_evidence
+    //             (`get_tbs()` instead)
+    // Element:    claims, oid, add_claim_by_name/oid(name, value, replace_if_dup), get_claim_by_name/oid
+    //             (-> Result<Option<ClaimValue>>), and `ClaimValue::as_str()`. Raw DER claims are only in
+    //             `asn1`; `Element::add_claim` and `set_oid` are gone, so an element's type is fixed
     // Paths:      pkixevidence::{asn1, errors, known_claims, known_elements} are pub mods; there are no
     //             re-exports of their types
 
@@ -839,7 +927,7 @@ Still to do.
 
 | File | Change |
 |---|---|
-| `src/formats/mod.rs`, `format_sniffer.rs`, `lenient.rs` | `SupportedFormat::PkixEvidence`, `AttestationData` variants, `decode_as` / `decode_as_with` for CMS; the sniffer tries CMS first (Phase 5) |
+| `src/formats/mod.rs`, `format_sniffer.rs`, and `mod lenient` in `pkixevidence/pkix_evidence.rs` (once `lenient.rs`) | `SupportedFormat::PkixEvidence`, `AttestationData` variants, `decode_as` / `decode_as_with` for CMS; the sniffer tries CMS first (Phase 5) |
 | `cli/` | `--format pkix-evidence` across `attest`, `verify` and `create-ak`; one signer for CMS; `verify` trust options (`--ak-key` combinable with `--ak-cert` / `--ca-certs`) and EK options (`--ek-key`, `--ek-cert`, `--ek-ca-certs`); new `countersign` command (`countersign_cmd.rs`) (Phase 5.5) |
 | `cli/tests/` | CMS round trips; OpenSSL interop script (Phases 5 and 7) |
 | `cli/samples/pkixevidence/` | `generate_rfc_samples.sh`, which makes the in-profile samples (Phase 8) |

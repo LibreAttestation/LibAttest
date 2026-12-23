@@ -111,7 +111,7 @@
 //! Input that does not decode properly or is a violation of the profile, is
 //! [`PkixEvidenceError::InvalidEvidence`], with the [`EvidenceValidationError`] that says which.
 //!
-//! By default, [`PkixEvidence::from_der`] decodes as [`ParsingMode::Strict`](crate::formats::ParsingMode::Strict).
+//! By default, [`PkixEvidence::from_der`] decodes as `ParsingMode::Strict`.
 //! With the `allow_lenient_parsing` feature, `PkixEvidence::from_der_with` and `from_pem_with` take
 //! a `ParsingMode`. `StrictIgnoreUnrecognized` accepts unrecognized elements and claims, and
 //! `Lenient` also accepts unrecognized attributes.
@@ -121,16 +121,16 @@
 //! before any Claims can be accessed. See `Verifying` below.
 #![cfg_attr(feature = "allow_lenient_parsing", doc = r##"
 ```
-use attest::formats::pkixevidence::{PkixEvidence, UnrecognizedItem};
+use attest::formats::pkixevidence::errors::UnrecognizedItem;
+use attest::formats::pkixevidence::PkixEvidence;
 use attest::formats::ParsingMode;
 # use attest::crypto::ak::AkSigner;
-# use attest::formats::pkixevidence::known_claims::ClaimConfig;
+# use attest::formats::pkixevidence::known_claims::{ClaimConfig, KnownClaimTypes};
 # use attest::formats::pkixevidence::errors::PkixEvidenceError;
 # use attest::formats::pkixevidence::{oids, ClaimValueType, PkixEvidenceBuilder};
 # use attest::{Signer, SigningAlg, SigningKey};
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let ak = SigningKey::generate(SigningAlg::MlDsa44)?;
-# let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None)?;
 # let custom = ClaimConfig {
 #     oid: rasn::prelude::Oid::new(&[1, 3, 6, 1, 4, 1, 32473, 1]).unwrap().to_owned(),
 #     name: "custom".into(),
@@ -139,7 +139,10 @@ use attest::formats::ParsingMode;
 #     allow_duplicates: false,
 #     valuetype: ClaimValueType::Bool,
 # };
-# builder.add_claim_by_config(&custom, attest::formats::ClaimValue::Bool(true), false)?;
+# let mut claims = KnownClaimTypes::builtin();
+# claims.add(custom)?;
+# let mut builder = PkixEvidenceBuilder::from_json_with_registries(r#"{"key":[{"key_identifier":"k1"}]}"#, None, Some(&claims))?;
+# builder.add_claim_by_name("custom", attest::formats::ClaimValue::Bool(true))?;
 # builder.add_signer(AkSigner::from_spki(ak.subject_public_key_info_der()?).with_key(&ak))?;
 # let received = builder.sign()?.to_der()?;
 
@@ -178,7 +181,7 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //! # let ak = SigningKey::generate(SigningAlg::MlDsa44)?;
 //! # let ak_spki = ak.subject_public_key_info_der()?;
 //! # let json = r#"{"platform":{"vendor":"LibAttest", "swname":"Verification Sample"},"key":[{"key_identifier":"k1"}]}"#;
-//! # let mut builder = PkixEvidenceBuilder::from_json_with_types(json, None, None)?;
+//! # let mut builder = PkixEvidenceBuilder::from_json_with_registries(json, None, None)?;
 //! # builder.add_signer(AkSigner::from_spki(ak_spki.clone()).with_key(&ak))?;
 //! # let received = builder.sign()?.to_der()?;
 //!
@@ -220,7 +223,7 @@ assert!(matches!(evidence.unrecognized(), [UnrecognizedItem::Claim { .. }]));
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let ak = SigningKey::generate(SigningAlg::MlDsa44)?;
 //! # let spki = ak.subject_public_key_info_der()?;
-//! # let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None)?;
+//! # let mut builder = PkixEvidenceBuilder::from_json_with_registries(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None)?;
 //! # builder.add_signer(AkSigner::from_spki(spki.clone()).with_key(&ak))?;
 //! # let received_evidence = builder.sign()?.to_der()?;
 //! // Countersign the Evidence and encode it out.
@@ -309,8 +312,6 @@ pub mod known_elements;
 pub mod oids;
 mod pkix_evidence;
 pub use pkix_evidence::{ClaimValueType, Element, PkixEvidence, PkixEvidenceBuilder, EVIDENCE_PEM_LABEL};
-pub(crate) mod parser;
-pub use parser::UnrecognizedItem;
 mod profile;
 mod signed_attrs;
 mod countersign;
@@ -332,7 +333,7 @@ use crate::crypto::x509::Certificate as CryptoCertificate;
 /// Criticality of the EKU is not checked: the draft says it SHOULD be critical, not that it MUST.
 /// The error is a short description of the first requirement that is not met.
 fn validate_ak_certificate(certificate: &CryptoCertificate) -> Result<(), String> {
-    let required = PkixEvidence::x509_ak_extensions();
+    let required = PkixEvidence::<Unverified>::x509_ak_extensions();
 
     if !required.key_usage.is_empty() {
         let usage = certificate

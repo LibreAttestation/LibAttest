@@ -55,9 +55,10 @@
 //! [`pinned_key`] and [`add_distinct_certificate`] help build the trust that verification takes.
 
 
-use bouncycastle_utils::ct;
+use crate::formats::EvidenceFormat;
 pub use crate::crypto::key_resolver::{KeyIdResolver, ResolvedKey};
-use crate::crypto::x509::{public_key_spki_der, Certificate, SubjectPublicKey, TrustedKeysAndCerts};
+pub use crate::crypto::x509::add_distinct_certificate;
+use crate::crypto::x509::{public_key_spki_der, SubjectPublicKey, TrustedKeysAndCerts};
 use crate::crypto::{CryptoError, PublicKey};
 use crate::formats::pkixevidence::{EkTrust, PkixEvidence, PkixEvidenceVerificationReport, Verified};
 use crate::formats::{EvidenceData, FormatError};
@@ -119,17 +120,6 @@ pub fn pinned_key(key: &[u8]) -> Result<SubjectPublicKey, CryptoError> {
     let spki_der = public_key_spki_der(key)?;
     let public_key = PublicKey::from_spki_der(&spki_der)?;
     Ok(SubjectPublicKey { spki_der, public_key })
-}
-
-/// Adds those of `certificates` that are not in `list` yet. Verification tries a limited number of
-/// certificates for a key ID, so a list given to it should not repeat them.
-pub fn add_distinct_certificate(list: &mut Vec<Certificate>, certificates: Vec<Certificate>) {
-    for certificate in certificates {
-        // Compared against every certificate, rather than stopping at the first match.
-        if !list.iter().fold(false, |found, existing| found | ct::ct_eq_bytes(existing.der(), certificate.der())) {
-            list.push(certificate);
-        }
-    }
 }
 
 #[cfg(test)]

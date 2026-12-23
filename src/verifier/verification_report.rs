@@ -9,7 +9,7 @@ use serde::Serialize;
 // or whether those two types should move here and be made format-independent.
 use crate::formats::pkixevidence::CountersignatureReport;
 #[cfg(feature = "allow_lenient_parsing")]
-use crate::formats::pkixevidence::UnrecognizedItem;
+use crate::formats::pkixevidence::errors::UnrecognizedItem;
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::ParsingMode;
 

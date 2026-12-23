@@ -775,7 +775,6 @@ fn pkix_verify_prints_unrecognized_items() {
 
     // The CLI cannot produce a claim that its registries don't know, so the library does.
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let mut builder = PkixEvidenceBuilder::from_json_with_types(PKIX_CLAIMS, None, None).unwrap();
     let custom = ClaimConfig {
         oid: rasn::prelude::ObjectIdentifier::new(vec![1, 3, 6, 1, 4, 1, 32473, 1]).unwrap(),
         name: "custom".into(),
@@ -784,7 +783,10 @@ fn pkix_verify_prints_unrecognized_items() {
         allow_duplicates: false,
         valuetype: ClaimValueType::Bool,
     };
-    builder.add_claim_by_config(&custom, attest::formats::ClaimValue::Bool(true), false).unwrap();
+    let mut claims = attest::formats::pkixevidence::known_claims::KnownClaimTypes::builtin();
+    claims.add(custom).unwrap();
+    let mut builder = PkixEvidenceBuilder::from_json_with_registries(PKIX_CLAIMS, None, Some(&claims)).unwrap();
+    builder.add_claim_by_name("custom", attest::formats::ClaimValue::Bool(true)).unwrap();
     builder
         .add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key))
         .unwrap();

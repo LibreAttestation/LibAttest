@@ -4,7 +4,7 @@ use std::fs;
 
 use attest::crypto::x509::{parse_certificates, Certificate};
 use attest::formats::pkixevidence::asn1::Attribute;
-use attest::formats::pkixevidence::PkixEvidence;
+use attest::formats::pkixevidence::{PkixEvidence, Unverified};
 use attest::formats::{EvidenceFormat, SupportedFormat};
 use rasn::prelude::{Any, ObjectIdentifier, SetOf};
 
@@ -43,7 +43,7 @@ pub(super) fn run(options: &Options<'_>) -> Result<(), String> {
         InputEncoding::Raw => OutputEncoding::Raw,
     });
     // Strict, so that what is written is not something LibAttest rejects.
-    let mut evidence = PkixEvidence::decode(&input)
+    let mut evidence = PkixEvidence::<Unverified>::decode(&input)
         .map_err(|error| format!("the input is not valid {:?} evidence: {error}", SupportedFormat::PkixEvidence))?;
 
     let certificate = match options.ek_cert_file {

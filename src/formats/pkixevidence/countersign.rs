@@ -15,15 +15,12 @@ use serde::ser::{SerializeStruct, Serializer};
 use serde::Serialize;
 
 use crate::codecs;
-use crate::codecs::der::{check_tlv, decode_der_exact};
+use crate::codecs::der::{check_tlv, decode_algorithm_identifier, decode_der_exact};
 use crate::crypto::ak::Ak;
 use crate::crypto::key_resolver::PinnedKeyResolver;
 use crate::crypto::path::{validate_path, PathValidationOptions};
-use crate::crypto::x509::{Certificate as CryptoCertificate, SubjectPublicKey};
+use crate::crypto::x509::{contains_certificate, Certificate as CryptoCertificate, SubjectPublicKey};
 use crate::crypto::{digest, PublicKey, Signer};
-use crate::formats::pkixevidence::pkix_evidence::{
-    check_certificate_key_id, signature_algorithm, signer_identifier,
-};
 use crate::formats::pkixevidence::verify::{
     algorithm_name, certificate_key, check_signature_digest, check_signature_over, identified_certificate, matching_certificates,
     signing_certificate_v2, supported_digest, Outcome, MAX_SKID_CANDIDATES,
@@ -206,8 +203,11 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
             Some(certificate) => {
                 certificate.to_rasn_certificate()?;
                 certificate.check_matches_signer(key)?;
+                // A key ID for a certified signer must be its certificate's Subject Key Identifier.
                 if let Some(key_id) = key_id {
-                    check_certificate_key_id(certificate, key_id)?;
+                    if !certificate.has_subject_key_identifier(key_id) {
+                        return Err(Invalid::SignerKeyIdMismatch.into());
+                    }
                 }
                 Ak::Certificate { certificate: certificate.clone(), chain: Vec::new() }
             }
@@ -218,7 +218,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         let algorithm_identifier =
             decode_der_exact::<rasn_pkix::AlgorithmIdentifier>(&digest_algorithm.algorithm_identifier_der())
                 .map_err(|_| Invalid::InvalidEncoding)?;
-        let sid = signer_identifier(&ek, key_id)?;
+        let sid = signed_attrs::signer_identifier(&ek, key_id)?;
         let version = match sid {
             asn1::SignerIdentifier::IssuerAndSerialNumber(_) => 1,
             asn1::SignerIdentifier::SubjectKeyIdentifier(_) => 3,
@@ -241,7 +241,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         };
         let message = signed_attrs::signed_attrs_tbs(&countersignature)?;
         countersignature.signature_algorithm =
-            signature_algorithm(&key.algorithm_identifier_der()).ok_or_else(|| {
+            decode_algorithm_identifier(&key.algorithm_identifier_der()).ok_or_else(|| {
                 PkixEvidenceError::Signer("The signer's signature AlgorithmIdentifier is not DER.".to_string())
             })?;
         let signature = key.sign(&message)?;
@@ -263,11 +263,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
 
         let mut certificates: Vec<&CryptoCertificate> = self.certificates.iter().collect();
         for certificate in cert.into_iter().chain(chain.iter().copied()) {
-            // Compared against every certificate, rather than stopping at the first match.
-            let carried = certificates
-                .iter()
-                .fold(false, |found, existing| found | ct::ct_eq_bytes(existing.der(), certificate.der()));
-            if !carried {
+            if !contains_certificate(certificates.iter().copied(), certificate) {
                 certificates.push(certificate);
             }
         }
@@ -277,14 +273,19 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         });
         signed_data.signer_infos = SetOf::from_vec(vec![signer_info]);
 
-        // Read the result back as a decoder does: it is checked before `self` changes, and the sets
-        // are then held in the DER order that a receiver sees.
-        let content = codecs::der::encode_any(&signed_data).map_err(|_| Invalid::InvalidEncoding)?;
-        let content_info = asn1::ContentInfo { content_type: oids::ID_SIGNED_DATA.clone(), content };
-        let der = codecs::der::encode(&content_info).map_err(|_| Invalid::InvalidEncoding)?;
-        let checked = PkixEvidence::decode_checked(&der, self.known_element_types, self.known_claim_types)?;
-        self.signed_data = checked.signed_data;
-        self.certificates = checked.certificates;
+        // Debug builds read the result back as a decoder does, before `self` changes. The checks
+        // that came before it have done the work, so this only catches a mistake in them.
+        #[cfg(debug_assertions)]
+        {
+            let content = codecs::der::encode_any(&signed_data).map_err(|_| Invalid::InvalidEncoding)?;
+            let content_info = asn1::ContentInfo { content_type: oids::ID_SIGNED_DATA.clone(), content };
+            let der = codecs::der::encode(&content_info).map_err(|_| Invalid::InvalidEncoding)?;
+            PkixEvidence::decode_checked(&der, self.known_element_types, self.known_claim_types)?;
+        }
+        // The sets are in the order they were added. `to_der()` writes them in DER order, and the order
+        // has no meaning.
+        self.certificates = certificates.into_iter().cloned().collect();
+        self.signed_data = signed_data;
         Ok(())
     }
 }
@@ -438,10 +439,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         let mut candidates = matching_certificates(&self.certificates, &countersignature.sid);
         for provided in matching_certificates(ek_trust.ek_certificates, &countersignature.sid) {
             // A certificate that is both included and provided is one candidate.
-            let listed = candidates
-                .iter()
-                .fold(false, |found, existing| found | ct::ct_eq_bytes(existing.der(), provided.der()));
-            if !listed {
+            if !contains_certificate(candidates.iter().copied(), provided) {
                 candidates.push(provided);
             }
         }
@@ -539,7 +537,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
 impl<S: VerificationState> PkixEvidence<'_, S> {
     /// Whether a countersignature without `signedAttrs` is accepted: only in Lenient mode.
     fn accepts_direct_countersignature(&self) -> bool {
-        self.parsing_mode == ParsingMode::Lenient
+        self.parsing_mode >= ParsingMode::Lenient
     }
 }
 

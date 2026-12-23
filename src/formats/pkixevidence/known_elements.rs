@@ -24,50 +24,6 @@ impl ElementConfig {
     }
 }
 
-pub static KNOWN_ELEMENTS: LazyLock<Vec<&ElementConfig>> = LazyLock::new(|| {
-    vec![
-        &*PLATFORM_ELEMENT_CONFIG,
-        &*KEY_ELEMENT_CONFIG,
-        &*TRANSACTION_ELEMENT_CONFIG,
-    ]
-});
-
-pub fn get_element_config_by_name(known_elements: &Vec<ElementConfig>, name: &str) -> Option<ElementConfig> {
-    // This is almost certainly the wrong way to do this, but I have no idea how to
-    // turn an Option<&&ElementConfig> into an Option<&ElementConfig> the "right" way".
-    match known_elements.iter().find(|e| e.name == name) {
-        Some(e) => Some(e.clone()),
-        None => None,
-    }
-}
-
-pub fn get_element_config_by_oid(known_elements: &Vec<ElementConfig>, oid: &ObjectIdentifier) -> Option<ElementConfig> {
-    // This is almost certainly the wrong way to do this, but I have no idea how to
-    // turn an Option<&&ElementConfig> into an Option<&ElementConfig> the "right" way".
-    match known_elements.iter().find(|e| e.oid == *oid) {
-        Some(e) => Some(e.clone()),
-        None => None,
-    }
-}
-
-static PLATFORM_ELEMENT_CONFIG: LazyLock<ElementConfig> = LazyLock::new(|| ElementConfig {
-    name: "platform".to_string(),
-    oid: oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
-    duplicates_allowed: false,
-});
-
-static KEY_ELEMENT_CONFIG: LazyLock<ElementConfig> = LazyLock::new(|| ElementConfig {
-    name: "key".to_string(),
-    oid: oids::ID_EVIDENCE_ELEMENT_KEY.clone(),
-    duplicates_allowed: true,
-});
-
-static TRANSACTION_ELEMENT_CONFIG: LazyLock<ElementConfig> = LazyLock::new(|| ElementConfig {
-    name: "transaction".to_string(),
-    oid: oids::ID_EVIDENCE_ELEMENT_TRANSACTION.clone(),
-    duplicates_allowed: false,
-});
-
 /// The set of element types that a [`PkixEvidenceBuilder`](super::PkixEvidenceBuilder) recognizes:
 /// the built-in ones plus any custom ones.
 ///
@@ -80,8 +36,10 @@ pub struct KnownElementTypes {
 
 impl KnownElementTypes {
     /// Create an empty list of known Element types.
-    pub fn new() -> Self { KnownElementTypes { configs: vec![] }}
-    
+    pub fn new() -> Self {
+        KnownElementTypes { configs: vec![] }
+    }
+
     /// Start with the element types statically known to this library.
     pub fn builtin() -> Self {
         KnownElementTypes {
@@ -115,11 +73,11 @@ impl KnownElementTypes {
     }
 
     pub fn get_by_name(&self, name: &str) -> Option<ElementConfig> {
-        get_element_config_by_name(&self.configs, name)
+        self.configs.iter().find(|element| element.name == name).cloned()
     }
 
     pub fn get_by_oid(&self, oid: &ObjectIdentifier) -> Option<ElementConfig> {
-        get_element_config_by_oid(&self.configs, oid)
+        self.configs.iter().find(|element| element.oid == *oid).cloned()
     }
 }
 
@@ -131,3 +89,29 @@ impl Default for KnownElementTypes {
 
 /// Registry of built-in element types, for evidence that uses no custom types.
 pub(crate) static BUILTIN_ELEMENT_TYPES: LazyLock<KnownElementTypes> = LazyLock::new(KnownElementTypes::builtin);
+
+pub static KNOWN_ELEMENTS: LazyLock<Vec<&ElementConfig>> = LazyLock::new(|| {
+    vec![
+        &*PLATFORM_ELEMENT_CONFIG,
+        &*KEY_ELEMENT_CONFIG,
+        &*TRANSACTION_ELEMENT_CONFIG,
+    ]
+});
+
+static PLATFORM_ELEMENT_CONFIG: LazyLock<ElementConfig> = LazyLock::new(|| ElementConfig {
+    name: "platform".to_string(),
+    oid: oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(),
+    duplicates_allowed: false,
+});
+
+static KEY_ELEMENT_CONFIG: LazyLock<ElementConfig> = LazyLock::new(|| ElementConfig {
+    name: "key".to_string(),
+    oid: oids::ID_EVIDENCE_ELEMENT_KEY.clone(),
+    duplicates_allowed: true,
+});
+
+static TRANSACTION_ELEMENT_CONFIG: LazyLock<ElementConfig> = LazyLock::new(|| ElementConfig {
+    name: "transaction".to_string(),
+    oid: oids::ID_EVIDENCE_ELEMENT_TRANSACTION.clone(),
+    duplicates_allowed: false,
+});

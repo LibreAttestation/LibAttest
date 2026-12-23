@@ -5,7 +5,7 @@
 
 use attest::crypto::x509::{create_test_ca_certificate, issue_certificate, Certificate};
 use attest::crypto::ak::AkSigner;
-use attest::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder};
+use attest::formats::pkixevidence::{PkixEvidence, PkixEvidenceBuilder, Unverified};
 use attest::formats::pkixevidence::errors::{EvidenceValidationError as Invalid, PkixEvidenceError};
 use attest::formats::pkixevidence::oids;
 use attest::formats::{ClaimValue, EvidenceFormat, FormatError};
@@ -18,7 +18,7 @@ const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 6
 
 /// Structured JSON parsed with the built-in types, as a builder that can borrow keys.
 fn from_json<'k>(json: &str) -> Result<PkixEvidenceBuilder<'static, 'k>, FormatError> {
-    PkixEvidenceBuilder::from_json_with_types(json, None, None)
+    PkixEvidenceBuilder::from_json_with_registries(json, None, None)
 }
 
 /// The error is `InvalidEvidence(expected)`.
@@ -35,7 +35,7 @@ fn signing_fixtures(dn: &str) -> (SigningKey, Certificate) {
     let ca_key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
     let ca = create_test_ca_certificate(&ca_key, "CN=CA", CERT_LIFETIME).unwrap();
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let cert = issue_certificate(&ca, &ca_key, dn, &key.subject_public_key_info_der().unwrap(), &PkixEvidence::x509_ak_extensions(), CERT_LIFETIME)
+    let cert = issue_certificate(&ca, &ca_key, dn, &key.subject_public_key_info_der().unwrap(), &PkixEvidence::<Unverified>::x509_ak_extensions(), CERT_LIFETIME)
         .unwrap();
     (key, cert)
 }
@@ -138,7 +138,7 @@ fn evidence_format_json_round_trip() {
     let b: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(a, b);
 
-    assert!(!PkixEvidence::x509_ak_extensions().extended_key_usage.is_empty());
+    assert!(!PkixEvidence::<Unverified>::x509_ak_extensions().extended_key_usage.is_empty());
     assert!(PkixEvidenceBuilder::from_json("{\"bogus\":{}}").is_err());
 }
 
@@ -292,7 +292,7 @@ fn test_add_signer_does_not_change_the_payload() {
     elements
         .add(attest::formats::pkixevidence::known_elements::ElementConfig::new("device", oid(&[1, 3, 6, 1, 4, 1, 99999, 1]), false))
         .unwrap();
-    let mut custom = PkixEvidenceBuilder::new_with_types(Some(&elements), None);
+    let mut custom = PkixEvidenceBuilder::new_with_registries(Some(&elements), None);
     custom.add_signer(AkSigner::from_spki(spki_of(&key)).with_key(&key)).unwrap();
 
     let mut by_name = PkixEvidenceBuilder::new();
@@ -310,9 +310,8 @@ fn get_tbs_is_the_payload_that_would_be_signed() {
     let mut builder = from_json(json).unwrap();
     builder.auto_add_timestamp = false;
 
-    // Without a timestamp it is exactly the payload structure, and the builder is unchanged.
+    // Without a timestamp the result is the same every time, and the builder is unchanged.
     let tbs = builder.get_tbs().unwrap();
-    assert_eq!(tbs, rasn::der::encode(&builder.to_payload_evidence().unwrap()).unwrap());
     assert_eq!(builder.get_tbs().unwrap(), tbs);
 
     // With `auto_add_timestamp` it holds the timestamp that `sign()` would add, but the builder
@@ -391,4 +390,30 @@ fn get_element_by_name_and_oid_find_the_element_of_that_type() {
     assert!(builder.get_element_by_name("key").unwrap().is_none());
     assert!(builder.get_element_by_oid(&oids::ID_EVIDENCE_ELEMENT_KEY).is_none());
     assert_unknown(builder.get_element_by_name("nonexistent_element"), "element \"nonexistent_element\"");
+}
+
+#[test]
+fn add_element_rejects_elements_the_builder_cannot_vouch_for() {
+    use attest::formats::pkixevidence::known_claims::KnownClaimTypes;
+    use attest::formats::pkixevidence::known_elements::KnownElementTypes;
+
+    // An element of a type that is not in this builder's registry.
+    let elements = KnownElementTypes::default();
+    let claims = KnownClaimTypes::default();
+    let mut empty_registry = PkixEvidenceBuilder::new_with_registries(Some(&elements), Some(&claims));
+    let mut element = PkixEvidenceBuilder::new().new_element_from_string("platform".into()).unwrap();
+    element.add_claim_by_name("vendor", "Acme", false).unwrap();
+    assert!(matches!(empty_registry.add_element(element), Err(PkixEvidenceError::UnregisteredType(_))));
+
+    // An element made from another builder's registries.
+    let own_claims = KnownClaimTypes::builtin();
+    let mut other = PkixEvidenceBuilder::new_with_registries(None, Some(&own_claims));
+    let mut element = PkixEvidenceBuilder::new().new_element_from_string("platform".into()).unwrap();
+    element.add_claim_by_name("vendor", "Acme", false).unwrap();
+    assert!(matches!(other.add_element(element), Err(PkixEvidenceError::UnregisteredType(_))));
+
+    // Its own is fine.
+    let mut element = other.new_element_from_string("platform".into()).unwrap();
+    element.add_claim_by_name("vendor", "Acme", false).unwrap();
+    other.add_element(element).unwrap();
 }

@@ -1,6 +1,7 @@
 use bouncycastle_utils::ct;
 
 use super::{Certificate, CryptoError, PathError};
+use crate::crypto::x509::contains_certificate;
 
 const MAX_CANDIDATE_PATHS: usize = 1024;
 
@@ -43,8 +44,7 @@ fn collect_paths(
     paths: &mut Vec<Vec<Certificate>>,
     exceeded_depth: &mut bool,
 ) -> Result<(), PathError> {
-    // Compare against every anchor, rather than stopping at the first match.
-    if trust_anchors.iter().fold(false, |found, anchor| found | ct::ct_eq_bytes(anchor.der(), current.der())) {
+    if contains_certificate(trust_anchors.iter(), current) {
         paths.push(path.clone());
         return Ok(());
     }

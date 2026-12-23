@@ -13,7 +13,7 @@ use crate::crypto::ak::AkSigner;
 use crate::crypto::x509::parse_certificates;
 use crate::crypto::{SigningAlg, SigningKey};
 use crate::formats::pkixevidence::asn1::{Attribute, ContentInfo, SignedData, SigningCertificateV2};
-use crate::formats::pkixevidence::{oids, PkixEvidence, PkixEvidenceBuilder};
+use crate::formats::pkixevidence::{oids, PkixEvidence, PkixEvidenceBuilder, Unverified};
 use crate::formats::EvidenceFormat;
 
 const JSON: &str = r#"{
@@ -35,7 +35,7 @@ fn signed_evidence(certified: bool) -> Vec<u8> {
     } else {
         AkSigner::from_spki(certificate.subject_public_key_info_der().unwrap())
     };
-    let mut builder = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap();
+    let mut builder = PkixEvidenceBuilder::from_json_with_registries(JSON, None, None).unwrap();
     builder.add_signer(signer.with_key(&key)).unwrap();
     builder.sign().unwrap().to_der().unwrap()
 }
@@ -95,7 +95,7 @@ fn in_profile_evidence_needs_no_opaque_slot_and_re_encodes_exactly() {
 
         // The certificate in the Evidence is the one that was put in.
         assert_eq!(evidence.certificates().len(), usize::from(certified));
-        assert_eq!(evidence.payload.reported_elements.len(), 3);
+        assert_eq!(evidence.elements.len(), 3);
 
         // PEM carries the same DER.
         assert_eq!(PkixEvidence::from_pem(&evidence.to_pem().unwrap(), None, None).unwrap().to_der().unwrap(), der);
@@ -124,7 +124,7 @@ fn trailing_data_and_non_canonical_lengths_are_rejected_in_every_mode() {
 
 #[test]
 fn unrecognized_items_are_shown_with_dotted_oids() {
-    use crate::formats::pkixevidence::{UnrecognizedItem};
+    use crate::formats::pkixevidence::errors::UnrecognizedItem;
     use crate::formats::pkixevidence::errors::{PkixEvidenceError};
     let oid = |arcs: &[u32]| Oid::new(arcs).unwrap().to_owned();
     for (item, text, json) in [
@@ -157,13 +157,13 @@ fn unrecognized_items_are_shown_with_dotted_oids() {
 
 /// In-profile Evidence with one extra unsigned attribute, of a type nobody knows; and that
 /// attribute, as reported.
-fn evidence_with_unknown_unsigned_attribute() -> (Vec<u8>, crate::formats::pkixevidence::UnrecognizedItem) {
+fn evidence_with_unknown_unsigned_attribute() -> (Vec<u8>, crate::formats::pkixevidence::errors::UnrecognizedItem) {
     let unknown = Oid::new(&[1u32, 2, 3, 4]).unwrap().to_owned();
     let mut signed_data = signed_data(false);
     let mut signer_info = signed_data.signer_infos.to_vec()[0].clone();
     signer_info.unsigned_attrs = Some(SetOf::from_vec(vec![attribute(&unknown, Any::new(vec![0x05, 0x00]))]));
     signed_data.signer_infos = SetOf::from_vec(vec![signer_info]);
-    (wrap(&signed_data), crate::formats::pkixevidence::UnrecognizedItem::UnsignedAttribute(unknown))
+    (wrap(&signed_data), crate::formats::pkixevidence::errors::UnrecognizedItem::UnsignedAttribute(unknown))
 }
 
 /// A Strict decoder rejects what it does not recognize with the same item that a lenient decode
@@ -212,22 +212,22 @@ fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
     use crate::formats::FormatError;
 
     let der = signed_evidence(false);
-    let evidence = PkixEvidence::decode(&der).unwrap();
+    let evidence = PkixEvidence::<Unverified>::decode(&der).unwrap();
     assert_eq!(evidence.encode().unwrap(), der);
     let pem = evidence.to_pem().unwrap();
-    assert_eq!(PkixEvidence::decode(pem.as_bytes()).unwrap().encode().unwrap(), der);
-    assert_eq!(PkixEvidence::format_metadata().pem_label, Some(crate::formats::pkixevidence::EVIDENCE_PEM_LABEL));
+    assert_eq!(PkixEvidence::<Unverified>::decode(pem.as_bytes()).unwrap().encode().unwrap(), der);
+    assert_eq!(PkixEvidence::<Unverified>::format_metadata().pem_label, Some(crate::formats::pkixevidence::EVIDENCE_PEM_LABEL));
 
-    assert!(matches!(PkixEvidence::from_json(JSON), Err(FormatError::InvalidEncoding(_))));
+    assert!(matches!(PkixEvidence::<Unverified>::from_json(JSON), Err(FormatError::InvalidEncoding(_))));
     let json: serde_json::Value = serde_json::from_str(&evidence.to_json().unwrap()).unwrap();
     assert_eq!(json["verified"], false);
 
     let relabelled = pem.replace("EVIDENCE", "CERTIFICATE");
-    assert!(PkixEvidence::decode(relabelled.as_bytes()).is_err());
+    assert!(PkixEvidence::<Unverified>::decode(relabelled.as_bytes()).is_err());
 
-    let payload = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap().get_tbs().unwrap();
+    let payload = PkixEvidenceBuilder::from_json_with_registries(JSON, None, None).unwrap().get_tbs().unwrap();
     let bare = crate::codecs::pem::encode(crate::formats::pkixevidence::EVIDENCE_PEM_LABEL, &payload).unwrap();
-    assert!(PkixEvidence::decode(bare.as_bytes()).is_err());
+    assert!(PkixEvidence::<Unverified>::decode(bare.as_bytes()).is_err());
 }
 
 /// `decode_with` reads PEM too, and keeps the mode it was asked for.
@@ -235,8 +235,8 @@ fn evidence_format_decodes_der_and_pem_and_rejects_a_bare_payload_in_pem() {
 #[test]
 fn evidence_format_decode_with_reads_pem_in_every_mode() {
     use crate::formats::ParsingMode;
-    let pem = PkixEvidence::decode(&signed_evidence(false)).unwrap().to_pem().unwrap();
+    let pem = PkixEvidence::<Unverified>::decode(&signed_evidence(false)).unwrap().to_pem().unwrap();
     for parsing_mode in [ParsingMode::Strict, ParsingMode::StrictIgnoreUnrecognized, ParsingMode::Lenient] {
-        assert_eq!(PkixEvidence::decode_with(pem.as_bytes(), parsing_mode).unwrap().parsing_mode(), parsing_mode);
+        assert_eq!(PkixEvidence::<Unverified>::decode_with(pem.as_bytes(), parsing_mode).unwrap().parsing_mode(), parsing_mode);
     }
 }

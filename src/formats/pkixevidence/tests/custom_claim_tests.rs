@@ -129,7 +129,7 @@ fn adding_a_claim_with_an_existing_oid_replaces_its_config() {
     vendor.allow_duplicates = true;
     claims.add(vendor).unwrap();
     assert!(claims.get_by_name("vendor").unwrap().allow_duplicates);
-    let mut lenient = PkixEvidenceBuilder::new_with_types(None, Some(&claims));
+    let mut lenient = PkixEvidenceBuilder::new_with_registries(None, Some(&claims));
     lenient.add_claim_by_name("vendor", s("A")).unwrap();
     lenient.add_claim_by_name("vendor", s("B")).unwrap();
 }
@@ -172,7 +172,7 @@ fn adding_an_element_type_with_an_existing_oid_replaces_its_config() {
 fn evidence_is_built_and_encoded_with_a_registry_started_empty() {
     let (elements, claims) = from_scratch();
 
-    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    let mut builder = PkixEvidenceBuilder::new_with_registries(Some(&elements), Some(&claims));
     builder.add_claim_by_name("serial", s("A1-77")).unwrap();
     builder.add_claim_by_name("battery", ClaimValue::Int(87)).unwrap();
     builder.add_claim_by_name("provisioned", ClaimValue::Bool(true)).unwrap();
@@ -199,7 +199,7 @@ fn evidence_is_built_and_encoded_with_a_registry_started_empty() {
 #[test]
 fn evidence_is_signed_and_re_parsed_with_a_registry_started_empty() {
     let (elements, claims) = from_scratch();
-    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    let mut builder = PkixEvidenceBuilder::new_with_registries(Some(&elements), Some(&claims));
     builder.add_claim_by_name("serial", s("A1-77")).unwrap();
     // These registries don't hold the timestamp claim, so decoding with them would reject it.
     builder.auto_add_timestamp = false;
@@ -229,20 +229,22 @@ fn builder_elements<'reg>(
     elements: &'reg KnownElementTypes,
     claims: &'reg KnownClaimTypes,
 ) -> Vec<attest::formats::pkixevidence::Element<'reg>> {
-    let mut builder = PkixEvidenceBuilder::new_with_types(Some(elements), Some(claims));
+    let mut builder = PkixEvidenceBuilder::new_with_registries(Some(elements), Some(claims));
     builder.add_claim_by_name("serial", s("A1-77")).unwrap();
-    builder.elements().clone()
+    builder.elements().to_vec()
 }
 
-/// A claim needs a config, not a place in the builder's registry: it signs, and a receiver that has
-/// the config recognizes it when decoding Strict.
+/// A custom claim in the builder's registry signs, and a receiver that has the same config
+/// recognizes it when decoding Strict.
 #[test]
-fn a_claim_added_by_config_alone_is_signed_and_recognized_by_a_receiver_that_has_the_config() {
+fn a_custom_claim_is_signed_and_recognized_by_a_receiver_that_has_the_config() {
     let config =
         ClaimConfig::new("serial", device_claim(1), oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone(), ClaimValueType::Utf8String, false);
+    let mut sender_claims = KnownClaimTypes::builtin();
+    sender_claims.add(config.clone()).unwrap();
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let mut builder = PkixEvidenceBuilder::new();
-    builder.add_claim_by_config(&config, s("SN-1"), false).unwrap();
+    let mut builder = PkixEvidenceBuilder::new_with_registries(None, Some(&sender_claims));
+    builder.add_claim_by_name("serial", s("SN-1")).unwrap();
     builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)).unwrap();
     let der = builder.sign().unwrap().to_der().unwrap();
 
@@ -255,11 +257,11 @@ fn a_claim_added_by_config_alone_is_signed_and_recognized_by_a_receiver_that_has
 #[test]
 fn builtin_types_are_not_available_in_a_registry_started_empty() {
     let (elements, claims) = from_scratch();
-    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    let mut builder = PkixEvidenceBuilder::new_with_registries(Some(&elements), Some(&claims));
     assert_unknown(builder.add_claim_by_name("vendor", s("Acme")), "claim \"vendor\"");
     assert_unknown(builder.add_element_with_claims("platform", vec![("serial".into(), s("x"))]), "element \"platform\"");
     assert!(
-        PkixEvidenceBuilder::from_json_with_types(r#"{"platform":{"vendor":"Acme"}}"#, Some(&elements), Some(&claims))
+        PkixEvidenceBuilder::from_json_with_registries(r#"{"platform":{"vendor":"Acme"}}"#, Some(&elements), Some(&claims))
             .is_err()
     );
 }
@@ -278,7 +280,7 @@ fn a_custom_claim_on_a_builtin_element_works_in_structured_json() {
         .unwrap();
     let elements = KnownElementTypes::builtin();
 
-    let builder = PkixEvidenceBuilder::from_json_with_types(
+    let builder = PkixEvidenceBuilder::from_json_with_registries(
         r#"{ "platform": { "vendor": "Acme", "my_claim": "hello" } }"#,
         Some(&elements),
         Some(&claims),
@@ -287,18 +289,18 @@ fn a_custom_claim_on_a_builtin_element_works_in_structured_json() {
     // Rendered JSON can be read back under the same registries. (Compared as JSON values: the
     // rendered object lists claims alphabetically, not in the order they were added.)
     let json = builder.to_json().unwrap();
-    let again = PkixEvidenceBuilder::from_json_with_types(&json, Some(&elements), Some(&claims)).unwrap();
+    let again = PkixEvidenceBuilder::from_json_with_registries(&json, Some(&elements), Some(&claims)).unwrap();
     assert_eq!(json_value(&again.to_json().unwrap()), json_value(&json));
     assert_eq!(json_value(&json)["platform"]["my_claim"], "hello");
 
     // Without the registry the claim is not known, so strict JSON refuses it.
-    assert!(PkixEvidenceBuilder::from_json_with_types(r#"{ "platform": { "my_claim": "hello" } }"#, None, None).is_err());
+    assert!(PkixEvidenceBuilder::from_json_with_registries(r#"{ "platform": { "my_claim": "hello" } }"#, None, None).is_err());
 }
 
 #[test]
 fn a_custom_element_type_is_built_through_the_api() {
     let (elements, claims) = from_scratch();
-    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    let mut builder = PkixEvidenceBuilder::new_with_registries(Some(&elements), Some(&claims));
     builder.add_element_with_claims("device", vec![("serial".into(), s("A1"))]).unwrap();
     assert_eq!(builder.elements().len(), 1);
     // The element type does not allow duplicates.
@@ -309,14 +311,14 @@ fn a_custom_element_type_is_built_through_the_api() {
 fn structured_json_reads_and_writes_a_registered_custom_element() {
     let (elements, claims) = from_scratch();
     let json = r#"{ "device": { "serial": "A1", "battery": 90 } }"#;
-    let builder = PkixEvidenceBuilder::from_json_with_types(json, Some(&elements), Some(&claims)).unwrap();
+    let builder = PkixEvidenceBuilder::from_json_with_registries(json, Some(&elements), Some(&claims)).unwrap();
     assert_eq!(builder.elements().len(), 1);
     assert_eq!(*builder.elements()[0].oid(), device());
     assert_eq!(builder.elements()[0].get_claim_by_name("serial").unwrap(), Some(s("A1")));
 
     // What is rendered reads back the same.
     let rendered = builder.to_json().unwrap();
-    let again = PkixEvidenceBuilder::from_json_with_types(&rendered, Some(&elements), Some(&claims)).unwrap();
+    let again = PkixEvidenceBuilder::from_json_with_registries(&rendered, Some(&elements), Some(&claims)).unwrap();
     assert_eq!(json_value(&again.to_json().unwrap()), json_value(&json));
 }
 
@@ -326,7 +328,7 @@ fn structured_json_takes_elements_in_document_order_and_leaves_the_rules_to_the_
     elements.add(ElementConfig::new("device", device(), true)).unwrap();
     let mut claims = KnownClaimTypes::builtin();
     claims.add(ClaimConfig::new("serial", device_claim(1), device(), ClaimValueType::Utf8String, false)).unwrap();
-    let parse = |json: &str| PkixEvidenceBuilder::from_json_with_types(json, Some(&elements), Some(&claims));
+    let parse = |json: &str| PkixEvidenceBuilder::from_json_with_registries(json, Some(&elements), Some(&claims));
     let message = |json: &str| match parse(json) {
         Err(FormatError::InvalidEncoding(message)) => message,
         other => panic!("expected an InvalidEncoding error, got {:?}", other.map(|_| ())),
@@ -357,7 +359,7 @@ fn structured_json_takes_elements_in_document_order_and_leaves_the_rules_to_the_
 fn a_custom_claim_can_hold_an_oid() {
     let (elements, mut claims) = from_scratch();
     claims.add(ClaimConfig::new("class", device_claim(12), device(), ClaimValueType::Oid, false)).unwrap();
-    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    let mut builder = PkixEvidenceBuilder::new_with_registries(Some(&elements), Some(&claims));
     builder.add_claim_by_name("class", s("1.2.3.4")).unwrap();
     let rendered = json_value(&builder.to_json().unwrap());
     assert_eq!(rendered["device"]["class"], "1.2.3.4");
@@ -372,7 +374,7 @@ fn a_claim_for_an_unregistered_element_type_fails_only_when_used() {
     claims
         .add(ClaimConfig::new("orphan", oid(&[1, 3, 6, 1, 4, 1, 99999, 3, 1]), orphan_element, ClaimValueType::Bool, false))
         .unwrap();
-    let mut builder = PkixEvidenceBuilder::new_with_types(None, Some(&claims));
+    let mut builder = PkixEvidenceBuilder::new_with_registries(None, Some(&claims));
     assert_unknown(builder.add_claim_by_name("orphan", ClaimValue::Bool(true)), "element 1.3.6.1.4.1.99999.3");
 }
 
@@ -386,7 +388,7 @@ fn evidence_with_custom_claims_verifies_without_their_registries() {
     use attest::verifier::pinned_key;
 
     let (elements, claims) = from_scratch();
-    let mut builder = PkixEvidenceBuilder::new_with_types(Some(&elements), Some(&claims));
+    let mut builder = PkixEvidenceBuilder::new_with_registries(Some(&elements), Some(&claims));
     builder.add_claim_by_name("serial", s("A1-77")).unwrap();
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
     builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)).unwrap();
@@ -415,21 +417,24 @@ fn evidence_with_custom_claims_verifies_without_their_registries() {
 }
 
 #[test]
-fn duplicates_of_unregistered_claims_follow_the_config_or_the_replace_flag() {
+fn duplicates_of_a_custom_claim_follow_the_config_or_the_replace_flag() {
     let mut config = attest::formats::pkixevidence::known_claims::CLAIM_PLATFORM_VENDOR.clone();
+    config.name = "my_vendor".into();
     config.oid = rasn::types::ObjectIdentifier::new_unchecked(vec![1, 3, 6, 1, 5, 5, 99999, 9].into());
     config.allow_duplicates = false;
-    let mut builder = PkixEvidenceBuilder::new();
-    builder.add_claim_by_config(&config, "a", false).unwrap();
-    assert_invalid(builder.add_claim_by_config(&config, "b", false), Invalid::DuplicateClaim);
-    builder.add_claim_by_config(&config, "c", true).unwrap();
+    let mut claims = KnownClaimTypes::builtin();
+    claims.add(config).unwrap();
+    let mut builder = PkixEvidenceBuilder::new_with_registries(None, Some(&claims));
+    builder.add_claim_by_name("my_vendor", "a").unwrap();
+    assert_invalid(builder.add_claim_by_name("my_vendor", "b"), Invalid::DuplicateClaim);
+    builder.replace_if_dup = true;
+    builder.add_claim_by_name("my_vendor", "c").unwrap();
     assert_eq!(builder.elements()[0].claims().len(), 1);
 
-    // Without a config, nothing says whether it may repeat: the flag decides.
-    let mut element = builder.elements()[0].clone();
-    let claim = element.claims()[0].clone();
-    element.add_claim(claim.clone(), false).unwrap();
-    assert_eq!(element.claims().len(), 2);
-    element.add_claim(claim, true).unwrap();
+    // The same through an element: the flag is the argument.
+    let mut element = builder.new_element_from_string("platform".into()).unwrap();
+    element.add_claim_by_name("my_vendor", "a", false).unwrap();
+    assert_invalid(element.add_claim_by_name("my_vendor", "b", false), Invalid::DuplicateClaim);
+    element.add_claim_by_name("my_vendor", "c", true).unwrap();
     assert_eq!(element.claims().len(), 1);
 }

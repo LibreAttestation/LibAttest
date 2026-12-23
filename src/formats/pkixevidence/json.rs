@@ -304,7 +304,7 @@ pub(super) fn render_signed<S: VerificationState>(
         .into());
     };
     let payload = render_structured(
-        evidence.payload.reported_elements.iter().map(|e| (&e.element_type, e.claims.as_slice())),
+        evidence.elements.iter().map(|e| (e.oid(), e.claims())),
         evidence.known_element_types(),
         evidence.known_claim_types(),
         Unknown::ShowByOid,

@@ -83,7 +83,7 @@ impl Error for AttesterError {}
 ///
 /// With a `signer` the result is signed Evidence: DER, or with `pem` its PEM form. Without one it
 /// is the unsigned, to-be-signed payload, which has no PEM form, so `pem` is then an error. See
-/// [`PkixEvidenceBuilder::from_json_with_types`] for the form of the claims.
+/// [`PkixEvidenceBuilder::from_json_with_registries`] for the form of the claims.
 pub fn attest_json_claims(
     format: SupportedFormat,
     claims_json: &str,

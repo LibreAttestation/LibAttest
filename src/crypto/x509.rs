@@ -57,6 +57,33 @@ fn encoding(error: der::Error) -> CryptoError {
     CryptoError::Encoding(error.to_string())
 }
 
+/// True if `certificate` is in `list`. Every entry is compared, rather than stopping at the first
+/// match.
+pub fn contains_certificate<'a>(list: impl IntoIterator<Item = &'a Certificate>, certificate: &Certificate) -> bool {
+    list.into_iter().fold(false, |found, existing| found | existing.same_der(certificate))
+}
+
+/// Adds those of `certificates` that are not in `list` yet. Verification tries a limited number of
+/// certificates for a key ID, so a list given to it should not repeat them.
+pub fn add_distinct_certificate(list: &mut Vec<Certificate>, certificates: Vec<Certificate>) {
+    for certificate in certificates {
+        if !contains_certificate(list.iter(), &certificate) {
+            list.push(certificate);
+        }
+    }
+}
+
+/// `leaf` and then each certificate of `chain`, each distinct certificate once.
+pub(crate) fn distinct_certificates(leaf: &Certificate, chain: &[Certificate]) -> Vec<Certificate> {
+    let mut certificates = vec![leaf.clone()];
+    for intermediate in chain {
+        if !contains_certificate(certificates.iter(), intermediate) {
+            certificates.push(intermediate.clone());
+        }
+    }
+    certificates
+}
+
 /// A parsed X.509 certificate. Only canonical DER is accepted, so [`Certificate::der`] returns
 /// exactly the bytes that were parsed. Parsing is neither verification nor path validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +117,18 @@ impl Certificate {
 
     pub fn der(&self) -> &[u8] {
         &self.der
+    }
+
+    /// True if `other` is the same certificate: the same DER, compared in constant time.
+    pub fn same_der(&self, other: &Certificate) -> bool {
+        ct::ct_eq_bytes(self.der(), other.der())
+    }
+
+    /// True if the certificate has a Subject Key Identifier extension, and it is `key_id`. False
+    /// if it has none, or the extension cannot be read.
+    pub fn has_subject_key_identifier(&self, key_id: &[u8]) -> bool {
+        let identifier = self.subject_key_identifier().ok().flatten();
+        identifier.is_some_and(|identifier| ct::ct_eq_bytes(identifier.0.as_bytes(), key_id))
     }
 
     pub fn to_rasn_certificate(&self) -> Result<rasn_pkix::Certificate, CryptoError> {

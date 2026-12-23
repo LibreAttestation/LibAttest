@@ -26,8 +26,8 @@ use crate::codecs::der::{check_tlv, decode_der_exact, encode};
 use crate::crypto::x509::Certificate as CryptoCertificate;
 use crate::formats::pkixevidence::known_claims::KnownClaimTypes;
 use crate::formats::pkixevidence::known_elements::KnownElementTypes;
-use crate::formats::pkixevidence::parser::UnrecognizedItem;
-use crate::formats::pkixevidence::{asn1, oids, PkixEvidence, Unverified};
+use crate::formats::pkixevidence::errors::UnrecognizedItem;
+use crate::formats::pkixevidence::{asn1, oids, Element, PkixEvidence, Unverified};
 use crate::formats::pkixevidence::errors::{EvidenceValidationError as Invalid, PkixEvidenceError};
 #[cfg(feature = "allow_lenient_parsing")]
 use crate::formats::ParsingMode;
@@ -55,15 +55,18 @@ pub(super) fn decode_and_validate_profile<'reg>(
     check_sid_certificate_included(signer_info, &certificates)?;
     let unrecognized_signed_attributes = check_signed_attributes(signer_info)?;
     let unrecognized_unsigned_attributes = unrecognized_unsigned_attributes(signer_info);
-    let (payload, unrecognized_payload) = check_payload(&payload_der, known_element_types, known_claim_types)?;
+    let (payload, unrecognized_payload) = check_payload(payload_der, known_element_types, known_claim_types)?;
 
     let mut unrecognized = unrecognized_payload;
     unrecognized.extend(unrecognized_signed_attributes);
     unrecognized.extend(unrecognized_unsigned_attributes);
     Ok(PkixEvidence {
         signed_data,
-        payload,
-        payload_der,
+        elements: payload
+            .reported_elements
+            .into_iter()
+            .map(|reported| Element::from_reported(reported, known_claim_types))
+            .collect(),
         certificates,
         pending: false,
         known_element_types,
@@ -186,13 +189,13 @@ fn check_digest_algorithms(
 ///
 /// This checks the type and the presence, and returns the `eContent` bytes. [`check_payload`]
 /// checks that they are one `PkixEvidence`.
-fn check_encapsulated_content(signed_data: &asn1::SignedData) -> Result<Vec<u8>, PkixEvidenceError> {
+fn check_encapsulated_content(signed_data: &asn1::SignedData) -> Result<&[u8], PkixEvidenceError> {
     let encapsulated = &signed_data.encap_content_info;
     if encapsulated.e_content_type != *oids::ID_CT_PKIX_EVIDENCE {
         return Err(Invalid::EContentType.into());
     }
     match &encapsulated.e_content {
-        Some(content) => Ok(content.to_vec()),
+        Some(content) => Ok(content.as_ref()),
         None => Err(Invalid::EContentAbsent.into()),
     }
 }

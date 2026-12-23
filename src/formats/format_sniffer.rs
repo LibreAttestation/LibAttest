@@ -7,7 +7,7 @@
 //! feature-gated in [`crate::formats`].
 
 use crate::formats::{EvidenceData, EvidenceFormat, ParsingMode};
-use crate::formats::pkixevidence::PkixEvidence;
+use crate::formats::pkixevidence::{PkixEvidence, Unverified};
 
 /// Tries every supported [`EvidenceData`] format, returning the first one that decodes
 /// successfully, or None if none do. The formats are generally tried from most to least structured
@@ -26,7 +26,7 @@ use crate::formats::pkixevidence::PkixEvidence;
 /// If the application knows which format it expects, it is always better to call that format's
 /// [`EvidenceFormat::decode_with`] directly.
 pub fn decode_with_sniffer(bytes: Vec<u8>) -> Option<EvidenceData<'static>> {
-    if let Ok(evidence) = PkixEvidence::decode_with(&bytes, ParsingMode::Lenient) {
+    if let Ok(evidence) = PkixEvidence::<Unverified>::decode_with(&bytes, ParsingMode::Lenient) {
         return Some(EvidenceData::PkixEvidence(evidence));
     }
     None

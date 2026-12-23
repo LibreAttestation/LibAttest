@@ -64,7 +64,7 @@ fn set_signing_certificate(signer_info: &mut asn1::SignerInfo, certs: Option<Vec
 /// `edit` finds the `signing-certificate-v2` of the AK certificate.
 fn evidence(certificates: &[Certificate], edit: impl FnOnce(&mut asn1::SignerInfo)) -> PkixEvidence<'static, Unverified> {
     let key_identifier = ak().subject_key_identifier().unwrap().unwrap().0.as_bytes().to_vec();
-    let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
+    let mut builder = PkixEvidenceBuilder::from_json_with_registries(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
     builder.add_signer(AkSigner::from_certificate(ak(), Vec::new()).with_key_id(key_identifier)).unwrap();
     let mut evidence = builder.sign().unwrap();
 
@@ -117,7 +117,7 @@ fn an_rsa_pss_signature_with_another_hash_than_the_key_size_gives_verifies() {
 
     let key_der = crate::codecs::pem::decode(include_bytes!("fixtures/ak-rsa3072.key")).unwrap().1;
     let spki = SigningKey::import(SigningAlg::RsaPss(3072), &key_der).unwrap().subject_public_key_info_der().unwrap();
-    let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
+    let mut builder = PkixEvidenceBuilder::from_json_with_registries(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
     builder.add_signer(AkSigner::from_spki(spki.clone())).unwrap();
     let mut evidence = builder.sign().unwrap();
 
@@ -197,7 +197,7 @@ fn an_issuer_and_serial_number_takes_the_first_matching_certificate() {
     let mut certificates = vec![ak(); 9];
     certificates.push(intermediate());
     let name_the_certificate = |info: &mut asn1::SignerInfo| {
-        let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
+        let mut builder = PkixEvidenceBuilder::from_json_with_registries(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
         builder.add_signer(AkSigner::from_certificate(ak(), Vec::new())).unwrap();
         let unsigned = builder.sign().unwrap().signed_data.signer_infos.to_vec()[0].clone();
         info.sid = unsigned.sid;

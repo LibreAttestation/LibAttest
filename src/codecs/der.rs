@@ -42,6 +42,18 @@ pub(crate) fn is_canonical_der<T: rasn::Decode + rasn::Encode>(der: &[u8]) -> bo
         .is_ok_and(|encoded| ct::ct_eq_bytes(&encoded, der))
 }
 
+/// The `AlgorithmIdentifier` in `der`, or `None` if it is not one in DER: a well-formed TLV that
+/// decodes and re-encodes to the same bytes.
+pub(crate) fn decode_algorithm_identifier(der: &[u8]) -> Option<rasn_pkix::AlgorithmIdentifier> {
+    // The parameters are opaque to the type, so comparing a re-encoding alone does not see inside
+    // them.
+    check_tlv(der).ok()?;
+    if !is_canonical_der::<rasn_pkix::AlgorithmIdentifier>(der) {
+        return None;
+    }
+    decode_der_exact(der).ok()
+}
+
 /// Deepest nesting of constructed values that [`check_tlv`] follows.
 const MAX_TLV_DEPTH: usize = 64;
 

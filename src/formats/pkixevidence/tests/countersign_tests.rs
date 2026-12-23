@@ -53,7 +53,7 @@ fn ek() -> SigningKey {
 fn evidence() -> PkixEvidence<'static, Unverified> {
     let ak = key(include_bytes!("fixtures/ak-ecdsa.key"));
     let mut builder =
-        PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
+        PkixEvidenceBuilder::from_json_with_registries(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
     let ak_certificate = certificate(include_bytes!("fixtures/ak-ecdsa.crt"));
     builder.add_signer(AkSigner::from_certificate(ak_certificate, vec![intermediate()]).with_key(&ak)).unwrap();
     builder.sign().unwrap()

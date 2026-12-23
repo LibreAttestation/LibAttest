@@ -167,9 +167,16 @@ fn mldsa_pkcs8_seed_expanded_and_combined_forms_import_to_the_same_key() {
     let combined_form = encode_tlv(0x30, &[encode_tlv(0x04, &seed), encode_tlv(0x04, &expanded)].concat());
     let expected = SigningKey::import(alg, &seed).unwrap().subject_public_key_info_der().unwrap();
 
-    for representation in [&seed_form, &expanded_form, &combined_form] {
+    for representation in [&seed_form, &combined_form] {
         let key = SigningKey::import(alg, &mldsa_pkcs8(alg, representation)).unwrap();
         assert_eq!(key.subject_public_key_info_der().unwrap(), expected);
+    }
+    // The low-memory private key is a seed, and the expanded encoding has no seed to build it from.
+    let from_expanded = SigningKey::import(alg, &mldsa_pkcs8(alg, &expanded_form));
+    if cfg!(feature = "low_memory") {
+        assert!(matches!(from_expanded, Err(CryptoError::InvalidPrivateKey)));
+    } else {
+        assert_eq!(from_expanded.unwrap().subject_public_key_info_der().unwrap(), expected);
     }
     assert!(matches!(
         SigningKey::import(SigningAlg::MlDsa65, &mldsa_pkcs8(alg, &expanded_form)),

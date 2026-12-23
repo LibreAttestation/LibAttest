@@ -1,6 +1,6 @@
 //! Generic CMS (RFC 5652) parts that are not specific to any attestation format.
 
-use crate::crypto::{DigestAlgorithm, PublicKey, SigningAlg};
+use crate::crypto::{signing_alg_from_spki_der, DigestAlgorithm, SigningAlg};
 
 /// The content digest that goes in a `SignerInfo` with a signature by the key in `spki_der` (a DER
 /// `SubjectPublicKeyInfo`). `None` for a key that LibAttest does not support.
@@ -16,9 +16,10 @@ use crate::crypto::{DigestAlgorithm, PublicKey, SigningAlg};
 ///   signature's PSS parameters.
 ///
 /// It takes the key and not a signer, because the digest is needed before an external signature is
-/// made.
+/// made. It reads the algorithm from the SPKI's `AlgorithmIdentifier` and does not parse the key,
+/// which costs a lot of stack (about 19 KB for ECDSA and 34 KB for ML-DSA).
 pub(crate) fn digest_algorithm_for(spki_der: &[u8]) -> Option<DigestAlgorithm> {
-    match PublicKey::from_spki_der(spki_der).ok()?.algorithm() {
+    match signing_alg_from_spki_der(spki_der).ok()? {
         SigningAlg::Ecdsa(224 | 256) => Some(DigestAlgorithm::Sha256),
         SigningAlg::RsaPss(bits) => Some(DigestAlgorithm::for_rsa_pss_signing(bits.into())),
         SigningAlg::Ecdsa(384) => Some(DigestAlgorithm::Sha384),

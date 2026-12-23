@@ -17,6 +17,12 @@
 //!   `unrecognized()` on decoded Evidence, the format sniffer (`formats::format_sniffer`), and the
 //!   fields `parsing_mode` and `ignored` of the verification reports.
 //!
+//! - `low_memory` (off by default): where there are design choices that have significant affects
+//!   on speed vs memory usage, both are implemented, gated by this feature. For example,
+//!   signing, verifying, and encrypting with post-quantum cryptography can have significant memory
+//!   overhead, and low memory (but slower) versions of the cryptographic primitives are used
+//!   in low memory mode.
+//!
 //! # Terminology
 //!
 //! Throughout the library's public API and documentation an effort is made to use consistent

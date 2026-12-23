@@ -27,9 +27,12 @@ use bouncycastle_utils::ct;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, SequenceOf, SetOf, Utf8String};
 use rasn::{AsnType, Decode, Decoder, Encode, Encoder};
 use rasn_pkix::{AlgorithmIdentifier, SubjectPublicKeyInfo};
-use crate::codecs::der::{decode_der_exact, is_canonical_der};
+use chrono::Datelike;
+use crate::codecs;
+use crate::codecs::der::{decode_der_exact, encode_any, is_canonical_der};
+use crate::formats::ClaimValue;
 use crate::formats::pkixevidence::{asn1, oids};
-use crate::formats::pkixevidence::errors::{EvidenceValidationError};
+use crate::formats::pkixevidence::errors::{EvidenceValidationError, PkixEvidenceError};
 use crate::formats::pkixevidence::pkix_evidence::ClaimValueType;
 use crate::formats::pkixevidence::known_claims::KNOWN_CLAIMS;
 use crate::formats::pkixevidence::oids::{valid_oid_arcs, ID_EVIDENCE_CLAIM_KEY_IDENTIFIER, ID_EVIDENCE_ELEMENT_KEY, ID_EVIDENCE_ELEMENT_PLATFORM, ID_EVIDENCE_ELEMENT_TRANSACTION};
@@ -451,6 +454,101 @@ pub(crate) fn validate_claim_der(value_type: &ClaimValueType, value: &Any) -> bo
         ClaimValueType::KeyPurposes => is_canonical_der::<asn1::KeyPurposes>(der),
         ClaimValueType::SubjectPublicKeyInfo => is_canonical_der::<SubjectPublicKeyInfo>(der),
         ClaimValueType::Null => ct::ct_eq_bytes(der, &[0x05, 0x00]),
+    }
+}
+
+/// DER-encodes a claim value as an `ANY`; any encoding failure means the claim value was invalid.
+fn encode_claim_any<T: rasn::Encode>(value: &T) -> Result<Any, PkixEvidenceError> {
+    encode_any(value).map_err(|_| PkixEvidenceError::from(EvidenceValidationError::InvalidClaimValue))
+}
+
+/// The inverse of [`encode_claim_value`]: the value of a DER-encoded claim.
+pub(super) fn decode_claim_value(value_type: &ClaimValueType, value: &Any) -> Result<ClaimValue, PkixEvidenceError> {
+    let invalid = || PkixEvidenceError::from(EvidenceValidationError::InvalidClaimValue);
+    let der = value.as_bytes();
+    Ok(match value_type {
+        ClaimValueType::Bytes => {
+            ClaimValue::Bytes(decode_der_exact::<OctetString>(der).map_err(|_| invalid())?.to_vec())
+        }
+        ClaimValueType::Utf8String => {
+            ClaimValue::String(decode_der_exact::<Utf8String>(der).map_err(|_| invalid())?.to_string())
+        }
+        ClaimValueType::Bool => ClaimValue::Bool(decode_der_exact::<bool>(der).map_err(|_| invalid())?),
+        ClaimValueType::Int => {
+            let integer = decode_der_exact::<Integer>(der).map_err(|_| invalid())?;
+            ClaimValue::Int(integer.to_string().parse::<i64>().map_err(|_| invalid())?)
+        }
+        ClaimValueType::Time => {
+            let time = decode_der_exact::<GeneralizedTime>(der).map_err(|_| invalid())?;
+            ClaimValue::Time(u64::try_from(time.timestamp()).map_err(|_| invalid())?)
+        }
+        ClaimValueType::Oid => {
+            ClaimValue::String(decode_der_exact::<ObjectIdentifier>(der).map_err(|_| invalid())?.to_string())
+        }
+        ClaimValueType::KeyPurposes => {
+            let purposes = decode_der_exact::<asn1::KeyPurposes>(der).map_err(|_| invalid())?;
+            // The draft's capability name where it defines one, otherwise the dotted OID.
+            ClaimValue::Array(
+                purposes
+                    .0
+                    .iter()
+                    .map(|oid| ClaimValue::String(oids::key_capability_name(oid).map_or_else(|| oid.to_string(), str::to_string)))
+                    .collect(),
+            )
+        }
+        ClaimValueType::SubjectPublicKeyInfo => {
+            decode_der_exact::<SubjectPublicKeyInfo>(der).map_err(|_| invalid())?;
+            ClaimValue::Bytes(der.to_vec())
+        }
+        ClaimValueType::Null => ClaimValue::Null,
+    })
+}
+
+/// DER-encodes `value` as the claim type `value_type` takes it, which is what
+/// [`decode_claim_value`] reads back. [`EvidenceValidationError::InvalidClaimValue`] if it is not
+/// one that the type takes, or is out of range.
+pub(super) fn encode_claim_value(value_type: &ClaimValueType, value: ClaimValue) -> Result<Any, PkixEvidenceError> {
+    match (value_type, value) {
+        (ClaimValueType::Bytes, ClaimValue::Bytes(bytes)) => encode_claim_any(&OctetString::from(bytes)),
+        (ClaimValueType::Bytes, ClaimValue::String(value)) => encode_claim_any(&OctetString::from(value.as_bytes())),
+        (ClaimValueType::Utf8String, ClaimValue::String(value)) => encode_claim_any(&Utf8String::from(value)),
+        (ClaimValueType::Bool, ClaimValue::Bool(value)) => encode_claim_any(&value),
+        (ClaimValueType::Int, ClaimValue::Int(value)) => encode_claim_any(&Integer::from(value)),
+        (ClaimValueType::Time, ClaimValue::Time(seconds)) => {
+            let seconds = i64::try_from(seconds).map_err(|_| PkixEvidenceError::from(EvidenceValidationError::InvalidClaimValue))?;
+            let time = chrono::DateTime::<chrono::Utc>::from_timestamp(seconds, 0)
+                .ok_or(PkixEvidenceError::from(EvidenceValidationError::InvalidClaimValue))?;
+            if time.year() > 9999 {
+                return Err(EvidenceValidationError::InvalidClaimValue.into());
+            }
+            encode_claim_any(&GeneralizedTime::from(time))
+        }
+        (ClaimValueType::Oid, ClaimValue::String(value)) => encode_claim_any(&oids::parse_oid(&value)?),
+        (ClaimValueType::KeyPurposes, ClaimValue::Array(values)) => {
+            let purposes = values
+                .iter()
+                .map(|value| match value {
+                    // A capability name from the draft, or a dotted OID for any other purpose.
+                    ClaimValue::String(purpose) => oids::parse_key_purpose(purpose),
+                    _ => Err(EvidenceValidationError::InvalidClaimValue.into()),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            encode_claim_any(&asn1::KeyPurposes(purposes))
+        }
+        (ClaimValueType::SubjectPublicKeyInfo, ClaimValue::String(b64)) => {
+            let bytes = codecs::base64::decode(&b64).map_err(|_| PkixEvidenceError::from(EvidenceValidationError::InvalidClaimValue))?;
+            encode_claim_value(value_type, ClaimValue::Bytes(bytes))
+        }
+        (ClaimValueType::SubjectPublicKeyInfo, ClaimValue::Bytes(bytes)) => {
+            if !is_canonical_der::<SubjectPublicKeyInfo>(&bytes) {
+                return Err(EvidenceValidationError::InvalidClaimValue.into());
+            }
+            let spki =
+                decode_der_exact::<SubjectPublicKeyInfo>(&bytes).map_err(|_| PkixEvidenceError::from(EvidenceValidationError::InvalidClaimValue))?;
+            encode_claim_any(&spki)
+        }
+        (ClaimValueType::Null, ClaimValue::Null) => Ok(Any::new(vec![0x05, 0x00])),
+        _ => Err(EvidenceValidationError::InvalidClaimValue.into()),
     }
 }
 

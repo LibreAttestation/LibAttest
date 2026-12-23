@@ -52,6 +52,97 @@ pub(super) struct ClaimNameMetadata {
     pub(super) alt_names: &'static [&'static str],
 }
 
+
+/// The set of claim types that a [`PkixEvidenceBuilder`](super::PkixEvidenceBuilder) and its
+/// Elements recognize: the built-in ones plus any custom ones.
+///
+/// This is built up front and then borrowed immutably (`&'reg KnownClaimTypes`) by every
+/// PkixEvidenceBuilder and Element that uses it, so it cannot change while they exist.
+#[derive(Debug, Clone)]
+pub struct KnownClaimTypes {
+    configs: Vec<ClaimConfig>,
+}
+
+impl KnownClaimTypes {
+    /// An empty registry: no claim types at all, not even the built-in ones. To extend the built-in
+    /// types instead of replacing them, start from [`KnownClaimTypes::builtin`].
+    pub fn new() -> Self {
+        KnownClaimTypes { configs: vec![] }
+    }
+
+    /// Only the claim types statically known to this library.
+    pub fn builtin() -> Self {
+        KnownClaimTypes {
+            configs: KNOWN_CLAIMS.iter().map(|&c| c.clone()).collect(),
+        }
+    }
+
+    /// Add a custom claim type.
+    ///
+    /// Idempotent: replaces a claim config with the same OID, or adds a new one (even a built-in
+    /// one).
+    ///
+    /// Returns [`PkixEvidenceError::RegistryConflict`](super::errors::PkixEvidenceError::RegistryConflict)
+    /// if its canonical or alternate names collide with an existing known claim.
+    pub fn add(&mut self, claim_config: ClaimConfig) -> Result<(), super::errors::PkixEvidenceError> {
+        let replacing_index = self.configs.iter().position(|c| c.oid == claim_config.oid);
+        if self.names_collide(&claim_config, replacing_index) {
+            return Err(super::errors::PkixEvidenceError::RegistryConflict(
+                "The claim name conflicts with the name of another known claim.".to_string(),
+            ));
+        }
+        match replacing_index {
+            Some(index) => self.configs[index] = claim_config,
+            None => self.configs.push(claim_config),
+        }
+        Ok(())
+    }
+
+    /// Look up by canonical name or one of the alternate names. A canonical name wins over an
+    /// alternate name of another claim.
+    pub fn get_by_name(&self, name: &str) -> Option<ClaimConfig> {
+        self.configs
+            .iter()
+            .find(|claim| claim.name == name)
+            .or_else(|| self.configs.iter().find(|claim| claim.alt_names.iter().any(|alt_name| alt_name == name)))
+            .cloned()
+    }
+
+    pub fn get_by_oid(&self, oid: &ObjectIdentifier) -> Option<ClaimConfig> {
+        self.configs.iter().find(|claim| claim.oid == *oid).cloned()
+    }
+
+    /// Whether `candidate`'s name or alternate names equal one of those of the other claims, apart
+    /// from the claim at `replacing_index`, which `candidate` is about to replace.
+    fn names_collide(&self, candidate: &ClaimConfig, replacing_index: Option<usize>) -> bool {
+        let mut names = Vec::new();
+        for (index, claim) in self.configs.iter().enumerate() {
+            if Some(index) == replacing_index {
+                continue;
+            }
+            names.push(claim.name.as_str());
+            names.extend(claim.alt_names.iter().map(String::as_str));
+        }
+        names.push(candidate.name.as_str());
+        names.extend(candidate.alt_names.iter().map(String::as_str));
+        has_duplicate_names(&names)
+    }
+}
+
+impl Default for KnownClaimTypes {
+    fn default() -> Self {
+        Self::builtin()
+    }
+}
+
+/// Registry of built-in claim types, for evidence that uses no custom types.
+pub(crate) static BUILTIN_CLAIM_TYPES: LazyLock<KnownClaimTypes> = LazyLock::new(KnownClaimTypes::builtin);
+
+/// Whether two strings are equal. This is `left == right`, written out byte by byte because it has
+/// to be a `const fn`: [`has_duplicate_names`] uses it in a `const` assertion that fails the build
+/// if two built-in claim names or alternate names collide, and `PartialEq` can't yet be called in a
+/// `const fn` on stable Rust. Once it can, this becomes `left == right`.
+/// We also want this to be a lazy evaluation, so we're not using bc-rust's `ct_eq_bytes()`.
 const fn names_are_equal(left: &str, right: &str) -> bool {
     let left = left.as_bytes();
     let right = right.as_bytes();
@@ -68,7 +159,10 @@ const fn names_are_equal(left: &str, right: &str) -> bool {
     true
 }
 
-pub const fn has_duplicate_names(names: &[&str]) -> bool {
+/// Whether any two of `names` are equal. It is a `const fn` so that the built-in names can be
+/// checked at compile time (see `names_are_equal`); it is also used at run time, to check a
+/// custom claim's names against the registry.
+pub(super) const fn has_duplicate_names(names: &[&str]) -> bool {
     let mut left = 0;
     while left < names.len() {
         let mut right = left + 1;
@@ -145,45 +239,6 @@ define_claim_name_metadata! {
         "timestamp",
         ["iat"]
     },
-}
-
-pub fn get_claim_config_by_name(known_claims: &Vec<ClaimConfig>, name: &str) -> Option<ClaimConfig> {
-    known_claims
-        .iter()
-        .find(|claim| claim.name == name)
-        .or_else(|| {
-            known_claims
-                .iter()
-                .find(|claim| claim.alt_names.iter().any(|alt_name| alt_name == name))
-        })
-        .cloned()
-}
-
-pub fn get_claim_config_by_oid(known_claims: &Vec<ClaimConfig>, oid: &ObjectIdentifier) -> Option<ClaimConfig> {
-    // This is almost certainly the wrong way to do this, but I have no idea how to
-    // turn an Option<&&ClaimConfig> into an Option<&ClaimConfig> the "right" way".
-    match known_claims.iter().find(|claim| claim.oid == *oid) {
-        Some(claim) => Some(claim.clone()),
-        None => None,
-    }
-}
-
-pub fn claim_config_names_collide(
-    known_claims: &[ClaimConfig],
-    candidate: &ClaimConfig,
-    replacing_index: Option<usize>,
-) -> bool {
-    let mut names = Vec::new();
-    for (index, claim) in known_claims.iter().enumerate() {
-        if Some(index) == replacing_index {
-            continue;
-        }
-        names.push(claim.name.as_str());
-        names.extend(claim.alt_names.iter().map(String::as_str));
-    }
-    names.push(candidate.name.as_str());
-    names.extend(candidate.alt_names.iter().map(String::as_str));
-    has_duplicate_names(&names)
 }
 
 fn owned_alt_names(names: &[&str]) -> Vec<String> {
@@ -459,68 +514,3 @@ pub static CLAIM_TRANSACTION_TIMESTAMP: LazyLock<ClaimConfig> = LazyLock::new(||
     valuetype: ClaimValueType::Time,
     allow_duplicates: false,
 });
-
-/// The set of claim types that a [`PkixEvidenceBuilder`](super::PkixEvidenceBuilder) and its
-/// Elements recognize: the built-in ones plus any custom ones.
-///
-/// This is built up front and then borrowed immutably (`&'reg KnownClaimTypes`) by every
-/// PkixEvidenceBuilder and Element that uses it, so it cannot change while they exist.
-#[derive(Debug, Clone)]
-pub struct KnownClaimTypes {
-    configs: Vec<ClaimConfig>,
-}
-
-impl KnownClaimTypes {
-    /// An empty registry: no claim types at all, not even the built-in ones. To extend the built-in
-    /// types instead of replacing them, start from [`KnownClaimTypes::builtin`].
-    pub fn new() -> Self {
-        KnownClaimTypes { configs: vec![] }
-    }
-
-    /// Only the claim types statically known to this library.
-    pub fn builtin() -> Self {
-        KnownClaimTypes {
-            configs: KNOWN_CLAIMS.iter().map(|&c| c.clone()).collect(),
-        }
-    }
-
-    /// Add a custom claim type.
-    ///
-    /// Idempotent: replaces a claim config with the same OID, or adds a new one (even a built-in
-    /// one).
-    ///
-    /// Returns [`PkixEvidenceError::RegistryConflict`](super::errors::PkixEvidenceError::RegistryConflict)
-    /// if its canonical or alternate names collide with an existing known claim.
-    pub fn add(&mut self, claim_config: ClaimConfig) -> Result<(), super::errors::PkixEvidenceError> {
-        let replacing_index = self.configs.iter().position(|c| c.oid == claim_config.oid);
-        if claim_config_names_collide(&self.configs, &claim_config, replacing_index) {
-            return Err(super::errors::PkixEvidenceError::RegistryConflict(
-                "The claim name conflicts with the name of another known claim.".to_string(),
-            ));
-        }
-        match replacing_index {
-            Some(index) => self.configs[index] = claim_config,
-            None => self.configs.push(claim_config),
-        }
-        Ok(())
-    }
-
-    /// Look up by canonical name or one of the alternate names.
-    pub fn get_by_name(&self, name: &str) -> Option<ClaimConfig> {
-        get_claim_config_by_name(&self.configs, name)
-    }
-
-    pub fn get_by_oid(&self, oid: &ObjectIdentifier) -> Option<ClaimConfig> {
-        get_claim_config_by_oid(&self.configs, oid)
-    }
-}
-
-impl Default for KnownClaimTypes {
-    fn default() -> Self {
-        Self::builtin()
-    }
-}
-
-/// Registry of built-in claim types, for evidence that uses no custom types.
-pub(crate) static BUILTIN_CLAIM_TYPES: LazyLock<KnownClaimTypes> = LazyLock::new(KnownClaimTypes::builtin);
-

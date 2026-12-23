@@ -85,6 +85,7 @@ tool is documented in [`cli/readme.md`](cli/readme.md).
 ```
 cargo test                          # the library, with its default features (allow_lenient_parsing)
 cargo test --no-default-features    # the library without allow_lenient_parsing: Strict parsing only
+cargo test --features low_memory    # the library with the low-memory ML-DSA implementation
 cargo test --workspace              # the library and the CLI
 cargo test -- --include-ignored     # everything, including the slow shell suites
 ```

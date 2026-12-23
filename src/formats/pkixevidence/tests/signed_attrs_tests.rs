@@ -16,7 +16,7 @@ fn pending(certified: bool) -> PkixEvidence<'static, Unverified> {
     } else {
         AkSigner::from_spki(certificate.subject_public_key_info_der().unwrap())
     };
-    let mut builder = PkixEvidenceBuilder::from_json_with_types(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
+    let mut builder = PkixEvidenceBuilder::from_json_with_registries(r#"{"key":[{"key_identifier":"k1"}]}"#, None, None).unwrap();
     builder.add_signer(signer).unwrap();
     builder.sign().unwrap()
 }

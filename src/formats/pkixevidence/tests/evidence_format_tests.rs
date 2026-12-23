@@ -15,7 +15,7 @@ const JSON: &str = r#"{
 #[test]
 fn signed_evidence_is_an_evidence_format() {
     let key = SigningKey::generate(SigningAlg::Ecdsa(256)).unwrap();
-    let mut builder = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap();
+    let mut builder = PkixEvidenceBuilder::from_json_with_registries(JSON, None, None).unwrap();
     builder.add_signer(AkSigner::from_spki(key.subject_public_key_info_der().unwrap()).with_key(&key)).unwrap();
     let sample = builder.sign().unwrap();
     EvidenceFormatTestFramework::new().test_evidence_format::<PkixEvidence<Unverified>>(

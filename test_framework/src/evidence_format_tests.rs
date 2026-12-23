@@ -7,9 +7,10 @@ use attest::formats::{EvidenceData, EvidenceFormat, SupportedFormat, decode_as};
 #[cfg(feature = "allow_lenient_parsing")]
 use attest::formats::{ParsingMode, decode_as_with};
 
-/// How a format is reached through [`decode_as`]: its [`SupportedFormat`], and how to take a decoded `F` out of the
-/// [`EvidenceData`] that holds it, or `None` if it holds another format.
-pub type ViaDecodeAs<F> = (SupportedFormat, fn(EvidenceData<'static>) -> Option<F>);
+/// How a format is reached through [`decode_as`]: its [`SupportedFormat`], and how to take the decoded Evidence (the
+/// `Decoded` of `F`, which is `F` for a format with no states of verification) out of the [`EvidenceData`] that
+/// holds it, or `None` if it holds another format.
+pub type ViaDecodeAs<F> = (SupportedFormat, fn(EvidenceData<'static>) -> Option<<F as EvidenceFormat>::Decoded>);
 
 /// Instance of the test framework.
 pub struct EvidenceFormatTestFramework {
@@ -102,7 +103,7 @@ impl EvidenceFormatTestFramework {
     /// `ParsingMode::Strict`.
     pub fn test_decode_is_strict<F: EvidenceFormat>(&self, sample: &F, (format, unwrap): ViaDecodeAs<F>) {
         let encoded = sample.encode().expect("encode failed");
-        let json_of = |decoded: F| decoded.to_json().expect("to_json failed");
+        let json_of = |decoded: F::Decoded| decoded.to_json().expect("to_json failed");
         let direct = json_of(F::decode(&encoded).expect("decode failed"));
 
         let data = decode_as(&encoded, format).expect("decode_as failed");

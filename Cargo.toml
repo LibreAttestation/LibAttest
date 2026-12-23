@@ -74,6 +74,11 @@ default = ["allow_lenient_parsing"]
 # with smaller compiled code, less complex internal logic, and fewer footguns in the public API.
 # See "Feature flags" in the crate documentation.
 allow_lenient_parsing = ["libattest-test-framework/allow_lenient_parsing"]
+# Uses bc-rust's `mldsa_lowmemory` in place of its `mldsa` for ML-DSA keys, signing and verifying. It needs
+# a quarter to a ninth of the peak stack (for ML-DSA-44 signing, about 20 KB where the default needs 62 KB or
+# more) but signs about four times slower, and holds a private key as a 240-byte seed. Off by default;
+# `attesttool` does not enable it. See "Feature flags" in the crate documentation.
+low_memory = []
 # TODO: go tag the formats with features
 # TODO: a feature 'json' that removes the serde_json import and all code that uses it.
 # TODO: a feature 'alloc'

@@ -34,7 +34,11 @@ mod sealed {
 
 /// Whether a [`PkixEvidence`] has been verified: [`Unverified`] or [`Verified`]. No other crate can
 /// add a state.
-pub trait VerificationState: sealed::Sealed {}
+pub trait VerificationState: sealed::Sealed {
+    /// The report of the verification that this state records, if it records one.
+    #[doc(hidden)]
+    fn verification_report(&self) -> Option<&PkixEvidenceVerificationReport>;
+}
 
 /// What only the verification of PKIX Evidence reports, as the `details` of its
 /// [`VerificationReport`].
@@ -69,9 +73,17 @@ pub struct Verified {
 }
 
 impl sealed::Sealed for Unverified {}
-impl VerificationState for Unverified {}
+impl VerificationState for Unverified {
+    fn verification_report(&self) -> Option<&PkixEvidenceVerificationReport> {
+        None
+    }
+}
 impl sealed::Sealed for Verified {}
-impl VerificationState for Verified {}
+impl VerificationState for Verified {
+    fn verification_report(&self) -> Option<&PkixEvidenceVerificationReport> {
+        Some(&self.report)
+    }
+}
 
 /// A failed [`PkixEvidence::verify`]: the Evidence, in the state it was in, and the failed
 /// attempt's report.
@@ -201,8 +213,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
     fn with_state<T: VerificationState>(self, state: T) -> PkixEvidence<'reg, T> {
         PkixEvidence {
             signed_data: self.signed_data,
-            payload: self.payload,
-            payload_der: self.payload_der,
+            elements: self.elements,
             certificates: self.certificates,
             pending: self.pending,
             known_element_types: self.known_element_types,

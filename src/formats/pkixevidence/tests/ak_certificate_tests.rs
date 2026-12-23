@@ -18,12 +18,12 @@ fn issue(requests: &ExtensionRequests) -> CryptoCertificate {
 #[test]
 fn a_certificate_issued_from_x509_extensions_is_accepted() {
     // What the creation side requests is, by construction, what the verifying side accepts.
-    assert_eq!(validate_ak_certificate(&issue(&PkixEvidence::x509_ak_extensions())), Ok(()));
+    assert_eq!(validate_ak_certificate(&issue(&PkixEvidence::<Unverified>::x509_ak_extensions())), Ok(()));
 }
 
 #[test]
 fn every_requested_extended_key_usage_is_required() {
-    let mut requests = PkixEvidence::x509_ak_extensions();
+    let mut requests = PkixEvidence::<Unverified>::x509_ak_extensions();
 
     // No EKU extension at all.
     requests.extended_key_usage.clear();

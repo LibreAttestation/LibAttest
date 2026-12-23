@@ -18,7 +18,7 @@ const JSON: &str = r#"{
     "key": [ { "key_identifier": "k1", "key_purpose": ["sign"] } ] }"#;
 
 fn builder<'ak>() -> PkixEvidenceBuilder<'static, 'ak> {
-    PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap()
+    PkixEvidenceBuilder::from_json_with_registries(JSON, None, None).unwrap()
 }
 
 /// The `cms` crate's checks, plus what they don't cover: that LibAttest decodes and verifies its
@@ -35,7 +35,7 @@ fn check(der: &[u8], expected: ExpectedShape) {
     let root = [common::root_ca()];
     let trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &root };
     let verified = evidence.verify(&trust, Some(&resolver), None, common::TIME).unwrap_or_else(|failed| panic!("{:?}", failed.report));
-    assert_eq!(verified.elements(), builder().elements().clone());
+    assert_eq!(verified.elements(), builder().elements());
 }
 
 fn certified((key, certificate): (SigningKey, Certificate)) {

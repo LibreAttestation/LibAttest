@@ -21,7 +21,7 @@ use attest::{Signer, SigningAlg, SigningKey};
 const JSON: &str = r#"{"platform":{"vendor":"Acme"},"key":[{"key_identifier":"k1"}]}"#;
 
 fn builder<'ak>() -> PkixEvidenceBuilder<'static, 'ak> {
-    let mut builder = PkixEvidenceBuilder::from_json_with_types(JSON, None, None).unwrap();
+    let mut builder = PkixEvidenceBuilder::from_json_with_registries(JSON, None, None).unwrap();
     // So that what is signed is exactly what was given.
     builder.auto_add_timestamp = false;
     builder
@@ -199,7 +199,7 @@ fn verified_evidence_gives_the_claims_and_keeps_them_when_reverification_fails()
     assert_eq!(report.signature.status, SignatureStatus::Ok);
     assert_eq!(report.signature.signer.as_deref(), Some("CN=Test Attester"));
     assert_eq!(report.signature.trust_anchor.as_deref(), Some("CN=Test Root CA"));
-    assert_eq!(&verified.elements(), builder().elements());
+    assert_eq!(verified.elements(), builder().elements());
 
     let no_trust = TrustedKeysAndCerts { ak_keys: &[], ak_certificates: &[], trust_anchors: &[] };
     let failed = verified.verify(&no_trust, None, None, common::TIME).unwrap_err();
@@ -409,9 +409,11 @@ fn the_report_says_how_the_evidence_was_decoded() {
     let unknown = rasn::prelude::Oid::new(&[1u32, 3, 6, 1, 4, 1, 32473, 1]).unwrap().to_owned();
     let element = oids::ID_EVIDENCE_ELEMENT_PLATFORM.clone();
     let config = ClaimConfig::new("serial", unknown, element, ClaimValueType::Utf8String, false);
+    let mut claims = attest::formats::pkixevidence::known_claims::KnownClaimTypes::builtin();
+    claims.add(config).unwrap();
     let (key, certificate) = common::ecdsa_ak();
-    let mut builder = builder();
-    builder.add_claim_by_config(&config, ClaimValue::String("SN-1".into()), false).unwrap();
+    let mut builder = PkixEvidenceBuilder::new_with_registries(None, Some(&claims));
+    builder.add_claim_by_name("serial", ClaimValue::String("SN-1".into())).unwrap();
     builder.add_signer(AkSigner::from_certificate(certificate, vec![common::int_ca()]).with_key(&key)).unwrap();
     let der = builder.sign().unwrap().to_der().unwrap();
 
@@ -863,6 +865,7 @@ fn verified_evidence_has_its_report_in_its_json_form() {
 }
 
 /// Signed Evidence may hold what the registries don't know, which the structured form can't name.
+#[cfg(feature = "allow_lenient_parsing")]
 #[test]
 fn the_json_form_shows_an_unregistered_claim_by_its_oid() {
     use attest::formats::pkixevidence::known_claims::ClaimConfig;
@@ -877,10 +880,16 @@ fn the_json_form_shows_an_unregistered_claim_by_its_oid() {
         valuetype: ClaimValueType::Bool,
     };
     let (key, spki) = common::uncertified_ak();
-    let mut builder = builder();
-    builder.add_claim_by_config(&claim, attest::formats::ClaimValue::Bool(true), false).unwrap();
+    let mut claims = attest::formats::pkixevidence::known_claims::KnownClaimTypes::builtin();
+    claims.add(claim).unwrap();
+    let mut builder = PkixEvidenceBuilder::new_with_registries(None, Some(&claims));
+    builder.add_claim_by_name("custom", attest::formats::ClaimValue::Bool(true)).unwrap();
+    builder.add_claim_by_name("vendor", "Acme").unwrap();
     builder.add_signer(AkSigner::from_spki(spki).with_key(&key)).unwrap();
-    let value = json(EvidenceFormat::to_json(&builder.sign().unwrap()).unwrap());
+    let der = builder.sign().unwrap().to_der().unwrap();
+    // A receiver that does not have the config shows the claim by its OID.
+    let received = PkixEvidence::from_der_with(&der, attest::formats::ParsingMode::Lenient, None, None).unwrap();
+    let value = json(EvidenceFormat::to_json(&received).unwrap());
 
     // BOOLEAN TRUE is 01 01 FF.
     assert_eq!(value["PkixEvidence"]["platform"]["1.3.6.1.4.1.32473.1"], serde_json::json!(["AQH/"]));

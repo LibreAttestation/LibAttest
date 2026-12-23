@@ -12,7 +12,7 @@
 //!
 //! ## Parsing mode
 //!
-//! [`ParsingMode`]
+//! `ParsingMode`
 //!
 //!
 //! Every decoder is Strict: [`EvidenceFormat::decode`], [`decode_as`] and the formats' `from_der` /
@@ -68,7 +68,9 @@ pub enum ParsingMode {
 /// DER or PEM (see [`EvidenceFormat::decode`]). Decoding does not verify anything.
 pub fn decode_as(bytes: &[u8], format: SupportedFormat) -> Result<EvidenceData<'static>, FormatError> {
     match format {
-        SupportedFormat::PkixEvidence => PkixEvidence::decode(bytes).map(EvidenceData::PkixEvidence),
+        SupportedFormat::PkixEvidence => {
+            <PkixEvidence<'static, Unverified> as EvidenceFormat>::decode(bytes).map(EvidenceData::PkixEvidence)
+        }
     }
 }
 
@@ -83,13 +85,21 @@ pub fn decode_as_with(
 ) -> Result<EvidenceData<'static>, FormatError> {
     match format {
         SupportedFormat::PkixEvidence => {
-            PkixEvidence::decode_with(bytes, parsing_mode).map(EvidenceData::PkixEvidence)
+            <PkixEvidence<'static, Unverified> as EvidenceFormat>::decode_with(bytes, parsing_mode)
+                .map(EvidenceData::PkixEvidence)
         }
     }
 }
 
 /// A format for representing Evidence.
 pub trait EvidenceFormat: Sized {
+    /// What [`decode`](Self::decode) gives: this format's Evidence as it was received, which
+    /// nobody has verified yet. For a format that has no states of verification, this is `Self`.
+    ///
+    /// The format is implemented for every state of its Evidence, so that the output methods are
+    /// available on all of them, but only Evidence in this state can be had from bytes.
+    type Decoded: EvidenceFormat<Decoded = Self::Decoded>;
+
     /// Constructor from a structured JSON representation.
     fn from_json(json_blob: &str) -> Result<Self, FormatError>;
 
@@ -116,16 +126,16 @@ pub trait EvidenceFormat: Sized {
     /// behaviour will vary from one format to another. For finer control over the parsing
     /// behaviour, see intrinsic functions on the appropriate evidence format object.
     ///
-    /// This is always Strict: decodes the same as [`ParsingMode::Strict`], in other words, this
+    /// This is always Strict: decodes the same as `ParsingMode::Strict`, in other words, this
     /// must produce the same `decode_as_with(bytes, format, ParsingMode::Strict`.
-    fn decode(data: &[u8]) -> Result<Self, FormatError>;
+    fn decode(data: &[u8]) -> Result<Self::Decoded, FormatError>;
 
     /// Like [`EvidenceFormat::decode`], with the caller's choice of [`ParsingMode`]. A format that
     /// has nothing to skip ignores it.
     ///
     /// Only available with the `allow_lenient_parsing` feature.
     #[cfg(feature = "allow_lenient_parsing")]
-    fn decode_with(data: &[u8], parsing_mode: ParsingMode) -> Result<Self, FormatError>;
+    fn decode_with(data: &[u8], parsing_mode: ParsingMode) -> Result<Self::Decoded, FormatError>;
 
     /// Returns any X.509 extensions that must be in a CSR for an AK certificate, if that
     /// certificate is to be allowed to sign this evidence format.

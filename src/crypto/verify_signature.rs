@@ -105,6 +105,35 @@ struct RsaPssParameters {
     trailer_field: Option<Integer>,
 }
 
+/// Reads one canonical DER SubjectPublicKeyInfo and the signing profile that its
+/// `AlgorithmIdentifier` names, without building the key. Parsing the key, which
+/// [`PublicKey::from_spki_der`] goes on to do, costs much more: ML-DSA expands the public key, and
+/// ECDSA checks that the point is on the curve.
+fn parse_spki(der: &[u8]) -> Result<(SubjectPublicKeyInfoOwned, SigningAlg), CryptoError> {
+    let spki = <SubjectPublicKeyInfoOwned as der::Decode>::from_der(der)
+        .map_err(|error| CryptoError::InvalidPublicKey(error.to_string()))?;
+    let reencoded = <SubjectPublicKeyInfoOwned as der::Encode>::to_der(&spki)
+        .map_err(|error| CryptoError::InvalidPublicKey(error.to_string()))?;
+    if !ct::ct_eq_bytes(&reencoded, der) {
+        return Err(CryptoError::InvalidPublicKey(
+            "non-canonical DER SubjectPublicKeyInfo".into(),
+        ));
+    }
+    let algorithm = super::x509::signing_alg_from_spki(&spki).map_err(|error| match error {
+        CryptoError::UnsupportedCertificateAlgorithm(oid) => CryptoError::UnsupportedSignatureAlgorithm(oid),
+        CryptoError::InvalidCertificate(message) => CryptoError::InvalidPublicKey(message),
+        error => error,
+    })?;
+    Ok((spki, algorithm))
+}
+
+/// The signing profile of the key in a canonical DER SubjectPublicKeyInfo, read from its
+/// `AlgorithmIdentifier`. The key itself is not parsed or validated; use
+/// [`PublicKey::from_spki_der`] for that.
+pub(crate) fn signing_alg_from_spki_der(der: &[u8]) -> Result<SigningAlg, CryptoError> {
+    parse_spki(der).map(|(_, algorithm)| algorithm)
+}
+
 enum PublicKeyBackend {
     MlDsa(super::mldsa::PublicKey),
     Rsa(super::rsa::PublicKey),
@@ -125,27 +154,9 @@ impl PublicKey {
         &self.spki_der
     }
 
-    /// The signing profile of the key.
-    pub(crate) fn algorithm(&self) -> SigningAlg {
-        self.algorithm
-    }
-
     /// Parse exactly one canonical DER SubjectPublicKeyInfo.
     pub fn from_spki_der(der: &[u8]) -> Result<Self, CryptoError> {
-        let spki = <SubjectPublicKeyInfoOwned as der::Decode>::from_der(der)
-            .map_err(|error| CryptoError::InvalidPublicKey(error.to_string()))?;
-        let reencoded = <SubjectPublicKeyInfoOwned as der::Encode>::to_der(&spki)
-            .map_err(|error| CryptoError::InvalidPublicKey(error.to_string()))?;
-        if !ct::ct_eq_bytes(&reencoded, der) {
-            return Err(CryptoError::InvalidPublicKey(
-                "non-canonical DER SubjectPublicKeyInfo".into(),
-            ));
-        }
-        let algorithm = super::x509::signing_alg_from_spki(&spki).map_err(|error| match error {
-            CryptoError::UnsupportedCertificateAlgorithm(oid) => CryptoError::UnsupportedSignatureAlgorithm(oid),
-            CryptoError::InvalidCertificate(message) => CryptoError::InvalidPublicKey(message),
-            error => error,
-        })?;
+        let (spki, algorithm) = parse_spki(der)?;
         let backend = match algorithm {
             SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
                 let bytes = spki.subject_public_key.as_bytes().ok_or_else(|| {

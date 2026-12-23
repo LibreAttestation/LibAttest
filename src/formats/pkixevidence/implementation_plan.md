@@ -10,8 +10,10 @@ CMS. It was developed as `pkixattest_cms` beside the envelope that preceded it, 
 of this plan uses those names. `pkixattest` was renamed `pkixevidence` on
 2026-12-19.
 
-**This file was compacted on 2026-12-18, after Phase 4.** The design and steps of Phases 0 to 4 are summarized; the
-full text is at `git show fb3ac11:src/formats/pkixattest_cms/implementation_plan.md`. The code, its doc comments and its
+**This file was compacted on 2026-12-18, after Phase 4, and again on 2026-12-23, after the code review of Phases 2 to
+7.** The design and steps of Phases 0 to 7 are summarized; the full text of Phases 0 to 4 is at
+`git show fb3ac11:src/formats/pkixattest_cms/implementation_plan.md`, and the rest at
+`git show 49340fc:src/formats/pkixevidence/implementation_plan.md`. The code, its doc comments and its
 tests are the record of what was built.
 
 ## 0. Status and how to resume
@@ -533,7 +535,7 @@ The rows for Phases 0 to 4 are done; their tests are in the code.
 
 | Phase | Class of bug | Exemplar | Where |
 |---|---|---|---|
-| 5 | the sniffer misidentifies CMS Evidence | signed CMS as DER and as PEM sniffs as CMS (Phase 5.2) | `sign_verify_tests.rs` |
+| 5 | the sniffer misidentifies CMS Evidence | signed CMS as DER and as PEM sniffs as CMS (Phase 5) | `sign_verify_tests.rs` |
 | 5 | a CLI path is broken | one round trip per new command and format (`attest --format pkix-attest-cms` → `verify`, `countersign` → `verify`; the existing `pkix-evidence` CLI tests stay as they are), one with `-p`; one `verify` of an uncertified signer with `--ak-key`; one with `--ek-key`, showing the countersignature's status in the output without affecting the exit code; one rejected flag combination (`-p` with `-x`); CLI output through §6.2 once | `cli/tests/` |
 
 ### 6.2 Parsing LibAttest output with the `cms` crate
@@ -545,7 +547,7 @@ integration tests include with `#[path]`. Phase 5 calls it once on CLI output.
 
 Each phase ends with the checks of §0.3 and is a separate commit, its message naming the phase number and title.
 
-### Phases 0 to 4 (done)
+### Phases 0 to 7 (done)
 
 - **0, clone and scaffold:** the module, one signer, CMS OIDs, `codecs` with PEM, the CLI as its own crate in `cli/`
   (package `attesttool`), and `ParsingMode` with `allow_lenient_parsing`.
@@ -555,167 +557,22 @@ Each phase ends with the checks of §0.3 and is a separate commit, its message n
 - **4, countersignatures:** `countersign()`, `EkTrust` and the countersignature report. EK trust is separate from AK
   trust. A countersignature never affects the verification result.
 
-### Phase 5: Format, CLI and JSON integration (done)
-
-1. **`formats/mod.rs`:**
-   - add `SupportedFormat::PkixAttestCms`;
-   - add `AttestationData::PkixEvidenceCms(pkixattest_cms::PkixEvidenceBuilder<'a, 'a>)` (unsigned) and
-     `SignedPkixEvidenceCms(pkixattest_cms::PkixEvidence<'a, Unverified>)` (decision 14);
-   - `EvidenceFormat` is already implemented for both (the signed `PkixEvidence`'s impl was done ahead of this
-     phase, §0.4). What is left of it here: `to_json` for signed Evidence, which returns `InvalidEncoding` until
-     this phase gives it a JSON form (it has a `TODO`);
-   - name the format metadata `"PkixAttestCms"`.
-2. **`format_sniffer.rs`** (gated, Lenient): try CMS first. An unsigned payload is
-   byte-identical in both formats, so the sniffer keeps returning the pre-CMS builder for bare payloads until
-   `pkixattest` is deleted; `decode_as(PkixAttestCms)` returns the CMS module's builder. Document that. Each signed decoder unwraps its own PEM
-   (decision 9), so a PEM `EVIDENCE` block is sniffed as either format by its content.
-   - **Test it in this module's integration tests**, not in `format_sniffer.rs`: each format tests its own sniffing,
-     so that the sniffer's tests don't grow with every format (`format_sniffer.rs` keeps only the test that input in
-     no known format is `None`). In `sign_verify_tests.rs`, gated on `allow_lenient_parsing`: signed CMS Evidence,
-     as DER and as PEM, sniffs as the CMS signed variant. Don't test where an unsigned payload goes: that depends on
-     `pkixattest`, and changes when it is deleted.
-3. **Verifier:** wire `ParsedEvidence::PkixAttestCms` into `verifier/mod.rs`, through `Verifier::new` (Strict) and
-   `Verifier::new_with` (§3.2) (moved from Phase 3, 2026-12-17). `VerificationReport` gains the unrecognized items from the format's report (§3.2). For countersignatures, add `add_ek_key`, `add_ek_certificates`,
-   and `add_ek_trust_anchors`, which build the
-   `EkTrust` (§8), alongside the
-   existing AK methods, whose keys and certificates it passes to `verify()` in `TrustedKeysAndCerts`, and the
-   resolver from `set_key_id_resolver`, if one is set. No stock resolver is needed: `verify()` finds pinned keys by
-   their key IDs itself (Phase 3). `pkix-attest` Evidence keeps today's behaviour (the `pkixattest` stock resolver is withdrawn, §0.6). How the report carries CMS results without
-   changing `pkixattest`'s types is review question 5, and how it hands out verified claims is review question 6
-   (§0.1). Calling none of them keeps generic mode. `VerificationReport` gains `countersignatures`.
-4. **JSON** (how unverified Evidence shows its claims is review question 7):
-   `{"PkixEvidence": {…}, "signerInfo": {sid, digestAlgorithm, signatureAlgorithm, signedAttrs, unsignedAttrs, countersignatures}, "certificates": [...], "ignored": [...]}`.
-5. **CLI:**
-   - `--format pkix-attest-cms` for `attest`, `verify` and `create-ak`, and a new `countersign` command (below);
-   - `--tbs-only` emits the unsigned payload;
-   - `verify` prints the ignored items;
-   - `--pem` / `-p` (Phase 0) works for `attest --format pkix-attest-cms` and for `countersign`. `verify` and
-     `countersign` accept PEM input.
-
-   **One AK when signing (`attest`).** A CMS Evidence has exactly one `SignerInfo`, so `attest --format
-   pkix-attest-cms` takes one `--signer` group; more than one is a usage error (the pre-CMS format keeps
-   accepting several). `attest_cmd.rs`'s `sign_pkix` already reads the key, turns the group into an `AkSigner` and
-   registers it with `add_signer`; the CMS path reuses that code with the CMS module's types:
-   - a group with `--ak-cert-file` gets an `issuerAndSerialNumber` `sid`, and its `--cert-chain-file`s go into
-     `certificates`;
-   - a group with `--ak-cert-file` and `--key-id` gets a `subjectKeyIdentifier` `sid`, and `--key-id` must be the
-     certificate's Subject Key Identifier: any other is an error (`SignerKeyIdMismatch`, §0.1);
-   - a group with only `--key-id` gets a `subjectKeyIdentifier` `sid`;
-   - a group with neither gets a `subjectKeyIdentifier` `sid` derived from the key (RFC 5280 method 1),
-     since CMS cannot carry a bare SPKI in `sid`. `verify --verbose` shows the derived value.
-
-   **AK trust when verifying (`verify`).** One invocation supplies trust for whichever kind of signer the Evidence
-   has:
-   - `--ak-key FILE`, repeatable: pinned raw AK public keys. `verify()` matches an uncertified signer's SKID to a
-     key by derived SKID (Phase 3), so no SKID-to-key mapping is needed on the command line, and trusts a certified
-     signer's pinned key without a path. A signer whose SKID isn't derived from its key can't be verified with
-     `--ak-key`;
-   - `--ak-cert FILE` and `--ca-certs FILE`, repeatable, as today, for a certified signer;
-   - the current rule that `--ak-key` excludes `--ak-cert` and `--ca-certs` is lifted, so one trust configuration
-     can serve both kinds of Evidence. `TrustedKeysAndCerts` already holds all three lists, so `pkix-attest` is
-     unaffected;
-   - the report names the trust source that was used for the signer.
-
-   **Multiple EKs for countersignatures (`verify`).** These fill `EkTrust` (§8) and switch verification to
-   validating mode. They are separate options so that EK trust and AK trust never mix:
-   - `--ek-key FILE`, repeatable: pinned raw EK public keys (DER SPKI or PEM `PUBLIC KEY`);
-   - `--ek-cert FILE`, repeatable: EK certificates for countersigners whose certificates aren't in the Evidence,
-     and intermediates for them;
-   - `--ek-ca-certs FILE`, repeatable: trust anchors for EK certificates, checked with the built-in rules;
-   - countersignatures never affect the exit code (§0.1). `verify` prints each one's status, EK identity and
-     attributes, and the JSON output carries the full `CountersignatureReport`, for a caller's own policy;
-   - without any EK option (generic mode), countersignatures are listed as not verified, and the exit code depends
-     on the AK signatures alone.
-
-   **`countersign` command.** Adds a countersignature to existing Evidence, as an Endorser would:
-   - input: `-i FILE` or stdin, with the same encoding detection as `verify`. The input must parse as
-     `pkix-attest-cms` with `from_der`, which is Strict. Countersigning out-of-profile Evidence would produce output that
-     LibAttest itself rejects in Strict mode (§3.1), so it is refused;
-   - EK: `--ek-key FILE` (private key, PKCS#8 DER or ML-DSA seed, as for `attest`), and one of `--ek-cert-file FILE`
-     or `--sig-alg`. `--key-id HEX` gives a SKID `sid` when there is no certificate. `--cert-chain-file FILE`,
-     repeatable, adds intermediates to `SignedData.certificates`;
-   - `--attr OID=HEX`, repeatable: an extra signed attribute with a DER-encoded value, for vendor attributes such as
-     a cluster assertion;
-   - output: the countersigned Evidence on stdout, with `-x`, `-b` or `-p` as for `attest`. Without one of them, the
-     output uses the encoding the input was detected in, so PEM in gives PEM out;
-   - it does not verify the AK signatures. An Endorser that should only endorse valid Evidence pipes it through
-     `verify` first; `cli_examples.md` shows that;
-   - multiple Endorsers: run `countersign` once per EK. Each run appends; existing countersignatures are kept.
-6. **Docs and tests:**
-   - the CLI row of §6.1;
-   - a CMS section in `cli/samples/cli_examples.md` (updated for the CLI move in Phase 0);
-   - a Security Considerations section in `pkixattest_cms`'s `//!` docs for decision 14: decoding doesn't verify, and
-     claims come only from `PkixEvidence<'reg, Verified>`;
-   - list the format in `formats`' module docs (`src/formats/mod.rs`), and document `pkixattest_cms`'s
-     `ParsingMode` option in its own `//!` docs (`pkixattest`'s were done in Phase 0), with a doctest that decodes with `from_der_with`;
-   - document `Verifier::new` (Strict) and `Verifier::new_with` in `verifier`'s module docs, and the
-     `allow_lenient_parsing` feature in the crate docs: the "Feature flags" section and the note in every gated
-     item's doc comment, as described in §3.4.
-
-### Phase 6: Delete `pkixattest` and rename `pkixattest_cms` (done)
-
-The CMS module becomes the only PKIX Evidence format, under the name `pkixattest`. It comes after Phase 5, so that
-everything that uses the old module already has a CMS path.
-
-1. **Before deleting, check what would be lost.** Go through `pkixattest`'s tests (`tests/`, and the inline ones) and
-   its `draft-ambiguities.md`, and port whatever the CMS module lacks. List for the maintainer any behaviour that goes
-   away (for example several AK signers) before removing it.
-2. **Delete** `src/formats/pkixattest/`, its `[[test]]` targets in `Cargo.toml`, and everything outside it that only
-   serves it: the `Attester`'s pre-CMS builder and its JSON base, the `AttestationData` variants, `FormatError`'s
-   variant, the `decode_as` and sniffer paths (bare payloads now decode as the CMS module's builder), the `Verifier`'s
-   path and the conversions into the CMS report types (question 5), the CLI's pre-CMS signing with several signers, and
-   their tests. Delete the payload-equality test in `asn1.rs`.
-3. **Rename,** with `git mv` for the directory so that history follows. Do the deletion and the rename as two commits,
-   so that the rename can be reviewed alone.
-
-   | From | To |
-   |---|---|
-   | `formats::pkixattest_cms` | `formats::pkixattest` |
-   | `SupportedFormat::PkixAttestCms`, format name `"PkixAttestCms"` | `SupportedFormat::PkixAttest`, `"PkixAttest"` |
-   | `AttestationData::PkixEvidenceCms`, `SignedPkixEvidenceCms` | `PkixEvidence`, `SignedPkixEvidence` |
-   | `Attester::pkix_cms_builder` | `Attester::pkix_builder` |
-   | CLI `--format pkix-attest-cms` | `--format pkix-attest` (no alias) |
-
-   Apply the same to any other name with `cms` in it only to tell the two apart. Names that describe CMS itself
-   (`codecs::cms`, `cms_crate_tests.rs`) stay.
-4. **Cleanup:**
-   - remove `SignatureStatus::SignerIdentityMismatch` (§8.1);
-   - remove the "pre-CMS" comparisons from comments and docs;
-   - update `docs/`, `cli/readme.md`, `dbg_tools/`, `.gitignore` and the module docs of `formats` and `verifier`;
-   - update this plan, which moves with the directory: §0.6, the later phases and §8.
-5. **Done when** `git grep -niE 'pkix.?attest.?cms|pkix_cms|pre.?cms'` finds only history in this plan, and the checks
-   of §0.3 pass.
-
-### Phase 7: Remove the `Attester` and `Verifier` layers (done)
-
-Decided 2026-12-18. `Attester` and `Verifier` wrap one format in a second public API without abstracting it: signing
-goes to the PKIX builder anyway, and flat claims can't express several keys. The CLI uses `PkixEvidenceBuilder` and
-`PkixEvidence` directly. **The `attester` and `verifier` modules stay,** as the home of traits and utilities specific
-to producing and to verifying Evidence.
-
-1. **Attester:** remove the `Attester` struct. Move what the CLI still needs into utilities in `attester`: reading the
-   flat `claims` JSON (the sample claim files use it) and structured JSON into a `PkixEvidenceBuilder`, and adding the
-   timestamp. The HSM simulator builds its claims on the builder.
-2. **Verifier:** remove the `Verifier` struct and `VerifiedAttestationData`, including `from_evidence`. The CLI calls
-   `PkixEvidence::verify`, with its own `TrustedKeysAndCerts` and `EkTrust`. Keep in `verifier` whatever of its
-   helpers is still of use, such as pinning a public key and dropping duplicate certificates.
-3. **Fix the timestamp bug:** `{"claims":{"iat":1700000000}}` (or `timestamp`) fails with `InvalidClaimValue`, because
-   the integer is never read as a time. Add a test.
-4. Port the tests of both modules that cover behaviour that stays, and update the module docs, the crate docs,
-   `docs/` and `cli/readme.md`. List for the maintainer any behaviour that goes away. This supersedes the answers to
-   review questions 5 and 6 (§0.1) where they concern the `Verifier`.
-
-**Answered 2026-12-19:**
-- `verify` prints this module's `VerificationReport`; the second type, in `verifier`, is gone. (Superseded 2026-12-22:
-  `VerificationReport<D>` now lives in `verifier::verification_report`, with the format's own fields in
-  `format_specific_details`; see §8.) The maintainer's
-  reasoning: do the simplest thing until there is a second format to find the common elements of. A format-neutral
-  report is what the IETF RATS WG calls Attestation Results, which has standardized and other formats, and building
-  that out is a later project.
-- The two modules hold nothing beyond what the CLI and tests need. No new traits.
-
-**Later, 2026-12-19:** plain JSON was removed from the library, leaving `pkixevidence` as the only format, and
-`attester::attest` and `verifier::verify` now dispatch on the format, for callers that only know it at run time.
+- **5, format, CLI and JSON integration:** `SupportedFormat::PkixEvidence` and the `EvidenceFormat` impl, with
+  `decode_as` and `decode_as_with`; the sniffer tries CMS first and decodes Lenient; a JSON form for signed Evidence
+  (`render_signed`) and structured JSON input; the CLI commands (`attest`, `verify`, `countersign`, `create-ak`) and
+  their round-trip tests; the `allow_lenient_parsing` docs (§3.4). Each format tests its own sniffing, so that the
+  sniffer's tests don't grow with every format.
+- **6, delete `pkixattest` and rename `pkixattest_cms`:** the envelope that preceded CMS was deleted (its last state
+  is `889822d`), in one commit, and the CMS module was renamed in a second, so that the rename could be reviewed
+  alone. `SignatureStatus::SignerIdentityMismatch` and the "pre-CMS" comparisons went with it.
+- **7, remove the `Attester` and `Verifier` layers** (decided 2026-12-18): both wrapped one format in a second public
+  API without abstracting it. The CLI uses `PkixEvidenceBuilder` and `PkixEvidence` directly. The `attester` and
+  `verifier` modules stay, as the home of utilities specific to producing and to verifying Evidence (reading flat
+  claims JSON, adding the timestamp, pinning a key, dropping duplicate certificates). The timestamp bug
+  (`{"claims":{"iat":…}}` failed with `InvalidClaimValue`) was fixed. `verify` prints one `VerificationReport<D>`
+  (§8): do the simplest thing until there is a second format to find the common elements of. Plain JSON was removed
+  from the library, leaving `pkixevidence` as the only format, and `attester::attest` and `verifier::verify`
+  dispatch on the format, for callers that only know it at run time.
 
 ### Phase 8: Sample corpus
 
@@ -932,7 +789,7 @@ Still to do.
 | `cli/tests/` | CMS round trips; OpenSSL interop script (Phases 5 and 7) |
 | `cli/samples/pkixevidence/` | `generate_rfc_samples.sh`, which makes the in-profile samples (Phase 8) |
 | `src/formats/pkixevidence/tests/` | the generator of out-of-profile samples and its `main.rs`, with an `[[example]]` target in `Cargo.toml` (Phase 8) |
-| `src/formats/mod.rs`, `src/verifier/mod.rs` (`//!` docs) | list the new format and document its `ParsingMode` option (Phase 5.6) |
+| `src/formats/mod.rs`, `src/verifier/mod.rs` (`//!` docs) | list the new format and document its `ParsingMode` option (Phase 5) |
 
 ## 10. Draft questions
 

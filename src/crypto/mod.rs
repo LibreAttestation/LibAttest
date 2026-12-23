@@ -20,6 +20,14 @@ mod rsa;
 mod verify_signature;
 pub mod x509;
 pub use verify_signature::PublicKey;
+
+/// Whether `a` and `b` are the same bytes, compared in constant time for equal lengths. Use it, and
+/// not `==`, for every comparison of byte strings (see `STYLE_AND_QUALITY.md`). It is the one place
+/// that names the backend's implementation.
+pub(crate) fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    bouncycastle_utils::ct::ct_eq_bytes(a, b)
+}
+
 pub(crate) use verify_signature::{digest, signature_hash_algorithm, signing_alg_from_spki_der, DigestAlgorithm};
 
 use std::fmt;

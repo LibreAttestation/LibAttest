@@ -9,7 +9,7 @@
 //! Countersignatures of countersignatures are not processed. See `draft-ambiguities.md`, questions
 //! 4, 10, 18 and 19.
 
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 use rasn::prelude::{Any, Integer, OctetString, SetOf};
 use serde::ser::{SerializeStruct, Serializer};
 use serde::Serialize;
@@ -25,7 +25,7 @@ use crate::formats::pkixevidence::verify::{
     algorithm_name, certificate_key, check_signature_digest, check_signature_over, identified_certificate, matching_certificates,
     signing_certificate_v2, supported_digest, Outcome, MAX_SKID_CANDIDATES,
 };
-use crate::formats::pkixevidence::{asn1, oids, profile, signed_attrs, PkixEvidence, Unverified, VerificationState};
+use crate::formats::pkixevidence::{asn1, oids, cms_profile, signed_attrs, PkixEvidence, Unverified, VerificationState};
 use crate::formats::pkixevidence::errors::{EvidenceValidationError as Invalid, PkixEvidenceError};
 use crate::verifier::verification_report::SignatureStatus;
 #[cfg(feature = "allow_lenient_parsing")]
@@ -378,7 +378,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             attrs: Vec::new(),
             unsigned_attrs: Vec::new(),
         };
-        let Ok(countersignature) = profile::decode_canonical::<asn1::SignerInfo>(value.as_bytes()) else {
+        let Ok(countersignature) = cms_profile::decode_canonical::<asn1::SignerInfo>(value.as_bytes()) else {
             report.status = SignatureStatus::Malformed;
             report.status_msg = Some("The countersignature cannot be decoded as a DER SignerInfo".to_string());
             report.format_specific_details = Some(details);
@@ -492,7 +492,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         let is_pinned = ek_trust
             .ek_keys
             .iter()
-            .fold(false, |found, pinned| found | ct::ct_eq_bytes(&pinned.spki_der, key.spki_der()));
+            .fold(false, |found, pinned| found | ct_eq_bytes(&pinned.spki_der, key.spki_der()));
         let identity = Some(certificate.subject_name().to_string());
         let checked = check_signature_over(countersignature, &key, message)
             .and_then(|()| check_ek_key_usage(certificate));
@@ -560,13 +560,13 @@ fn check_countersignature_attributes(
     if attributes.iter().any(|attribute| attribute.attr_type == *oids::ID_CONTENT_TYPE) {
         return Err(Outcome::malformed("A countersignature must not have a content-type attribute"));
     }
-    let message_digest = profile::single_attribute(&attributes, &oids::ID_MESSAGE_DIGEST)
+    let message_digest = cms_profile::single_attribute(&attributes, &oids::ID_MESSAGE_DIGEST)
         .map_err(|error| Outcome::malformed(format!("message-digest attribute: {error}")))?;
     let message_digest = decode_der_exact::<OctetString>(message_digest.as_bytes())
         .map_err(|_| Outcome::malformed("The message-digest attribute is not an OCTET STRING"))?;
     let algorithm = supported_digest(&countersignature.digest_algorithm.algorithm.to_string())?;
     check_signature_digest(countersignature, algorithm)?;
-    if !ct::ct_eq_bytes(&digest(algorithm, &countersigned.signature), &message_digest) {
+    if !ct_eq_bytes(&digest(algorithm, &countersigned.signature), &message_digest) {
         return Err(Outcome::failed(
             SignatureStatus::InvalidSignature,
             "The message-digest attribute does not match the countersigned signature",

@@ -3,7 +3,7 @@
 //! The local CA exists for testing only. It keeps no issuance database and is not a production CA.
 
 use super::{CryptoError, ExtensionRequests, KeyUsageBit, PublicKey, Signer, SigningAlg};
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 use bouncycastle_core::traits::{HashOneShot, RNGExt};
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_pqc::mldsa::{MLDSA44_PK_LEN, MLDSA65_PK_LEN, MLDSA87_PK_LEN};
@@ -57,10 +57,10 @@ fn encoding(error: der::Error) -> CryptoError {
     CryptoError::Encoding(error.to_string())
 }
 
-/// True if `certificate` is in `list`. Every entry is compared, rather than stopping at the first
+/// True if `certificate` is in `list`. Certificates are public, so the search stops at the first
 /// match.
 pub fn contains_certificate<'a>(list: impl IntoIterator<Item = &'a Certificate>, certificate: &Certificate) -> bool {
-    list.into_iter().fold(false, |found, existing| found | existing.same_der(certificate))
+    list.into_iter().any(|existing| existing.same_der(certificate))
 }
 
 /// Adds those of `certificates` that are not in `list` yet. Verification tries a limited number of
@@ -106,7 +106,7 @@ impl Certificate {
             }
         }
         let reencoded = inner.to_der().map_err(|e| invalid(e.to_string()))?;
-        if !ct::ct_eq_bytes(&reencoded, der) {
+        if !ct_eq_bytes(&reencoded, der) {
             return Err(invalid("non-canonical DER encoding".into()));
         }
         Ok(Self {
@@ -119,16 +119,16 @@ impl Certificate {
         &self.der
     }
 
-    /// True if `other` is the same certificate: the same DER, compared in constant time.
+    /// True if `other` is the same certificate: the same DER.
     pub fn same_der(&self, other: &Certificate) -> bool {
-        ct::ct_eq_bytes(self.der(), other.der())
+        ct_eq_bytes(self.der(), other.der())
     }
 
     /// True if the certificate has a Subject Key Identifier extension, and it is `key_id`. False
     /// if it has none, or the extension cannot be read.
     pub fn has_subject_key_identifier(&self, key_id: &[u8]) -> bool {
         let identifier = self.subject_key_identifier().ok().flatten();
-        identifier.is_some_and(|identifier| ct::ct_eq_bytes(identifier.0.as_bytes(), key_id))
+        identifier.is_some_and(|identifier| ct_eq_bytes(identifier.0.as_bytes(), key_id))
     }
 
     pub fn to_rasn_certificate(&self) -> Result<rasn_pkix::Certificate, CryptoError> {
@@ -302,13 +302,13 @@ impl Certificate {
     }
 
     pub(crate) fn serial_number_matches(&self, serial: &x509_cert::serial_number::SerialNumber) -> bool {
-        ct::ct_eq_bytes(self.inner.tbs_certificate.serial_number.as_bytes(), serial.as_bytes())
+        ct_eq_bytes(self.inner.tbs_certificate.serial_number.as_bytes(), serial.as_bytes())
     }
 
     pub(crate) fn verify_signed_by(&self, issuer: &Certificate) -> Result<(), CryptoError> {
         let tbs_algorithm_der = self.inner.tbs_certificate.signature.to_der().map_err(encoding)?;
         let algorithm_der = self.inner.signature_algorithm.to_der().map_err(encoding)?;
-        if !ct::ct_eq_bytes(&tbs_algorithm_der, &algorithm_der) {
+        if !ct_eq_bytes(&tbs_algorithm_der, &algorithm_der) {
             return Err(CryptoError::InvalidCertificate(
                 "TBSCertificate and Certificate signature algorithms differ".into(),
             ));
@@ -429,7 +429,7 @@ pub(super) fn signing_alg_from_spki(spki: &SubjectPublicKeyInfoOwned) -> Result<
     match oid.as_str() {
         OID_RSA_ENCRYPTION => {
             if let Some(parameters) = &spki.algorithm.parameters {
-                if !ct::ct_eq_bytes(&parameters.to_der().map_err(encoding)?, &[0x05, 0x00]) {
+                if !ct_eq_bytes(&parameters.to_der().map_err(encoding)?, &[0x05, 0x00]) {
                     return Err(CryptoError::InvalidCertificate(
                         "unsupported RSA SPKI parameters".into(),
                     ));
@@ -512,11 +512,11 @@ fn public_keys_match(
             let signer_key = rsa::RsaPublicKey::from_public_key_der(&signer_der)
                 .map_err(|e| CryptoError::CertificateKeyComparison(format!("invalid RSA signer public key: {e}")))?;
             // `&`, not `&&`: both comparisons are always made.
-            Ok(ct::ct_eq_bytes(&certificate_key.n().to_bytes_be(), &signer_key.n().to_bytes_be())
-                & ct::ct_eq_bytes(&certificate_key.e().to_bytes_be(), &signer_key.e().to_bytes_be()))
+            Ok(ct_eq_bytes(&certificate_key.n().to_bytes_be(), &signer_key.n().to_bytes_be())
+                & ct_eq_bytes(&certificate_key.e().to_bytes_be(), &signer_key.e().to_bytes_be()))
         }
         SigningAlg::Ecdsa(_) => {
-            Ok(ct::ct_eq_bytes(
+            Ok(ct_eq_bytes(
                 &ec_uncompressed_point(certificate_spki, algorithm)?,
                 &ec_uncompressed_point(signer_spki, algorithm)?,
             ))
@@ -526,7 +526,7 @@ fn public_keys_match(
                 certificate_spki.subject_public_key.as_bytes(),
                 signer_spki.subject_public_key.as_bytes(),
             ) {
-                (Some(certificate_key), Some(signer_key)) => ct::ct_eq_bytes(certificate_key, signer_key),
+                (Some(certificate_key), Some(signer_key)) => ct_eq_bytes(certificate_key, signer_key),
                 (certificate_key, signer_key) => certificate_key.is_none() && signer_key.is_none(),
             };
             Ok(same_key & (certificate_spki.algorithm == signer_spki.algorithm))

@@ -1,6 +1,6 @@
 //! What is signed: the signed attributes, and their encoding.
 
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 use sha2::{Digest, Sha256};
 
 use crate::codecs::der::encode;
@@ -35,7 +35,7 @@ fn the_message_is_the_stored_attributes_retagged_as_set_of() {
     let mut stored = message;
     stored[0] = 0xa0;
     let signer_info = encode(evidence.signer_info().unwrap()).unwrap();
-    assert!(signer_info.windows(stored.len()).any(|window| ct::ct_eq_bytes(window, &stored)));
+    assert!(signer_info.windows(stored.len()).any(|window| ct_eq_bytes(window, &stored)));
 }
 
 /// `content-type`, `message-digest` and, for a certified AK only, `signing-certificate-v2`: no

@@ -1,3 +1,4 @@
+//! Helpers for creating and parsing the signed attributes on a CMS `SignerInfo`.
 //! The parts of a `SignerInfo` that come from the signer's key: its digest algorithm and its `sid`,
 //! and the signed attributes: building them, and encoding them for signing.
 

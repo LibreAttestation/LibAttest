@@ -3,7 +3,7 @@
 //! These functions own the `rasn::der` encode and decode calls; the type definitions (and their
 //! derives) stay in the modules that declare them.
 
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 
 use super::CodecError;
 
@@ -39,7 +39,7 @@ pub(crate) fn decode_der_exact<T: rasn::Decode>(der: &[u8]) -> Result<T, CodecEr
 pub(crate) fn is_canonical_der<T: rasn::Decode + rasn::Encode>(der: &[u8]) -> bool {
     decode_der_exact::<T>(der)
         .and_then(|value| encode(&value))
-        .is_ok_and(|encoded| ct::ct_eq_bytes(&encoded, der))
+        .is_ok_and(|encoded| ct_eq_bytes(&encoded, der))
 }
 
 /// The `AlgorithmIdentifier` in `der`, or `None` if it is not one in DER: a well-formed TLV that

@@ -1,11 +1,13 @@
-//! The draft's CMS profile, as checks on decoded Evidence.
+//! PkixEvidence's CMS profile, as checks on decoded Evidence.
+//! A "profile" means that PkixEvidence allows only a subset of the functionality offered by a full
+//! CMS implementation. This file enforces the additional restrictions.
 //!
 //! The draft states the profile in prose only, so what the model's shape ([`asn1`]) does not
 //! express is checked here: versions, attribute counts, the `version`/`sid` pairing and the opaque
 //! slots. Each check is one function, and its doc comment quotes the draft sentence it implements,
 //! so the code can be audited against the text rule by rule.
 //!
-//! Every function here is the same in every decoding mode. A broken rule, and input that is not DER
+//! Every function here is the same in every [`ParsingMode`]. A broken rule, and input that is not DER
 //! or that does not decode as its ASN.1 type, is [`PkixEvidenceError::InvalidEvidence`] with the
 //! [`EvidenceValidationError`] variant for the rule (or
 //! [`EvidenceValidationError::InvalidEncoding`]). Encoding errors are found before profile rules:
@@ -19,7 +21,7 @@
 //! The draft's SHOULDs are not checked, and so cannot fail: a certified signer without
 //! `signing-certificate-v2`, and a `digestAlgorithms` entry that is not the `SignerInfo`'s.
 
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 use rasn::prelude::{Integer, ObjectIdentifier, OctetString};
 
 use crate::codecs::der::{check_tlv, decode_der_exact, encode};
@@ -247,8 +249,8 @@ pub(super) fn has_issuer_and_serial_number(
 ) -> Result<bool, PkixEvidenceError> {
     let invalid = |_| Invalid::InvalidEncoding;
     let serial = encode(&sid.serial_number).map_err(|_| Invalid::InvalidEncoding)?;
-    let issuer_matches = ct::ct_eq_bytes(&certificate.issuer_der().map_err(invalid)?, sid.issuer.as_bytes());
-    let serial_matches = ct::ct_eq_bytes(&certificate.serial_number_der().map_err(invalid)?, &serial);
+    let issuer_matches = ct_eq_bytes(&certificate.issuer_der().map_err(invalid)?, sid.issuer.as_bytes());
+    let serial_matches = ct_eq_bytes(&certificate.serial_number_der().map_err(invalid)?, &serial);
     Ok(issuer_matches & serial_matches)
 }
 
@@ -382,7 +384,7 @@ pub(super) fn check_payload(
 pub(super) fn decode_canonical<T: rasn::Decode + rasn::Encode>(der: &[u8]) -> Result<T, PkixEvidenceError> {
     let value = decode_der_exact::<T>(der).map_err(|_| Invalid::InvalidEncoding)?;
     let reencoded = encode(&value).map_err(|_| Invalid::InvalidEncoding)?;
-    if !ct::ct_eq_bytes(&reencoded, der) {
+    if !ct_eq_bytes(&reencoded, der) {
         return Err(Invalid::InvalidEncoding.into());
     }
     Ok(value)

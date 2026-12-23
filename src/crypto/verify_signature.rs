@@ -9,7 +9,7 @@ use rasn::{AsnType, Decode as RasnDecode, Decoder, Encode as RasnEncode, Encoder
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned};
 
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 
 use super::ecdsa::SignatureHash;
 use super::{CryptoError, SigningAlg};
@@ -114,7 +114,7 @@ fn parse_spki(der: &[u8]) -> Result<(SubjectPublicKeyInfoOwned, SigningAlg), Cry
         .map_err(|error| CryptoError::InvalidPublicKey(error.to_string()))?;
     let reencoded = <SubjectPublicKeyInfoOwned as der::Encode>::to_der(&spki)
         .map_err(|error| CryptoError::InvalidPublicKey(error.to_string()))?;
-    if !ct::ct_eq_bytes(&reencoded, der) {
+    if !ct_eq_bytes(&reencoded, der) {
         return Err(CryptoError::InvalidPublicKey(
             "non-canonical DER SubjectPublicKeyInfo".into(),
         ));
@@ -180,7 +180,7 @@ impl PublicKey {
             .map_err(|error| CryptoError::InvalidAlgorithmParameters(error.to_string()))?;
         let reencoded = <AlgorithmIdentifierOwned as der::Encode>::to_der(&algorithm_identifier)
             .map_err(|error| CryptoError::InvalidAlgorithmParameters(error.to_string()))?;
-        if !ct::ct_eq_bytes(&reencoded, algorithm_identifier_der) {
+        if !ct_eq_bytes(&reencoded, algorithm_identifier_der) {
             return Err(CryptoError::InvalidAlgorithmParameters(
                 "non-canonical DER AlgorithmIdentifier".into(),
             ));
@@ -289,7 +289,7 @@ fn parse_rsa_pss_parameters(der: &[u8]) -> Result<(DigestAlgorithm, usize), Cryp
         .map_err(|error| CryptoError::InvalidAlgorithmParameters(error.to_string()))?;
     let encoded =
         codecs::der::encode(&parameters).map_err(|error| CryptoError::InvalidAlgorithmParameters(error.to_string()))?;
-    if !remainder.is_empty() || !ct::ct_eq_bytes(&encoded, der) {
+    if !remainder.is_empty() || !ct_eq_bytes(&encoded, der) {
         return Err(CryptoError::InvalidAlgorithmParameters(
             "RSA-PSS parameters are not canonical DER".into(),
         ));
@@ -318,7 +318,7 @@ fn parse_rsa_pss_parameters(der: &[u8]) -> Result<(DigestAlgorithm, usize), Cryp
             .map_err(|error| CryptoError::InvalidAlgorithmParameters(error.to_string()))?;
     let encoded = codecs::der::encode(&mask_hash_algorithm)
         .map_err(|error| CryptoError::InvalidAlgorithmParameters(error.to_string()))?;
-    if !remainder.is_empty() || !ct::ct_eq_bytes(&encoded, mask_gen_parameters.as_bytes()) {
+    if !remainder.is_empty() || !ct_eq_bytes(&encoded, mask_gen_parameters.as_bytes()) {
         return Err(CryptoError::InvalidAlgorithmParameters(
             "MGF1 hash parameters are not canonical DER".into(),
         ));
@@ -365,7 +365,7 @@ fn parse_rsa_pss_parameters(der: &[u8]) -> Result<(DigestAlgorithm, usize), Cryp
 fn parse_hash_algorithm(algorithm: &AlgorithmIdentifier) -> Result<DigestAlgorithm, CryptoError> {
     let oid = algorithm.algorithm.to_string();
     if let Some(parameters) = &algorithm.parameters {
-        if !ct::ct_eq_bytes(parameters.as_bytes(), &[0x05, 0x00]) {
+        if !ct_eq_bytes(parameters.as_bytes(), &[0x05, 0x00]) {
             return Err(CryptoError::InvalidAlgorithmParameters(format!(
                 "unsupported parameters for hash algorithm {oid}"
             )));

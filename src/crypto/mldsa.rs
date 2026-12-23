@@ -10,7 +10,7 @@ use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
 use bouncycastle_core::traits::PrivateKey as BcPrivateKey;
 use bouncycastle_core::traits::PublicKey as BcPublicKey;
 use bouncycastle_rng::DefaultRNG;
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 // The feature `low_memory` swaps in the implementation that needs about a quarter to a ninth of the
 // stack, at a cost in signing speed. Both modules export the same names.
 #[cfg(not(feature = "low_memory"))]
@@ -175,12 +175,12 @@ impl Key {
             PrivateEncoding::Expanded => Self::from_expanded(algorithm, &expanded)?,
         };
         if let PrivateEncoding::Both(_) = encoding {
-            if !ct::ct_eq_bytes(&Self::expanded_bytes(&inner), &expanded) {
+            if !ct_eq_bytes(&Self::expanded_bytes(&inner), &expanded) {
                 return Err(CryptoError::InvalidPrivateKey);
             }
         }
         if let Some(public_key) = info.public_key {
-            if !ct::ct_eq_bytes(&Self::public_key_bytes(&inner), public_key) {
+            if !ct_eq_bytes(&Self::public_key_bytes(&inner), public_key) {
                 return Err(CryptoError::InvalidPrivateKey);
             }
         }

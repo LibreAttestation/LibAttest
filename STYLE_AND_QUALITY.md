@@ -46,8 +46,8 @@ Each format tests that the format sniffer recognizes it, in that format's own in
 
 # Byte comparison
 
-Compare byte strings for equality with `bouncycastle_utils::ct::ct_eq_bytes`, never `==`, `!=` or a hash map keyed on the bytes: digests, keys, key IDs, names and identifiers alike, secret or not.
-A lookup compares against every candidate rather than stopping at the first match.
+Compare byte strings for equality with `crate::crypto::ct_eq_bytes` (which wraps the backend's `ct_eq_bytes`, so that no other module imports it), never `==`, `!=` or a hash map keyed on the bytes: digests, keys, key IDs, names and identifiers alike, secret or not.
+A lookup compares against every candidate rather than stopping at the first match, with one exception: certificates are public data, so a search of certificates (`find`, `any`) may stop at the first match. Bare public keys, in the form of a `SubjectPublicKeyInfo` or a pinned key, are not treated as public: compare them with `ct_eq_bytes` against every candidate, as above. The exception is about the search only; two certificates' bytes are still compared with `ct_eq_bytes`.
 Test assertions are exempt.
 
 # CLI

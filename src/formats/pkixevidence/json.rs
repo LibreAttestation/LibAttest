@@ -25,7 +25,7 @@ use super::asn1::{self, ReportedClaim};
 use super::known_claims::KnownClaimTypes;
 use super::known_elements::KnownElementTypes;
 use super::pkix_evidence::{ClaimValueType, PkixEvidence, PkixEvidenceBuilder};
-use super::{oids, profile, VerificationState};
+use super::{oids, cms_profile, VerificationState};
 use super::errors::{PkixEvidenceError};
 use super::PkixEvidenceVerificationReport;
 use crate::codecs::base64;
@@ -327,7 +327,7 @@ pub(super) fn render_signed<S: VerificationState>(
             continue;
         }
         for value in attribute.attr_values.to_vec() {
-            countersignatures.push(match profile::decode_canonical::<asn1::SignerInfo>(value.as_bytes()) {
+            countersignatures.push(match cms_profile::decode_canonical::<asn1::SignerInfo>(value.as_bytes()) {
                 Ok(countersignature) => Value::Object(render_signer_info(&countersignature)?),
                 Err(_) => serde_json::json!({ "der": base64::encode(value.as_bytes()) }),
             });

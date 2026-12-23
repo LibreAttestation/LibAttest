@@ -4,7 +4,7 @@
 //! it. A [`KeyIdResolver`] is the Verifier's own source of AK keys for such Evidence. It is common
 //! to every format: nothing here knows about Evidence.
 
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 use der::Decode;
 use spki::SubjectPublicKeyInfoOwned;
 
@@ -23,7 +23,7 @@ use super::{digest, DigestAlgorithm, PublicKey};
 ///   the key ID up in a database of enrolled devices. Never return a key merely because the
 ///   Evidence asked for it.
 /// * The key ID is attacker-controlled input; treat it as untrusted data when looking it up. A
-///   lookup that compares key IDs should use `bouncycastle_utils::ct::ct_eq_bytes`.
+///   lookup that compares key IDs should use `crate::crypto::ct_eq_bytes`.
 pub type KeyIdResolver = dyn Fn(&[u8]) -> Option<ResolvedKey> + Send + Sync;
 
 /// The AK for a key ID. Either variant is trusted as-is; see [`KeyIdResolver`].
@@ -88,7 +88,7 @@ impl PinnedKeyResolver {
         // Every entry is compared, rather than stopping at the first match.
         let mut found = None;
         for (candidate, spki_der) in self.mapped.iter().chain(&self.derived) {
-            if ct::ct_eq_bytes(candidate, key_id) {
+            if ct_eq_bytes(candidate, key_id) {
                 found.get_or_insert(spki_der);
             }
         }

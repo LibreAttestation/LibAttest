@@ -16,14 +16,14 @@ use crate::formats::pkixevidence::errors::{PkixEvidenceError};
 use crate::formats::pkixevidence::errors::EvidenceValidationError as Invalid;
 
 use oids::valid_oid_arcs;
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 use crate::crypto::{ExtensionRequests, KeyUsageBit};
 use crate::codecs::der::{decode_algorithm_identifier, decode_der_exact};
 use crate::crypto::ak::{Ak, AkSigner};
 use crate::crypto::x509::{distinct_certificates, Certificate as CryptoCertificate};
 use crate::formats::pkixevidence::asn1::ReportedClaim;
 use crate::formats::pkixevidence::errors::UnrecognizedItem;
-use crate::formats::pkixevidence::{profile, signed_attrs, Unverified, VerificationState, Verified};
+use crate::formats::pkixevidence::{cms_profile, signed_attrs, Unverified, VerificationState, Verified};
 
 /// The PEM label of signed Evidence, as defined by the draft: `-----BEGIN EVIDENCE-----`.
 /// The unsigned payload (builder) has no PEM form.
@@ -514,7 +514,7 @@ impl<'reg, 'ak> PkixEvidenceBuilder<'reg, 'ak> {
             Ak::Spki(spki) => {
                 decode_der_exact::<SubjectPublicKeyInfo>(spki).map_err(|_| Invalid::InvalidClaimValue)?;
                 if let Some(key) = key {
-                    if !ct::ct_eq_bytes(&key.subject_public_key_info_der()?, spki) {
+                    if !ct_eq_bytes(&key.subject_public_key_info_der()?, spki) {
                         return Err(Invalid::SignerKeyMismatch.into());
                     }
                 }
@@ -671,7 +671,7 @@ pub struct PkixEvidence<'reg, S: VerificationState> {
     /// and claims, then signed and unsigned attributes. The claims of an unrecognized element are
     /// not listed separately. Empty for Evidence that was built, not decoded.
     ///
-    /// `profile.rs` fills it in every build, and the decoders reject what their mode does not
+    /// `cms_profile.rs` fills it in every build, and the decoders reject what their mode does not
     /// accept, so it holds only what was accepted: always empty after a Strict decode.
     pub(super) unrecognized: Vec<UnrecognizedItem>,
 
@@ -721,7 +721,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     /// This backs both `from_der` and `from_der_with`.
     ///
     /// Everything that every decoding mode requires of received Evidence: canonical DER with no
-    /// trailing data, and every rule of the CMS profile (see `profile.rs`). Anything skipped is
+    /// trailing data, and every rule of the CMS profile (see `cms_profile.rs`). Anything skipped is
     /// listed in `unrecognized`, for the caller to decide on; `parsing_mode` is `Strict`.
     pub(super) fn decode_checked(
         der: &[u8],
@@ -730,9 +730,9 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     ) -> Result<Self, PkixEvidenceError> {
         // Canonical: the DER decoder by itself accepts, for one, a length that is longer than it
         // needs to be.
-        let content_info = profile::decode_canonical::<asn1::ContentInfo>(der)?;
+        let content_info = cms_profile::decode_canonical::<asn1::ContentInfo>(der)?;
 
-        profile::decode_and_validate_profile(&content_info, known_element_types, known_claim_types)
+        cms_profile::decode_and_validate_profile(&content_info, known_element_types, known_claim_types)
     }
 
     /// Whether the signature is still to be attached with [`Self::add_external_signature`]: true
@@ -748,7 +748,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
     ///
     /// [`PkixEvidenceError::Signer`] if no signer is pending.
     pub fn to_be_signed(&self) -> Result<Vec<u8>, PkixEvidenceError> {
-        match (self.pending, profile::only_signer_info(&self.signed_data)) {
+        match (self.pending, cms_profile::only_signer_info(&self.signed_data)) {
             (true, Some(signer_info)) => signed_attrs::signed_attrs_tbs(signer_info),
             _ => Err(no_pending_signer_error()),
         }
@@ -776,7 +776,7 @@ impl<'reg> PkixEvidence<'reg, Unverified> {
         signature_algorithm_der: &[u8],
         signature_value: &[u8],
     ) -> Result<(), PkixEvidenceError> {
-        let (true, Some(signer_info)) = (self.pending, profile::only_signer_info(&self.signed_data)) else {
+        let (true, Some(signer_info)) = (self.pending, cms_profile::only_signer_info(&self.signed_data)) else {
             return Err(no_pending_signer_error());
         };
         if signature_value.is_empty() {
@@ -837,7 +837,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         if self.pending {
             None
         } else {
-            profile::only_signer_info(&self.signed_data)
+            cms_profile::only_signer_info(&self.signed_data)
         }
     }
 
@@ -1148,7 +1148,7 @@ impl PartialEq<Self> for Element<'_> {
         let mut claims_equal = self.claims.len() == other.claims.len();
         for (mine, theirs) in self.claims.iter().zip(&other.claims) {
             claims_equal &= mine.claim_type == theirs.claim_type
-                && ct::ct_eq_bytes(mine.value.as_bytes(), theirs.value.as_bytes());
+                && ct_eq_bytes(mine.value.as_bytes(), theirs.value.as_bytes());
         }
         self.oid == other.oid && claims_equal
     }

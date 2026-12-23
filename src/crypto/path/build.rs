@@ -1,4 +1,4 @@
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 
 use super::{Certificate, CryptoError, PathError};
 use crate::crypto::x509::contains_certificate;
@@ -89,15 +89,14 @@ fn collect_paths(
             )?;
         }
         path.pop();
-        visited.retain(|der| !ct::ct_eq_bytes(der, issuer.der()));
+        visited.retain(|der| !ct_eq_bytes(der, issuer.der()));
     }
     Ok(())
 }
 
-/// Whether `certificate` is already on the path being built. Compares against every visited
-/// certificate, rather than stopping at the first match.
+/// Whether `certificate` is already on the path being built.
 fn is_visited(visited: &[Vec<u8>], certificate: &Certificate) -> bool {
-    visited.iter().fold(false, |found, der| found | ct::ct_eq_bytes(der, certificate.der()))
+    visited.iter().any(|der| ct_eq_bytes(der, certificate.der()))
 }
 
 fn candidate_preference(child: &Certificate, parent: &Certificate) -> Result<Option<u8>, PathError> {
@@ -133,7 +132,7 @@ fn candidate_preference(child: &Certificate, parent: &Certificate) -> Result<Opt
     let mut preference = 0;
     if let Some(key_identifier) = &authority_key_identifier.key_identifier {
         if let Some(subject_key_identifier) = parent.subject_key_identifier().map_err(invalid_certificate)? {
-            if !ct::ct_eq_bytes(key_identifier.as_bytes(), subject_key_identifier.0.as_bytes()) {
+            if !ct_eq_bytes(key_identifier.as_bytes(), subject_key_identifier.0.as_bytes()) {
                 return Ok(None);
             }
             preference += 1;

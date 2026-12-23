@@ -312,7 +312,7 @@ pub mod known_elements;
 pub mod oids;
 mod pkix_evidence;
 pub use pkix_evidence::{ClaimValueType, Element, PkixEvidence, PkixEvidenceBuilder, EVIDENCE_PEM_LABEL};
-mod profile;
+mod cms_profile;
 mod signed_attrs;
 mod countersign;
 pub use countersign::{CountersignatureReport, EkTrust, PkixCountersignatureDetails};

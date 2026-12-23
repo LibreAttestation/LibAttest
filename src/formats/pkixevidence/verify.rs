@@ -6,7 +6,7 @@
 
 use core::fmt;
 
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 use rasn::prelude::OctetString;
 use serde::Serialize;
 
@@ -20,25 +20,35 @@ use crate::crypto::signature_hash_algorithm;
 use crate::verifier::verification_report::{SignatureReport, SignatureStatus, VerificationReport};
 use crate::formats::pkixevidence::countersign::{serialize_indexed_bytes, serialize_optional_bytes};
 use crate::formats::pkixevidence::{
-    asn1, oids, profile, signed_attrs, validate_ak_certificate, EkTrust, PkixEvidence,
+    asn1, oids, cms_profile, signed_attrs, validate_ak_certificate, EkTrust, PkixEvidence,
 };
 
 /// The most included certificates that may match a `sid`. `SignedData.certificates` is not signed,
 /// so anyone can append certificates to it, and each candidate costs a signature verification and a
 /// path validation.
+///
+/// # 🚨 Security Considerations 🚨
+/// Since additional certificates can be appended to encoded PkixEvidence without breaking the signature,
+/// this is a guard against denial-of-service via appending more certificates than the parser has memory
+/// to process.
 pub(super) const MAX_SKID_CANDIDATES: usize = 8;
 
-mod sealed {
-    pub trait Sealed {}
+/// The sealed-trait pattern: traits that need to be public, but that no external crate should be
+/// able to implement.
+pub(super) mod sealed {
+    use super::PkixEvidenceVerificationReport;
+
+    pub trait Sealed {
+        /// The report of the verification that this state records, if it records one. It is here,
+        /// and not in [`VerificationState`](super::VerificationState), so that it is not part of
+        /// the public API.
+        fn verification_report(&self) -> Option<&PkixEvidenceVerificationReport>;
+    }
 }
 
 /// Whether a [`PkixEvidence`] has been verified: [`Unverified`] or [`Verified`]. No other crate can
 /// add a state.
-pub trait VerificationState: sealed::Sealed {
-    /// The report of the verification that this state records, if it records one.
-    #[doc(hidden)]
-    fn verification_report(&self) -> Option<&PkixEvidenceVerificationReport>;
-}
+pub trait VerificationState: sealed::Sealed {}
 
 /// What only the verification of PKIX Evidence reports, as the `details` of its
 /// [`VerificationReport`].
@@ -72,18 +82,18 @@ pub struct Verified {
     report: PkixEvidenceVerificationReport,
 }
 
-impl sealed::Sealed for Unverified {}
-impl VerificationState for Unverified {
+impl sealed::Sealed for Unverified {
     fn verification_report(&self) -> Option<&PkixEvidenceVerificationReport> {
         None
     }
 }
-impl sealed::Sealed for Verified {}
-impl VerificationState for Verified {
+impl VerificationState for Unverified {}
+impl sealed::Sealed for Verified {
     fn verification_report(&self) -> Option<&PkixEvidenceVerificationReport> {
         Some(&self.report)
     }
 }
+impl VerificationState for Verified {}
 
 /// A failed [`PkixEvidence::verify`]: the Evidence, in the state it was in, and the failed
 /// attempt's report.
@@ -141,37 +151,44 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
     /// Verifies the signature of the Attestation Key (AK) and establishes trust in the AK, as of
     /// `time`, in seconds since the Unix epoch.
     ///
-    /// It consumes the Evidence. On success the result gives access to the claims, and holds this
+    /// This is the code path to convert a `PkixEvidence<'reg, Unverified>` into `PkixEvidence<'reg, Verified>`.
+    /// It consumes the Evidence, whether it was Verified or Unverified, and returns Verified on success.
+    ///
+    /// On success the result gives access to the claims, and holds this
     /// verification's [`report`](PkixEvidence::report). On failure [`VerificationFailed`] gives the
     /// Evidence back, in the state it was in, with the report of this attempt. Verified Evidence
-    /// can be verified again, for example against other trust anchors.
+    /// can be verified again, for example against other trust anchors or with the addition of an EK
+    /// for additionally verifying countersignatures.
     ///
     /// Countersignatures are listed in the report, and verified if `ek_trust` holds an EK key, EK
-    /// certificate or EK trust anchor; see [`EkTrust`]. **They never affect the result**, and
-    /// neither does `ek_trust`.
+    /// certificate or EK trust anchor; see [`EkTrust`]. The report says what became of each. **They
+    /// never affect whether verification succeeds**, and neither does `ek_trust`: a countersignature
+    /// that fails, or an `ek_trust` that matches none, is reported, and the Evidence is still
+    /// `Verified` if the Attester's own signature and trust checks pass.
     ///
     /// The `SignerInfo` of the Attester is checked as follows.
     ///
     /// 1. The signed `message-digest` must be the digest of `eContent`, by the `SignerInfo`'s
     ///    `digestAlgorithm`.
-    /// 2. The signer is found from the `sid`, in the included certificates.
+    /// 2. The signer is found from the `sid`, in the included certificates using the following procedure:
     ///    - An `issuerAndSerialNumber` names one certificate, by the contract of a certification
     ///      authority: the first that matches, in `certificates` order, is the signer's.
-    ///    - A `subjectKeyIdentifier` matches the Subject Key Identifier of up to 8 certificates.
-    ///      `signing-certificate-v2` selects one, and otherwise the first that passes steps 4 and 5
-    ///      is the signer's.
+    ///    - A `subjectKeyIdentifier` matches the Subject Key Identifier contained in a certificate.
+    ///      If it matches multiple provided certificates, then `signing-certificate-v2` selects one,
+    ///      and otherwise the first that passes steps 4 and 5 is used.
     ///
     ///    If no included certificate matches, a `subjectKeyIdentifier` is looked up with
     ///    `resolver`. If that knows nothing, or the `sid` is an `issuerAndSerialNumber`, the `sid`
     ///    is matched against `trust.ak_certificates` in the same way. Last, a
     ///    `subjectKeyIdentifier` may be derived from one of `trust.ak_keys`, by the methods of
-    ///    [`PinnedKeyResolver`]: the signer is then uncertified.
-    /// 3. `signing-certificate-v2`, if present, must identify the signer's certificate.
-    /// 4. The signature over the signed attributes must verify.
-    /// 5. A key or certificate from `resolver` is trusted as it is, and so is a key of
+    ///    [`PinnedKeyResolver`]: the signer is then considered to be uncertified.
+    /// 3. `signing-certificate-v2`, if present, must match the signer's certificate.
+    /// 4. The signature over the signed attributes must verify with the resolved signer AK.
+    /// 5. A trust chain is built for the AK to a provided trust anchor.
+    ///    A key or certificate from `resolver` is trusted as it is, and so is a key of
     ///    `trust.ak_keys`. A certificate for a key in `ak_keys` must still be acceptable as an AK
-    ///    certificate, but needs no path. Any other certificate must be acceptable as an AK
-    ///    certificate and chain to one of `trust`'s trust anchors, through the included
+    ///    certificate, but is considered to be a trust anchor. Any other certificate must be acceptable
+    ///    as an AK certificate and chain to one of `trust`'s trust anchors, through the included
     ///    certificates.
     ///
     ///    For that, a certificate of `trust.ak_certificates` with the signer's public key takes the
@@ -191,6 +208,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         ek_trust: Option<&EkTrust<'_>>,
         time: u64,
     ) -> Result<PkixEvidence<'reg, Verified>, VerificationFailed<'reg, S>> {
+        // The heavy lifting is done by self.signature_report()
         let (signature, details) = self.signature_report(trust, resolver, time);
         let report = VerificationReport {
             verification_time: time,
@@ -325,16 +343,16 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             .as_ref()
             .ok_or_else(|| Outcome::malformed("The signed attributes are absent"))?
             .to_vec();
-        profile::single_attribute(&attributes, &oids::ID_CONTENT_TYPE)
+        cms_profile::single_attribute(&attributes, &oids::ID_CONTENT_TYPE)
             .map_err(|error| Outcome::malformed(format!("content-type attribute: {error}")))?;
-        let message_digest = profile::single_attribute(&attributes, &oids::ID_MESSAGE_DIGEST)
+        let message_digest = cms_profile::single_attribute(&attributes, &oids::ID_MESSAGE_DIGEST)
             .map_err(|error| Outcome::malformed(format!("message-digest attribute: {error}")))?;
         let message_digest = decode_der_exact::<OctetString>(message_digest.as_bytes())
             .map_err(|_| Outcome::malformed("The message-digest attribute is not an OCTET STRING"))?;
 
         let algorithm = supported_digest(&signer_info.digest_algorithm.algorithm.to_string())?;
         check_signature_digest(signer_info, algorithm)?;
-        if !ct::ct_eq_bytes(&digest(algorithm, self.payload_der()), &message_digest) {
+        if !ct_eq_bytes(&digest(algorithm, self.payload_der()), &message_digest) {
             return Err(Outcome::failed(
                 SignatureStatus::InvalidSignature,
                 "The message-digest attribute does not match the content",
@@ -360,7 +378,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         let is_pinned = trust
             .ak_keys
             .iter()
-            .fold(false, |found, pinned| found | ct::ct_eq_bytes(&pinned.spki_der, key.spki_der()));
+            .fold(false, |found, pinned| found | ct_eq_bytes(&pinned.spki_der, key.spki_der()));
         if is_pinned {
             check_ak_certificate(certificate)?;
             return Ok(Outcome {
@@ -371,7 +389,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             });
         }
 
-        let certificate = match provided_certificate(trust.ak_certificates, key.spki_der()) {
+        let certificate = match find_certificate_by_spki(trust.ak_certificates, key.spki_der()) {
             Some(provided) if !is_bound => provided,
             _ => certificate,
         };
@@ -424,29 +442,25 @@ pub(super) fn matching_certificates<'c>(
         .iter()
         .filter(|certificate| match sid {
             asn1::SignerIdentifier::IssuerAndSerialNumber(sid) => {
-                profile::has_issuer_and_serial_number(certificate, sid).unwrap_or(false)
+                cms_profile::has_issuer_and_serial_number(certificate, sid).unwrap_or(false)
             }
             // A certificate with no readable Subject Key Identifier matches no `sid`.
             asn1::SignerIdentifier::SubjectKeyIdentifier(key_id) => certificate
                 .subject_key_identifier()
                 .ok()
                 .flatten()
-                .is_some_and(|identifier| ct::ct_eq_bytes(identifier.0.as_bytes(), key_id)),
+                .is_some_and(|identifier| ct_eq_bytes(identifier.0.as_bytes(), key_id)),
         })
         .collect()
 }
 
-/// The first of the caller's AK certificates whose public key is `spki_der`. Every certificate is
-/// compared, rather than stopping at the first match.
-fn provided_certificate<'c>(certificates: &'c [CryptoCertificate], spki_der: &[u8]) -> Option<&'c CryptoCertificate> {
-    let mut provided = None;
-    for certificate in certificates {
-        // A certificate whose public key cannot be encoded is no certificate for this key.
-        if certificate.subject_public_key_info_der().is_ok_and(|other| ct::ct_eq_bytes(&other, spki_der)) {
-            provided.get_or_insert(certificate);
-        }
-    }
-    provided
+/// The first of the caller's AK certificates whose public key is `spki_der`.
+fn find_certificate_by_spki<'c>(certificates: &'c [CryptoCertificate], spki_der: &[u8]) -> Option<&'c CryptoCertificate> {
+    // A certificate whose public key cannot be encoded is no certificate for this key.
+    certificates
+        .iter()
+        .find(|certificate| certificate.subject_public_key_info_der()
+            .is_ok_and(|other| ct_eq_bytes(&other, spki_der)))
 }
 
 /// Checks that `certificate` is acceptable as an AK certificate, and returns its subject DN for the
@@ -568,14 +582,11 @@ pub(super) fn identified_certificate<'c>(
         return Err(Outcome::malformed("signing-certificate-v2 identifies no certificate"));
     };
     let algorithm = supported_digest(&first.hash_algorithm.algorithm.to_string())?;
-    // Every certificate is compared, rather than stopping at the first match.
-    let mut identified = None;
-    for certificate in certificates {
-        if ct::ct_eq_bytes(&digest(algorithm, certificate.der()), &first.cert_hash) {
-            identified.get_or_insert(*certificate);
-        }
-    }
-    identified.ok_or_else(|| Outcome::malformed("signing-certificate-v2 does not match the signer's certificate"))
+    certificates
+        .iter()
+        .find(|certificate| ct_eq_bytes(&digest(algorithm, certificate.der()), &first.cert_hash))
+        .copied()
+        .ok_or_else(|| Outcome::malformed("signing-certificate-v2 does not match the signer's certificate"))
 }
 
 /// The digest algorithm with this OID. The parameters are not consulted: the OID alone identifies

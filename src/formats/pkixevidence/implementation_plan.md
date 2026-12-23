@@ -348,7 +348,7 @@ Confirmed 2026-11-27 unless dated. The numbers are cited elsewhere.
 3. **CMS ASN.1 is hand-written and light:** `rasn` derives only, no third-party CMS crate at run time. It models the
    profile, not RFC 5652. Out-of-profile positions are opaque `ANY` slots that are never decoded.
    `pkix_key_attest_2026_self_contained.asn` is the reference; `asn1.rs` is transcribed from it, so update the `.asn`
-   file first. Profile rules that the types don't express are in `profile.rs`, each quoting the draft.
+   file first. Profile rules that the types don't express are in `cms_profile.rs`, each quoting the draft.
 4. **Provisional content-type OID:** `1.3.6.1.4.1.32473.100.9998` (the EKU placeholder is `…100.9999`).
 5. **Acceptance:** the Evidence passes only if its one `SignerInfo` is `Ok`. Looser policy is applied through the trust
    inputs, never by reading claims of Evidence that failed.
@@ -375,7 +375,7 @@ Confirmed 2026-11-27 unless dated. The numbers are cited elsewhere.
 11. **Sample generators are Phase 8;** the corpus test is deferred (§5.2).
 12. **`src/codecs/`** is the only place that calls encoding backends (DER, PEM, hex, Base64, CMS helpers). Its decoders
     are strict.
-13. **Byte-exact matches use `bouncycastle_utils::ct::ct_eq_bytes`,** comparing against every candidate.
+13. **Byte-exact matches use `crate::crypto::ct_eq_bytes`,** comparing against every candidate.
 14. **Claims of received Evidence are reachable only through verification** (2026-12-17), by the state type parameter of
     `PkixEvidence` (§0.4), enforced by a `compile_fail` doctest. `pkixevidence` keeps its own API.
 
@@ -484,7 +484,7 @@ src/formats/pkixevidence/
   mod.rs              module docs, the `pub mod` declarations, AK certificate checks
   errors.rs  oids.rs  known_claims.rs  known_elements.rs  json.rs
   asn1.rs             payload and light CMS model (from the .asn file)
-  profile.rs          rules that hold in every mode
+  cms_profile.rs      rules that hold in every mode
   signed_attrs.rs     signed attributes and the bytes that are signed
   pkix_evidence.rs    builder and PkixEvidence; decoding, signing, the lenient module
   verify.rs           verify(), states and reports
@@ -549,7 +549,7 @@ Each phase ends with the checks of §0.3 and is a separate commit, its message n
 
 - **0, clone and scaffold:** the module, one signer, CMS OIDs, `codecs` with PEM, the CLI as its own crate in `cli/`
   (package `attesttool`), and `ParsingMode` with `allow_lenient_parsing`.
-- **1, ASN.1 model and profile validation:** `asn1.rs`, `profile.rs`, decoding in all modes.
+- **1, ASN.1 model and profile validation:** `asn1.rs`, `cms_profile.rs`, decoding in all modes.
 - **2, signing:** signed attributes, `sign()`, external signatures, `Attester::pkix_cms_builder()`, test PKI.
 - **3, verification:** `PinnedKeyResolver`, `verify()`, the verification state (decision 14).
 - **4, countersignatures:** `countersign()`, `EkTrust` and the countersignature report. EK trust is separate from AK

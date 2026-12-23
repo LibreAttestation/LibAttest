@@ -20,10 +20,10 @@
 //!
 //! The CMS types below are the profile's *model*, not RFC 5652: only what the profile allows is
 //! defined, and every position where RFC 5652 permits more is an opaque [`Any`] slot, classified by
-//! tag, OID or presence by `profile.rs` (see decision 3 of the implementation plan).
+//! tag, OID or presence by `cms_profile.rs` (see decision 3 of the implementation plan).
 
 use std::collections::HashSet;
-use bouncycastle_utils::ct;
+use crate::crypto::ct_eq_bytes;
 use rasn::prelude::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, SequenceOf, SetOf, Utf8String};
 use rasn::{AsnType, Decode, Decoder, Encode, Encoder};
 use rasn_pkix::{AlgorithmIdentifier, SubjectPublicKeyInfo};
@@ -40,7 +40,7 @@ use crate::formats::pkixevidence::oids::{valid_oid_arcs, ID_EVIDENCE_CLAIM_KEY_I
 /// Whether `list` holds `value`, compared against every entry rather than stopping at the first
 /// match.
 fn contains_bytes(list: &[Vec<u8>], value: &[u8]) -> bool {
-    list.iter().fold(false, |found, entry| found | ct::ct_eq_bytes(entry, value))
+    list.iter().fold(false, |found, entry| found | ct_eq_bytes(entry, value))
 }
 
 /// Adds `value` to `list` unless it is already there; false if it was.
@@ -453,7 +453,7 @@ pub(crate) fn validate_claim_der(value_type: &ClaimValueType, value: &Any) -> bo
         ClaimValueType::Oid => is_canonical_der::<ObjectIdentifier>(der),
         ClaimValueType::KeyPurposes => is_canonical_der::<asn1::KeyPurposes>(der),
         ClaimValueType::SubjectPublicKeyInfo => is_canonical_der::<SubjectPublicKeyInfo>(der),
-        ClaimValueType::Null => ct::ct_eq_bytes(der, &[0x05, 0x00]),
+        ClaimValueType::Null => ct_eq_bytes(der, &[0x05, 0x00]),
     }
 }
 

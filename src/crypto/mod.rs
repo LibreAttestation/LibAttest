@@ -3,31 +3,46 @@
 //! This module is the *only* place in the crate that touches a cryptographic or X.509 backend
 //! (currently Bouncy Castle for ML-DSA and randomness, and RustCrypto's `x509-cert` for
 //! certificates and CSRs). Everything outside of it works with the backend-independent types and
-//! traits defined here ([`Signer`], [`SigningKey`], [`Certificate`], [`ExtensionRequests`]) and with
-//! complete DER encodings. Replacing a backend therefore requires no changes outside `src/crypto`.
+//! traits defined here ([`Signer`], [`SigningKey`], [`Certificate`], [`ExtensionRequests`]) and
+//! with complete DER encodings. Replacing a backend therefore requires no changes outside
+//! `src/crypto`.
 //!
 //! The crypto layer knows nothing about PKIX Evidence or any other attestation format. Formats
 //! declare the extensions they need as plain data ([`ExtensionRequests`]) and consume the DER
 //! produced here.
 
-pub(crate) mod der_util;
+pub mod ak;
+mod ecdsa;
+pub mod key_resolver;
 mod mldsa;
 pub mod path;
-mod rustcrypto;
-mod verify;
+mod rsa;
+mod verify_signature;
 pub mod x509;
-pub use verify::PublicKey;
+pub use verify_signature::PublicKey;
+
+/// Whether `a` and `b` are the same bytes, compared in constant time for equal lengths. Use it, and
+/// not `==`, for every comparison of byte strings (see `STYLE_AND_QUALITY.md`). It is the one place
+/// that names the backend's implementation.
+pub(crate) fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    bouncycastle_utils::ct::ct_eq_bytes(a, b)
+}
+
+pub(crate) use verify_signature::{digest, signature_hash_algorithm, signing_alg_from_spki_der, DigestAlgorithm};
 
 use std::fmt;
 
 use x509::Certificate;
 
-/// A supported signature algorithm. ML-DSA is used in its randomized pure form with an empty context.
+/// A supported signature algorithm. ML-DSA is used in its randomized pure form with an empty
+/// context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SigningAlg {
     MlDsa44,
     MlDsa65,
     MlDsa87,
+    /// RSA-PSS with a modulus of this many bits. Signing hashes with SHA-256 for 2048 bits, SHA-384
+    /// for 3072 and SHA-512 for 4096; verification accepts any of the three for any size.
     RsaPss(u16),
     Ecdsa(u16),
 }
@@ -67,8 +82,8 @@ impl SigningAlg {
     }
 }
 
-/// Display names of the signature algorithms this library can sign and verify with, keyed by the
-/// dotted OID that appears in a signature's `AlgorithmIdentifier`.
+/// Display names of the signature algorithms this library can verify, keyed by the dotted OID that
+/// appears in a signature's `AlgorithmIdentifier`.
 ///
 /// The OID names the signature scheme, not the key, so the names describe the scheme: P-224 and
 /// P-256 keys both sign under ecdsa-with-SHA256, and RSASSA-PSS carries its hash in its parameters.
@@ -212,7 +227,8 @@ impl std::error::Error for CryptoError {}
 
 enum KeyBackend {
     MlDsa(mldsa::Key),
-    RustCrypto(rustcrypto::Key),
+    Rsa(rsa::Key),
+    Ecdsa(ecdsa::Key),
 }
 
 /// An opaque private signing key. Concrete backend key types never leave `src/crypto`.
@@ -228,9 +244,8 @@ impl SigningKey {
             SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
                 KeyBackend::MlDsa(mldsa::Key::generate(algorithm)?)
             }
-            SigningAlg::RsaPss(_) | SigningAlg::Ecdsa(_) => {
-                KeyBackend::RustCrypto(rustcrypto::Key::generate(algorithm)?)
-            }
+            SigningAlg::RsaPss(_) => KeyBackend::Rsa(rsa::Key::generate(algorithm)?),
+            SigningAlg::Ecdsa(_) => KeyBackend::Ecdsa(ecdsa::Key::generate(algorithm)?),
         };
         Ok(Self(backend))
     }
@@ -244,9 +259,8 @@ impl SigningKey {
             SigningAlg::MlDsa44 | SigningAlg::MlDsa65 | SigningAlg::MlDsa87 => {
                 KeyBackend::MlDsa(mldsa::Key::import(algorithm, key)?)
             }
-            SigningAlg::RsaPss(_) | SigningAlg::Ecdsa(_) => {
-                KeyBackend::RustCrypto(rustcrypto::Key::import(algorithm, key)?)
-            }
+            SigningAlg::RsaPss(_) => KeyBackend::Rsa(rsa::Key::import(algorithm, key)?),
+            SigningAlg::Ecdsa(_) => KeyBackend::Ecdsa(ecdsa::Key::import(algorithm, key)?),
         };
         Ok(Self(backend))
     }
@@ -260,7 +274,8 @@ impl SigningKey {
     pub fn export_private_key(&self) -> Result<Vec<u8>, CryptoError> {
         match &self.0 {
             KeyBackend::MlDsa(key) => key.export_private_key(),
-            KeyBackend::RustCrypto(key) => key.export_private_key(),
+            KeyBackend::Rsa(key) => key.export_private_key(),
+            KeyBackend::Ecdsa(key) => key.export_private_key(),
         }
     }
 }
@@ -269,28 +284,32 @@ impl Signer for SigningKey {
     fn algorithm(&self) -> SigningAlg {
         match &self.0 {
             KeyBackend::MlDsa(key) => key.algorithm(),
-            KeyBackend::RustCrypto(key) => key.algorithm(),
+            KeyBackend::Rsa(key) => key.algorithm(),
+            KeyBackend::Ecdsa(key) => key.algorithm(),
         }
     }
 
     fn algorithm_identifier_der(&self) -> Vec<u8> {
         match &self.0 {
             KeyBackend::MlDsa(key) => key.algorithm_identifier_der(),
-            KeyBackend::RustCrypto(key) => key.algorithm_identifier_der(),
+            KeyBackend::Rsa(key) => key.algorithm_identifier_der(),
+            KeyBackend::Ecdsa(key) => key.algorithm_identifier_der(),
         }
     }
 
     fn subject_public_key_info_der(&self) -> Result<Vec<u8>, CryptoError> {
         match &self.0 {
             KeyBackend::MlDsa(key) => key.subject_public_key_info_der(),
-            KeyBackend::RustCrypto(key) => key.subject_public_key_info_der(),
+            KeyBackend::Rsa(key) => key.subject_public_key_info_der(),
+            KeyBackend::Ecdsa(key) => key.subject_public_key_info_der(),
         }
     }
 
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CryptoError> {
         match &self.0 {
             KeyBackend::MlDsa(key) => key.sign(message),
-            KeyBackend::RustCrypto(key) => key.sign(message),
+            KeyBackend::Rsa(key) => key.sign(message),
+            KeyBackend::Ecdsa(key) => key.sign(message),
         }
     }
 }
@@ -316,7 +335,8 @@ pub enum KeyUsageBit {
     KeyCertSign,
 }
 
-/// Backend-independent description of the extensions a format requires of a CSR or issued certificate.
+/// Backend-independent description of the extensions a format requires of a CSR or issued
+/// certificate.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExtensionRequests {
     pub key_usage: Vec<KeyUsageBit>,

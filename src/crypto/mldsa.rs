@@ -2,13 +2,42 @@
 
 use super::{CryptoError, Signer, SigningAlg};
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-use bouncycastle_core::signature_key::{SigningKey, VerifyingKey};
-use bouncycastle_core::traits::{SignaturePrivateKey, SignaturePublicKey};
+#[cfg(feature = "low_memory")]
+use bouncycastle_core::key_material::KeyMaterialTrait;
+use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
+// Aliased: this module has a `PublicKey` of its own.
+#[cfg(not(feature = "low_memory"))]
+use bouncycastle_core::traits::PrivateKey as BcPrivateKey;
+use bouncycastle_core::traits::PublicKey as BcPublicKey;
 use bouncycastle_rng::DefaultRNG;
-use bouncycastle_mldsa::{
-    MLDSA_SEED_LEN, MLDSA44, MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65,
-    MLDSA65_PK_LEN, MLDSA65_SK_LEN, MLDSA65PrivateKey, MLDSA65PublicKey, MLDSA87, MLDSA87_PK_LEN, MLDSA87_SK_LEN,
-    MLDSA87PrivateKey, MLDSA87PublicKey, MLDSAPrivateKeyTrait, MLDSATrait,
+use crate::crypto::ct_eq_bytes;
+// The feature `low_memory` swaps in the implementation that needs about a quarter to a ninth of the
+// stack, at a cost in signing speed. Both modules export the same names.
+#[cfg(not(feature = "low_memory"))]
+use bouncycastle_pqc::mldsa as bc_mldsa;
+#[cfg(feature = "low_memory")]
+use bouncycastle_pqc::mldsa_lowmemory as bc_mldsa;
+// The low-memory private key is a seed that it expands as needed, and is named for that.
+#[cfg(not(feature = "low_memory"))]
+use bc_mldsa::{MLDSA44PrivateKey, MLDSA65PrivateKey, MLDSA87PrivateKey};
+#[cfg(feature = "low_memory")]
+use bc_mldsa::{
+    MLDSA44SeedPrivateKey as MLDSA44PrivateKey, MLDSA65SeedPrivateKey as MLDSA65PrivateKey,
+    MLDSA87SeedPrivateKey as MLDSA87PrivateKey,
+};
+// The length of the FIPS 204 skEncode() private key, which is the one that the default
+// implementation calls its `SK_LEN`.
+#[cfg(not(feature = "low_memory"))]
+use bc_mldsa::{
+    MLDSA44_SK_LEN as MLDSA44_FULL_SK_LEN, MLDSA65_SK_LEN as MLDSA65_FULL_SK_LEN,
+    MLDSA87_SK_LEN as MLDSA87_FULL_SK_LEN,
+};
+#[cfg(feature = "low_memory")]
+use bc_mldsa::{MLDSA44_FULL_SK_LEN, MLDSA65_FULL_SK_LEN, MLDSA87_FULL_SK_LEN};
+use bc_mldsa::{
+    MLDSA_SEED_LEN, MLDSA44, MLDSA44_PK_LEN, MLDSA44PublicKey, MLDSA65,
+    MLDSA65_PK_LEN, MLDSA65PublicKey, MLDSA87, MLDSA87_PK_LEN,
+    MLDSA87PublicKey, MLDSAPrivateKeyTrait, MLDSATrait,
 };
 use der::asn1::{BitString, ObjectIdentifier};
 use der::{Decode, Encode};
@@ -32,7 +61,7 @@ pub(super) struct PublicKey(PublicInner);
 impl PublicKey {
     pub(super) fn from_bytes(algorithm: SigningAlg, bytes: &[u8]) -> Result<Self, CryptoError> {
         let invalid =
-            |error: bouncycastle_core::errors::SignatureError| CryptoError::InvalidPublicKey(format!("{error:?}"));
+            |error: bouncycastle_core::errors::KeyDecodingError| CryptoError::InvalidPublicKey(format!("{error:?}"));
         let inner = match algorithm {
             SigningAlg::MlDsa44 => {
                 if bytes.len() != MLDSA44_PK_LEN {
@@ -68,9 +97,9 @@ impl PublicKey {
 
     pub(super) fn verify(&self, message: &[u8], signature: &[u8]) -> Result<(), CryptoError> {
         let verified = match &self.0 {
-            PublicInner::MlDsa44(key) => key.verify(message, Some(&[]), signature),
-            PublicInner::MlDsa65(key) => key.verify(message, Some(&[]), signature),
-            PublicInner::MlDsa87(key) => key.verify(message, Some(&[]), signature),
+            PublicInner::MlDsa44(key) => key.verify(message, &[], signature),
+            PublicInner::MlDsa65(key) => key.verify(message, &[], signature),
+            PublicInner::MlDsa87(key) => key.verify(message, &[], signature),
         };
         verified.map_err(|_| CryptoError::InvalidSignature)
     }
@@ -102,10 +131,24 @@ impl Key {
             SigningAlg::MlDsa87 => Inner::MlDsa87(MLDSA87::keygen(&mut DefaultRNG::default()).map_err(|e| key_error(algorithm, e))?.1),
             _ => return Err(CryptoError::UnsupportedAlgorithmProfile(algorithm)),
         };
-        Ok(Self {
-            inner,
-            encoding: PrivateEncoding::Expanded,
-        })
+        // The default implementation exports a generated key in the expanded form. The low-memory
+        // one cannot read that form back, so a generated key is exported as its seed.
+        #[cfg(not(feature = "low_memory"))]
+        let encoding = PrivateEncoding::Expanded;
+        #[cfg(feature = "low_memory")]
+        let encoding = PrivateEncoding::Seed(Self::seed_of(&inner)?);
+        Ok(Self { inner, encoding })
+    }
+
+    /// The seed that a low-memory key was made from.
+    #[cfg(feature = "low_memory")]
+    fn seed_of(inner: &Inner) -> Result<[u8; MLDSA_SEED_LEN], CryptoError> {
+        let seed = match inner {
+            Inner::MlDsa44(key) => key.seed().map(|seed| seed.ref_to_bytes().to_vec()),
+            Inner::MlDsa65(key) => key.seed().map(|seed| seed.ref_to_bytes().to_vec()),
+            Inner::MlDsa87(key) => key.seed().map(|seed| seed.ref_to_bytes().to_vec()),
+        };
+        seed.and_then(|seed| seed.try_into().ok()).ok_or(CryptoError::InvalidPrivateKey)
     }
 
     /// Import a raw seed or an RFC 9881 PKCS#8 private key for the selected ML-DSA set.
@@ -126,15 +169,18 @@ impl Key {
         }
 
         let (expanded, encoding) = Self::decode_private_encoding(algorithm, info.private_key)?;
-        let inner = Self::from_expanded(algorithm, &expanded)?;
-        if let PrivateEncoding::Both(seed) = encoding {
-            let generated = Self::from_seed(algorithm, &seed)?;
-            if Self::expanded_bytes(&generated) != expanded {
+        // A key with a seed is built from it, and its expanded form, if given, is checked against it.
+        let inner = match &encoding {
+            PrivateEncoding::Seed(seed) | PrivateEncoding::Both(seed) => Self::from_seed(algorithm, seed)?,
+            PrivateEncoding::Expanded => Self::from_expanded(algorithm, &expanded)?,
+        };
+        if let PrivateEncoding::Both(_) = encoding {
+            if !ct_eq_bytes(&Self::expanded_bytes(&inner), &expanded) {
                 return Err(CryptoError::InvalidPrivateKey);
             }
         }
         if let Some(public_key) = info.public_key {
-            if Self::public_key_bytes(&inner) != public_key {
+            if !ct_eq_bytes(&Self::public_key_bytes(&inner), public_key) {
                 return Err(CryptoError::InvalidPrivateKey);
             }
         }
@@ -176,11 +222,20 @@ impl Key {
         }
     }
 
+    /// The FIPS 204 skEncode() private key.
     fn expanded_bytes(inner: &Inner) -> Vec<u8> {
+        #[cfg(not(feature = "low_memory"))]
         match inner {
-            Inner::MlDsa44(key) => SignaturePrivateKey::<MLDSA44_SK_LEN>::encode(key).to_vec(),
-            Inner::MlDsa65(key) => SignaturePrivateKey::<MLDSA65_SK_LEN>::encode(key).to_vec(),
-            Inner::MlDsa87(key) => SignaturePrivateKey::<MLDSA87_SK_LEN>::encode(key).to_vec(),
+            Inner::MlDsa44(key) => BcPrivateKey::<MLDSA44_FULL_SK_LEN>::encode(key).to_vec(),
+            Inner::MlDsa65(key) => BcPrivateKey::<MLDSA65_FULL_SK_LEN>::encode(key).to_vec(),
+            Inner::MlDsa87(key) => BcPrivateKey::<MLDSA87_FULL_SK_LEN>::encode(key).to_vec(),
+        }
+        // The private key is a seed, whose `encode()` is the seed: the full encoding is derived.
+        #[cfg(feature = "low_memory")]
+        match inner {
+            Inner::MlDsa44(key) => key.encode_full_sk::<MLDSA44_FULL_SK_LEN>().to_vec(),
+            Inner::MlDsa65(key) => key.encode_full_sk::<MLDSA65_FULL_SK_LEN>().to_vec(),
+            Inner::MlDsa87(key) => key.encode_full_sk::<MLDSA87_FULL_SK_LEN>().to_vec(),
         }
     }
 
@@ -196,12 +251,13 @@ impl Key {
         }
     }
 
+    #[cfg(not(feature = "low_memory"))]
     fn from_expanded(algorithm: SigningAlg, bytes: &[u8]) -> Result<Inner, CryptoError> {
         let invalid = |_| CryptoError::InvalidPrivateKey;
         let expected = match algorithm {
-            SigningAlg::MlDsa44 => MLDSA44_SK_LEN,
-            SigningAlg::MlDsa65 => MLDSA65_SK_LEN,
-            SigningAlg::MlDsa87 => MLDSA87_SK_LEN,
+            SigningAlg::MlDsa44 => MLDSA44_FULL_SK_LEN,
+            SigningAlg::MlDsa65 => MLDSA65_FULL_SK_LEN,
+            SigningAlg::MlDsa87 => MLDSA87_FULL_SK_LEN,
             _ => return Err(CryptoError::UnsupportedAlgorithmProfile(algorithm)),
         };
         if bytes.len() != expected {
@@ -212,16 +268,23 @@ impl Key {
         }
         match algorithm {
             SigningAlg::MlDsa44 => Ok(Inner::MlDsa44(
-                <MLDSA44PrivateKey as SignaturePrivateKey<MLDSA44_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
+                <MLDSA44PrivateKey as BcPrivateKey<MLDSA44_FULL_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
             )),
             SigningAlg::MlDsa65 => Ok(Inner::MlDsa65(
-                <MLDSA65PrivateKey as SignaturePrivateKey<MLDSA65_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
+                <MLDSA65PrivateKey as BcPrivateKey<MLDSA65_FULL_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
             )),
             SigningAlg::MlDsa87 => Ok(Inner::MlDsa87(
-                <MLDSA87PrivateKey as SignaturePrivateKey<MLDSA87_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
+                <MLDSA87PrivateKey as BcPrivateKey<MLDSA87_FULL_SK_LEN>>::from_bytes(bytes).map_err(invalid)?,
             )),
             _ => unreachable!(),
         }
+    }
+
+    /// The low-memory private key is a seed, and the FIPS 204 skEncode() encoding does not hold
+    /// one, so a key cannot be rebuilt from it.
+    #[cfg(feature = "low_memory")]
+    fn from_expanded(_algorithm: SigningAlg, _bytes: &[u8]) -> Result<Inner, CryptoError> {
+        Err(CryptoError::InvalidPrivateKey)
     }
 
     fn decode_private_encoding(algorithm: SigningAlg, bytes: &[u8]) -> Result<(Vec<u8>, PrivateEncoding), CryptoError> {
@@ -282,13 +345,13 @@ impl Signer for Key {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let failure = |e: &dyn std::fmt::Debug| CryptoError::Signing(format!("{}: {e:?}", self.algorithm()));
         match &self.inner {
-            Inner::MlDsa44(key) => key.sign(&mut DefaultRNG::default(), message, Some(&[]))
+            Inner::MlDsa44(key) => key.sign(message, &[], &mut DefaultRNG::default())
                 .map(|s| s.to_vec())
                 .map_err(|e| failure(&e)),
-            Inner::MlDsa65(key) => key.sign(&mut DefaultRNG::default(), message, Some(&[]))
+            Inner::MlDsa65(key) => key.sign(message, &[], &mut DefaultRNG::default())
                 .map(|s| s.to_vec())
                 .map_err(|e| failure(&e)),
-            Inner::MlDsa87(key) => key.sign(&mut DefaultRNG::default(), message, Some(&[]))
+            Inner::MlDsa87(key) => key.sign(message, &[], &mut DefaultRNG::default())
                 .map(|s| s.to_vec())
                 .map_err(|e| failure(&e)),
         }

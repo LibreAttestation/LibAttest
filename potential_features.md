@@ -78,9 +78,9 @@ The TPM 2.0 spec contains a bunch of attestation-related stuff.
 * Figure out how to talk to the TPM from Rust and call those APIs.
 * Figure out how to pack those into a format, presumably CMW, in conjuction with whatever encoding specs Monty publishes through TCG.
 
-### Presenter TPM PkixAttestation
+### Presenter TPM PkixEvidence
 
-Create a PkixAttestation describing a key held in a local TPM. I'm on the fence about whether this would be a Presenter or Attester module.
+Create a PkixEvidence describing a key held in a local TPM. I'm on the fence about whether this would be a Presenter or Attester module.
 The tricky part will be where to get the Attestation Key from since the TPM's own AK won't sign externally-created data.
 
 ### Presenter Android / iOS

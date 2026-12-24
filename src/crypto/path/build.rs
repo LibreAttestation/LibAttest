@@ -1,6 +1,7 @@
-use std::collections::HashSet;
+use crate::crypto::ct_eq_bytes;
 
 use super::{Certificate, CryptoError, PathError};
+use crate::crypto::x509::contains_certificate;
 
 const MAX_CANDIDATE_PATHS: usize = 1024;
 
@@ -12,7 +13,7 @@ pub(super) fn build_paths(
 ) -> Result<Vec<Vec<Certificate>>, PathError> {
     let mut paths = Vec::new();
     let mut path = vec![leaf.clone()];
-    let mut visited = HashSet::from([leaf.der().to_vec()]);
+    let mut visited = vec![leaf.der().to_vec()];
     let mut exceeded_depth = false;
     collect_paths(
         leaf,
@@ -39,11 +40,11 @@ fn collect_paths(
     trust_anchors: &[Certificate],
     max_depth: usize,
     path: &mut Vec<Certificate>,
-    visited: &mut HashSet<Vec<u8>>,
+    visited: &mut Vec<Vec<u8>>,
     paths: &mut Vec<Vec<Certificate>>,
     exceeded_depth: &mut bool,
 ) -> Result<(), PathError> {
-    if trust_anchors.iter().any(|anchor| anchor.der() == current.der()) {
+    if contains_certificate(trust_anchors.iter(), current) {
         paths.push(path.clone());
         return Ok(());
     }
@@ -58,7 +59,7 @@ fn collect_paths(
         .map(|cert| (cert, false))
         .chain(trust_anchors.iter().map(|cert| (cert, true)))
     {
-        if visited.contains(certificate.der()) {
+        if is_visited(visited, certificate) {
             continue;
         }
         if let Some(preference) = candidate_preference(current, certificate)? {
@@ -71,7 +72,7 @@ fn collect_paths(
         if paths.len() >= MAX_CANDIDATE_PATHS {
             return Err(PathError::TooManyPaths);
         }
-        visited.insert(issuer.der().to_vec());
+        visited.push(issuer.der().to_vec());
         path.push(issuer.clone());
         if is_anchor {
             paths.push(path.clone());
@@ -88,9 +89,14 @@ fn collect_paths(
             )?;
         }
         path.pop();
-        visited.remove(issuer.der());
+        visited.retain(|der| !ct_eq_bytes(der, issuer.der()));
     }
     Ok(())
+}
+
+/// Whether `certificate` is already on the path being built.
+fn is_visited(visited: &[Vec<u8>], certificate: &Certificate) -> bool {
+    visited.iter().any(|der| ct_eq_bytes(der, certificate.der()))
 }
 
 fn candidate_preference(child: &Certificate, parent: &Certificate) -> Result<Option<u8>, PathError> {
@@ -126,7 +132,7 @@ fn candidate_preference(child: &Certificate, parent: &Certificate) -> Result<Opt
     let mut preference = 0;
     if let Some(key_identifier) = &authority_key_identifier.key_identifier {
         if let Some(subject_key_identifier) = parent.subject_key_identifier().map_err(invalid_certificate)? {
-            if key_identifier != &subject_key_identifier.0 {
+            if !ct_eq_bytes(key_identifier.as_bytes(), subject_key_identifier.0.as_bytes()) {
                 return Ok(None);
             }
             preference += 1;

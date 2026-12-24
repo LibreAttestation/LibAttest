@@ -21,6 +21,10 @@ use super::*;
 use crate::crypto::x509::{create_test_ca_certificate, issue_test_certificate, test_extension};
 use crate::crypto::{Signer, SigningAlg, SigningKey};
 
+/// Lifetime of the test certificates: long enough for any test run. They start 5 minutes in the
+/// past.
+const CERT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 struct TestChain {
     root: Certificate,
     intermediate: Certificate,
@@ -45,7 +49,7 @@ fn options(time: u64) -> PathValidationOptions {
 
 fn build_chain(intermediate_path_len: Option<u8>, intermediate_extensions: Vec<Extension>) -> TestChain {
     let root_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let root = create_test_ca_certificate(&root_key, "CN=Path Root").unwrap();
+    let root = create_test_ca_certificate(&root_key, "CN=Path Root", CERT_LIFETIME).unwrap();
     let intermediate_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
     let intermediate = issue_test_certificate(
         &root,
@@ -55,7 +59,6 @@ fn build_chain(intermediate_path_len: Option<u8>, intermediate_extensions: Vec<E
         true,
         intermediate_path_len,
         intermediate_extensions,
-        20,
     )
     .unwrap();
     TestChain {
@@ -75,7 +78,6 @@ fn issue_leaf(chain: &TestChain, subject: &str, extensions: Vec<Extension>) -> C
         false,
         None,
         extensions,
-        10,
     )
     .unwrap()
 }
@@ -141,7 +143,7 @@ fn validates_a_signed_leaf_to_intermediate_to_anchor_path() {
 #[test]
 fn terminates_on_a_loop_in_the_intermediate_set() {
     let a_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let a_root = create_test_ca_certificate(&a_key, "CN=Loop A").unwrap();
+    let a_root = create_test_ca_certificate(&a_key, "CN=Loop A", CERT_LIFETIME).unwrap();
     let b_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
     let b = issue_test_certificate(
         &a_root,
@@ -151,7 +153,6 @@ fn terminates_on_a_loop_in_the_intermediate_set() {
         true,
         None,
         Vec::new(),
-        20,
     )
     .unwrap();
     let a_cross = issue_test_certificate(
@@ -162,7 +163,6 @@ fn terminates_on_a_loop_in_the_intermediate_set() {
         true,
         None,
         Vec::new(),
-        10,
     )
     .unwrap();
     let leaf_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
@@ -174,11 +174,10 @@ fn terminates_on_a_loop_in_the_intermediate_set() {
         false,
         None,
         Vec::new(),
-        5,
     )
     .unwrap();
     let unrelated_anchor_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let unrelated_anchor = create_test_ca_certificate(&unrelated_anchor_key, "CN=Unrelated").unwrap();
+    let unrelated_anchor = create_test_ca_certificate(&unrelated_anchor_key, "CN=Unrelated", CERT_LIFETIME).unwrap();
 
     assert_eq!(
         validate_path(&leaf, &[a_cross, b], &[unrelated_anchor], &options(now()),),
@@ -192,7 +191,7 @@ fn rejects_bad_signatures_expired_certificates_and_over_depth_paths() {
     let leaf = issue_leaf(&chain, "CN=Attestation Key", Vec::new());
 
     let wrong_root_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let wrong_root = create_test_ca_certificate(&wrong_root_key, "CN=Path Root").unwrap();
+    let wrong_root = create_test_ca_certificate(&wrong_root_key, "CN=Path Root", CERT_LIFETIME).unwrap();
     assert!(matches!(
         validate_path(
             &leaf,
@@ -217,7 +216,7 @@ fn rejects_bad_signatures_expired_certificates_and_over_depth_paths() {
 #[test]
 fn enforces_ca_basic_constraints_key_usage_and_path_length() {
     let root_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
-    let root = create_test_ca_certificate(&root_key, "CN=Path Root").unwrap();
+    let root = create_test_ca_certificate(&root_key, "CN=Path Root", CERT_LIFETIME).unwrap();
     let intermediate_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
     let intermediate = issue_test_certificate(
         &root,
@@ -227,7 +226,6 @@ fn enforces_ca_basic_constraints_key_usage_and_path_length() {
         true,
         Some(0),
         Vec::new(),
-        20,
     )
     .unwrap();
     let subordinate_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
@@ -239,7 +237,6 @@ fn enforces_ca_basic_constraints_key_usage_and_path_length() {
         true,
         None,
         Vec::new(),
-        10,
     )
     .unwrap();
     let leaf_key = SigningKey::generate(SigningAlg::MlDsa44).unwrap();
@@ -251,7 +248,6 @@ fn enforces_ca_basic_constraints_key_usage_and_path_length() {
         false,
         None,
         Vec::new(),
-        5,
     )
     .unwrap();
 

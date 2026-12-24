@@ -62,6 +62,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "attesttool"
+version = "0.1.0"
+dependencies = [
+ "bouncycastle-core",
+ "bouncycastle-pqc",
+ "bouncycastle-rng",
+ "chrono",
+ "clap",
+ "libattest",
+ "libattest-test-framework",
+ "rasn",
+ "serde_json",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -72,12 +87,6 @@ name = "base16ct"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c7f02d4ea65f2c1853089ffd8d2787bdbc63de2f0d29dedbcf8ccdfa0ccd4cf"
-
-[[package]]
-name = "base64"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "base64ct"
@@ -117,97 +126,69 @@ dependencies = [
 ]
 
 [[package]]
-name = "bouncycastle-base64"
-version = "0.1.3"
-dependencies = [
- "bouncycastle-core",
- "bouncycastle-utils",
-]
-
-[[package]]
 name = "bouncycastle-core"
-version = "0.1.3"
+version = "0.1.5"
 dependencies = [
  "bouncycastle-utils",
 ]
 
 [[package]]
-name = "bouncycastle-hex"
-version = "0.1.3"
-dependencies = [
- "bouncycastle-utils",
-]
-
-[[package]]
-name = "bouncycastle-hkdf"
-version = "0.1.3"
-dependencies = [
- "bouncycastle-core",
- "bouncycastle-hmac",
- "bouncycastle-utils",
-]
-
-[[package]]
-name = "bouncycastle-hmac"
-version = "0.1.3"
+name = "bouncycastle-digest"
+version = "0.1.5"
 dependencies = [
  "bouncycastle-core",
  "bouncycastle-utils",
 ]
 
 [[package]]
-name = "bouncycastle-mldsa"
-version = "0.1.3"
+name = "bouncycastle-pkix"
+version = "0.1.5"
 dependencies = [
  "bouncycastle-core",
- "bouncycastle-mldsa-common",
- "bouncycastle-rng",
- "bouncycastle-sha2",
- "bouncycastle-sha3",
- "bouncycastle-utils",
+ "bouncycastle-pkix-derive",
 ]
 
 [[package]]
-name = "bouncycastle-mldsa-common"
-version = "0.1.3"
+name = "bouncycastle-pkix-derive"
+version = "0.1.5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
+name = "bouncycastle-pqc"
+version = "0.1.5"
 dependencies = [
  "bouncycastle-core",
- "bouncycastle-sha3",
+ "bouncycastle-digest",
+ "bouncycastle-symmetric",
  "bouncycastle-utils",
 ]
 
 [[package]]
 name = "bouncycastle-rng"
-version = "0.1.3"
+version = "0.1.5"
 dependencies = [
  "bouncycastle-core",
- "bouncycastle-sha2",
+ "bouncycastle-digest",
  "bouncycastle-utils",
  "getrandom 0.4.3",
 ]
 
 [[package]]
-name = "bouncycastle-sha2"
-version = "0.1.3"
+name = "bouncycastle-symmetric"
+version = "0.1.5"
 dependencies = [
  "bouncycastle-core",
- "bouncycastle-hkdf",
- "bouncycastle-hmac",
- "bouncycastle-utils",
-]
-
-[[package]]
-name = "bouncycastle-sha3"
-version = "0.1.3"
-dependencies = [
- "bouncycastle-core",
- "bouncycastle-hmac",
+ "bouncycastle-digest",
  "bouncycastle-utils",
 ]
 
 [[package]]
 name = "bouncycastle-utils"
-version = "0.1.3"
+version = "0.1.5"
 
 [[package]]
 name = "bumpalo"
@@ -289,6 +270,18 @@ name = "clap_lex"
 version = "0.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f46ad14479a25103f283c0f10005961cf086d8dc42205bb44c46ac563475dca6"
+
+[[package]]
+name = "cms"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b77c319abfd5219629c45c34c89ba945ed3c5e49fcde9d16b6c3885f118a730"
+dependencies = [
+ "const-oid",
+ "der",
+ "spki",
+ "x509-cert",
+]
 
 [[package]]
 name = "colorchoice"
@@ -616,17 +609,16 @@ dependencies = [
 name = "libattest"
 version = "0.1.0"
 dependencies = [
- "base64",
- "bouncycastle-base64",
  "bouncycastle-core",
- "bouncycastle-hex",
- "bouncycastle-mldsa",
+ "bouncycastle-digest",
+ "bouncycastle-pkix",
+ "bouncycastle-pqc",
  "bouncycastle-rng",
  "bouncycastle-utils",
  "chrono",
- "clap",
  "der",
  "indexmap",
+ "libattest-test-framework",
  "p224",
  "p256",
  "p384",
@@ -637,6 +629,24 @@ dependencies = [
  "rasn-pkix",
  "rsa",
  "serde",
+ "serde_json",
+ "sha2",
+ "signature",
+ "spki",
+ "x509-cert",
+]
+
+[[package]]
+name = "libattest-test-framework"
+version = "0.1.0"
+dependencies = [
+ "cms",
+ "der",
+ "libattest",
+ "p256",
+ "p384",
+ "p521",
+ "rsa",
  "serde_json",
  "sha2",
  "signature",

@@ -1,7 +1,8 @@
 //! # Attester
 //!
-//! The `attester` module provides building blocks for building an Attester according to the following general architecture diagram.
-//! Specifically, it contains APIs for parsing Attestation Requests and assembling measured Claims into a standardized Evidence format.
+//! The `attester` module provides building blocks for building an Attester according to the
+//! following general architecture diagram. Specifically, it contains APIs for parsing Attestation
+//! Requests and assembling measured Claims into a standardized Evidence format.
 //! 
 //! 
 //! ~~~text
@@ -42,227 +43,77 @@
 //!                                           Attestation
 //!                                           Result
 //! ~~~
+//!
+//! [`attest_json_claims`] turns claims in JSON into Evidence of a chosen [`SupportedFormat`]. An
+//! Attester that wants more control uses the format's own builder, for PKIX Evidence
+//! [`PkixEvidenceBuilder`] (see [`crate::formats::pkixevidence`]).
 
-use std::time::{SystemTime, UNIX_EPOCH};
-use crate::formats;
-use crate::formats::EvidenceFormat;
-pub use crate::formats::{Claim, ClaimType, ClaimValue};
+use std::error::Error;
+use std::fmt::{self, Display, Formatter};
+
+use crate::crypto::ak::AkSigner;
+use crate::formats::pkixevidence::PkixEvidenceBuilder;
+use crate::formats::{FormatError, SupportedFormat};
 
 #[cfg(test)]
 mod tests;
 
-/// The EAT name of the issued-at claim, which is added automatically unless disabled.
-const IAT_CLAIM_NAME: &str = "iat";
-
-pub struct Attester {
-    /// Explicit elements and claims that came from structured PkixAttest JSON. Claims added with
-    /// [`Attester::add_claim`] are layered on top of this when the evidence is built.
-    pkix_base: Option<formats::pkixattest::PkixEvidenceBuilder<'static, 'static>>,
-    claims: Vec<Claim>,
-    add_timestamp: bool, // signing key
+/// Why [`attest_json_claims`] failed.
+#[derive(Debug, PartialEq)]
+pub enum AttesterError {
+    /// The claims could not be read.
+    Claims(FormatError),
+    /// The claims were read, but the Evidence could not be produced.
+    Evidence(FormatError),
 }
 
-impl Attester {
-    /// Creates a new empty instance.
-    pub fn new() -> Self {
-        Self {
-            pkix_base: None,
-            claims: Vec::new(),
-            add_timestamp: true,
+impl Display for AttesterError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Claims(e) => write!(f, "cannot read the claims: {e}"),
+            Self::Evidence(e) => write!(f, "cannot produce the Evidence: {e}"),
         }
     }
+}
 
-    // TODO: wrap this is a plainjson cargo feature so that the `use base64` can be compiled out when you don't need plainjson support.
+impl Error for AttesterError {}
 
-    /// Instantiate a new Attester from a blob of measurements, returning an error on bad input.
-    ///
-    /// The input is first parsed as flat plain JSON (a `claims` object). If that fails, it is parsed
-    /// as PkixAttest structured JSON with explicit `platform`, `transaction` and `key` elements.
-    /// If both fail, the error from the structured parse is returned unless the input has a
-    /// `claims` field or is not valid JSON, in which case the flat error is more relevant.
-    pub fn try_from_json(json: String) -> Result<Attester, formats::FormatError> {
-        let mut attester: Attester = Attester::new();
-        let serdejson = match formats::plainjson::PlainJsonBlob::from_json(&json) {
-            Ok(blob) => blob,
-            Err(flat_error) => {
-                return match formats::pkixattest::PkixEvidenceBuilder::from_json(&json) {
-                    Ok(evidence) => {
-                        if evidence.has_claim(&formats::pkixattest::oids::ID_EVIDENCE_CLAIM_TRANSACTION_TIMESTAMP) {
-                            attester.no_auto_timestamp();
-                        }
-                        attester.pkix_base = Some(evidence);
-                        Ok(attester)
-                    }
-                    Err(structured_error) => {
-                        let has_claims = serde_json::from_str::<serde_json::Value>(&json)
-                            .map_or(true, |v| v.get("claims").is_some());
-                        if has_claims {
-                            Err(flat_error)
-                        } else {
-                            Err(structured_error)
-                        }
-                    }
-                };
-            }
-        };
-        for (key, value) in serdejson.claims.iter() {
-            let claim_value: ClaimValue = match &value {
-                serde_json::Value::String(value) => ClaimValue::String(value.to_string()),
-                serde_json::Value::Number(value) => ClaimValue::Int(value.as_i64().unwrap()),
-                serde_json::Value::Bool(value) => ClaimValue::Bool(*value),
-                serde_json::Value::Null => ClaimValue::Null,
-                _ => {
-                    /* skip / ignore */
-                    continue;
-                }
-            };
-
-            attester.add_claim(Claim {
-                t: ClaimType::String(key.clone()),
-                v: claim_value,
-            });
-        }
-
-        Ok(attester)
-    }
-
-    pub fn add_claim(&mut self, claim: Claim) {
-        // If the user is explicitly adding a timestamp, then disable the auto timestamp.
-        match &claim.t {
-            ClaimType::String(s) => {
-                if s == IAT_CLAIM_NAME {
-                    self.add_timestamp = false;
-                }
-            }
-            _ => { /* do nothing */ }
-        }
-
-        self.claims.push(claim);
-    }
-
-    /// Disables the automatic adding of a timestamp on .encode().
-    pub fn no_auto_timestamp(&mut self) {
-        self.add_timestamp = false;
-    }
-
-    fn add_auto_timestamp(&mut self) {
-        if self.add_timestamp
-            && !self
-                .claims
-                .iter()
-                .any(|claim| matches!(&claim.t, ClaimType::String(name) if name == IAT_CLAIM_NAME))
-        {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-            self.claims.push(Claim {
-                t: ClaimType::String(String::from(IAT_CLAIM_NAME)),
-                v: ClaimValue::Time(now),
-            });
+/// Turns the claims in `claims_json` into Evidence of `format`, adding the time if the claims have
+/// none.
+///
+/// With a `signer` the result is signed Evidence: DER, or with `pem` its PEM form. Without one it
+/// is the unsigned, to-be-signed payload, which has no PEM form, so `pem` is then an error. See
+/// [`PkixEvidenceBuilder::from_json_with_registries`] for the form of the claims.
+pub fn attest_json_claims(
+    format: SupportedFormat,
+    claims_json: &str,
+    signer: Option<AkSigner>,
+    pem: bool,
+) -> Result<Vec<u8>, AttesterError> {
+    match format {
+        SupportedFormat::PkixEvidence => {
+            let builder = PkixEvidenceBuilder::from_json(claims_json).map_err(AttesterError::Claims)?;
+            pkix_evidence(builder, signer, pem).map_err(AttesterError::Evidence)
         }
     }
+}
 
-    fn build_pkix<'k>(&self) -> Result<formats::pkixattest::PkixEvidenceBuilder<'static, 'k>, formats::FormatError> {
-        // TODO: if there was a config file provided, then feed it in first.
-
-        let mut pkixattest = self
-            .pkix_base
-            .clone()
-            .unwrap_or_else(formats::pkixattest::PkixEvidenceBuilder::new);
-        for claim in &self.claims {
-            let result = match &claim.t {
-                ClaimType::String(t) => {
-                    match pkixattest.add_claim_by_name(t.clone(), Some(claim.v.clone())) {
-                        Ok(()) => Ok(()),
-                        Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown) => {
-                            // Try it as a dotted OID string instead
-                            if t.contains('.') {
-                                formats::pkixattest::oids::parse_oid(t)
-                                    .and_then(|oid| pkixattest.add_claim_by_oid(&oid, Some(claim.v.clone())))
-                            } else {
-                                Err(formats::pkixattest::PkixAttestError::ClaimTypeUnknown)
-                            }
-                        }
-                        Err(error) => Err(error),
-                    }
-                }
-                ClaimType::PkixClaim(oid) => pkixattest.add_claim_by_oid(oid, Some(claim.v.clone())),
-            };
-            if let Err(error) = result {
-                return Err(error.into());
-            }
+fn pkix_evidence<'ak>(
+    mut builder: PkixEvidenceBuilder<'static, 'ak>,
+    signer: Option<AkSigner<'ak>>,
+    pem: bool,
+) -> Result<Vec<u8>, FormatError> {
+    let Some(signer) = signer else {
+        // The payload as it would be signed.
+        if pem {
+            return Err(FormatError::InvalidEncoding("unsigned Evidence has no PEM form".to_string()));
         }
-        Ok(pkixattest)
+        return Ok(builder.get_tbs()?);
+    };
+    builder.add_signer(signer)?;
+    let signed = builder.sign()?;
+    if pem {
+        return Ok(signed.to_pem()?.into_bytes());
     }
-
-    // TODO: why is this pub? The whole point of Attester is to abstract away the underlying format.
-    /// Adds the automatic timestamp (if enabled) and returns the PKIX Evidence builder holding
-    /// every claim. Nothing is frozen yet. The caller registers its signers with
-    /// [`formats::pkixattest::PkixEvidenceBuilder::add_signer`] and then calls
-    /// [`formats::pkixattest::PkixEvidenceBuilder::sign`].
-    pub fn pkix_builder<'k>(&mut self) -> Result<formats::pkixattest::PkixEvidenceBuilder<'static, 'k>, formats::FormatError> {
-        self.add_auto_timestamp();
-        self.build_pkix()
-    }
-
-    /// Encodes to the requested format without signing: PKIX yields unsigned `TbsEvidence` DER,
-    /// plain JSON yields JSON.
-    pub fn encode_unsigned(&mut self, format: &formats::SupportedFormat) -> Result<Vec<u8>, formats::FormatError> {
-        // Add a timestamp if there isn't already one.
-        if self.add_timestamp
-            && !self
-                .claims
-                .iter()
-                .any(|claim| matches!(&claim.t, ClaimType::String(name) if name == IAT_CLAIM_NAME))
-        {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-            let timestamp_claim = Claim {
-                t: ClaimType::String(String::from(IAT_CLAIM_NAME)),
-                v: ClaimValue::Time(now),
-            };
-            self.claims.push(timestamp_claim);
-        }
-
-        return match format {
-            formats::SupportedFormat::PlainJSON => {
-                if self.pkix_base.is_some() {
-                    return Err(formats::FormatError::EncodingError(
-                        "Structured PKIX elements cannot be encoded as plain JSON".to_string(),
-                    ));
-                }
-                let mut json = formats::plainjson::PlainJsonBlob::new();
-                for claim in &self.claims {
-                    match &claim.t {
-                        ClaimType::String(t) => {
-                            match &claim.v {
-                                ClaimValue::String(v) => {
-                                    json.add_key_value(t.clone(), serde_json::Value::String(v.clone()))
-                                }
-                                ClaimValue::Bytes(v) => json.add_binary_value(t.clone(), v),
-                                ClaimValue::Bool(v) => json.add_key_value(t.clone(), serde_json::Value::Bool(*v)),
-                                ClaimValue::Int(v) => json
-                                    .add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))),
-                                ClaimValue::Time(v) => json
-                                    .add_key_value(t.clone(), serde_json::Value::Number(serde_json::Number::from(*v))), // unix time -- is there a more rust-native way to handle time?
-                                ClaimValue::Null => json.add_key_value(t.clone(), serde_json::Value::Null),
-                                // TODO: support arrays
-                                _ => {
-                                    return Err(formats::FormatError::EncodingError(
-                                        "Unsupported claim data type for Json".to_string(),
-                                    ));
-                                }
-                            }
-                        }
-                        _ => {
-                            return Err(formats::FormatError::EncodingError(
-                                "Unsupported claim type for Json".to_string(),
-                            ));
-                        } // plain json carries no signature
-                    }
-                }
-                EvidenceFormat::encode(&json)
-            }
-            formats::SupportedFormat::PkixAttest => {
-                EvidenceFormat::encode(&self.build_pkix()?)
-            } // pkixattest
-        }; // match format
-    } // fn encode()
-} // impl Attester
+    Ok(signed.to_der()?)
+}

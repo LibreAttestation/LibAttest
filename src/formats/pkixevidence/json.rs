@@ -362,7 +362,7 @@ fn render_signer_info(signer_info: &asn1::SignerInfo) -> Result<serde_json::Map<
         }),
     };
     let mut algorithm = serde_json::Map::new();
-    algorithm.insert("algorithm".into(), Value::String(signer_info.signature_algorithm.algorithm.to_string()));
+    algorithm.insert("algorithm".into(), Value::String(oids::describe_oid(&signer_info.signature_algorithm.algorithm)));
     if let Some(parameters) = &signer_info.signature_algorithm.parameters {
         algorithm.insert("parameters".into(), Value::String(base64::encode(parameters.as_bytes())));
     }
@@ -374,7 +374,7 @@ fn render_signer_info(signer_info: &asn1::SignerInfo) -> Result<serde_json::Map<
     object.insert("sid".into(), sid);
     object.insert(
         "digestAlgorithm".into(),
-        Value::String(signer_info.digest_algorithm.algorithm.to_string()),
+        Value::String(oids::describe_oid(&signer_info.digest_algorithm.algorithm)),
     );
     object.insert("signatureAlgorithm".into(), Value::Object(algorithm));
     object.insert("signedAttrs".into(), attributes(&signer_info.signed_attrs));
@@ -382,11 +382,11 @@ fn render_signer_info(signer_info: &asn1::SignerInfo) -> Result<serde_json::Map<
     Ok(object)
 }
 
-/// `{"oid": "…", "values": ["<base64 of the DER>"]}`.
+/// `{"oid": "…", "values": ["<base64 of the DER>"]}`, the OID as [`oids::describe_oid`] gives it.
 fn render_attribute(attribute: &asn1::Attribute) -> Value {
     let values: Vec<String> =
         attribute.attr_values.to_vec().into_iter().map(|value| base64::encode(value.as_bytes())).collect();
-    serde_json::json!({ "oid": attribute.attr_type.to_string(), "values": values })
+    serde_json::json!({ "oid": oids::describe_oid(&attribute.attr_type), "values": values })
 }
 
 /// Serializes a JSON value to a string.

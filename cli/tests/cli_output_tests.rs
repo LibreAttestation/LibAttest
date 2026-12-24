@@ -707,7 +707,7 @@ fn pkix_countersign_and_verify() {
         args.extend_from_slice(extra);
         succeed(tool_with_stdin(&dir, &args, input)).stdout
     };
-    let once = countersign(&signed, &["--sig-alg", "p256", "--attr", "1.3.6.1.4.1.32473.1=0c026869"]);
+    let once = countersign(&signed, &["--sig-alg", "p256"]);
     assert_eq!(cms_checks::assert_countersignatures_parse_as_cms(&once, &std::fs::read(dir.join("ek.spki")).unwrap()), 1);
 
     // The output keeps the input's encoding, and a second run appends.
@@ -729,7 +729,6 @@ fn pkix_countersign_and_verify() {
     let output = verify(&once, &["--ek-key", "ek.spki", "--verbose"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Countersignature 1: ok"), "{stderr}");
-    assert!(stderr.contains("signed attribute 1.3.6.1.4.1.32473.1: 0c026869"), "{stderr}");
 
     // The status is reported, and never changes the exit code.
     let report = json(&verify(&once, &["--ek-key", "other.spki"]));

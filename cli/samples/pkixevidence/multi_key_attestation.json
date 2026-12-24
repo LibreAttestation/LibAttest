@@ -1,7 +1,7 @@
 {
   "platform": {
-    "hwmodel": "U2ltcGxlIEF0dGVzdGVy",
-    "vendor": "attesttool samples"
+    "swname": "attesttool",
+    "swversion": "RFC Samples"
   },
   "transaction": {
     "nonce": "I27QLvhykyWuV8iO5W/vHfiip3xjHcs20jwX8VjE/7Y="

@@ -23,8 +23,8 @@ claim_value() {
 }
 
 # Makes the two kinds of input, once per test, under $TMP: signed.der and tbs.der,
-# a test CA in $TMP/ca, and the values to look for in what is displayed: $TMP/vendor and
-# $TMP/hwmodel, read from the files the evidence was made from.
+# a test CA in $TMP/ca, and the value to look for in what is displayed: $TMP/swname, read from
+# the file the evidence was made from.
 make_inputs() {
     make_test_ca "$TMP/ca"
     attest_sample "$TMP/ca" "$CLAIMS" >"$TMP/signed.der" 2>"$LAST_STDERR" \
@@ -33,9 +33,8 @@ make_inputs() {
         || fail "unsigned payload: $(cat "$LAST_STDERR")"
     [ -s "$TMP/signed.der" ] && [ -s "$TMP/tbs.der" ] \
         || fail "an input file is empty"
-    claim_value "$CLAIMS" vendor >"$TMP/vendor"
-    claim_value "$CLAIMS" hwmodel >"$TMP/hwmodel"
-    [ -s "$TMP/vendor" ] && [ -s "$TMP/hwmodel" ] || fail "could not read a claim value from the inputs"
+    claim_value "$CLAIMS" swname >"$TMP/swname"
+    [ -s "$TMP/swname" ] || fail "could not read a claim value from the inputs"
 }
 
 # `expect_accepted FILE MESSAGE VERIFY_ARG...` requires `verify` to exit 0 on FILE.
@@ -102,9 +101,9 @@ test_sniffed_and_explicit_formats_agree() {
 test_display_shows_the_attested_claims() {
     make_inputs
     "$ATTESTTOOL" verify --display-no-verify <"$TMP/signed.der" >"$TMP/shown.out"
-    contains_value "$TMP/shown.out" "$TMP/vendor" "--display-no-verify shows the vendor claim"
+    contains_value "$TMP/shown.out" "$TMP/swname" "--display-no-verify shows the swname claim"
     "$ATTESTTOOL" verify --display --ca-certs "$TMP/ca/ca.crt" <"$TMP/signed.der" >"$TMP/shown.out"
-    contains_value "$TMP/shown.out" "$TMP/vendor" "--display shows the vendor claim"
+    contains_value "$TMP/shown.out" "$TMP/swname" "--display shows the swname claim"
 }
 
 test_garbage_matches_no_format() {

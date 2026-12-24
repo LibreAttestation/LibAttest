@@ -68,6 +68,13 @@ path = "src/formats/pkixevidence/tests/cms_crate_tests.rs"
 name = "pkixevidence_sample"
 path = "docs/sample_code/pkixevidence/main.rs"
 
+# Makes the out-of-profile samples for the RFC draft; see the program's header. It decodes the samples in
+# every ParsingMode to check them.
+[[example]]
+name = "generate_out_of_profile_samples"
+path = "cli/samples/pkixevidence/rfc_samples/generate_out_of_profile_samples.rs"
+required-features = ["allow_lenient_parsing"]
+
 [features]
 default = ["allow_lenient_parsing"]
 # Lenient parsers are more complex and often hide vulnerabilities. Disabling this feature yields a build

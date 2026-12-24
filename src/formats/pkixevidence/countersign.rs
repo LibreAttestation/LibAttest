@@ -64,10 +64,12 @@ pub struct CountersignatureReport {
     pub status_msg: Option<String>,
     /// The EK's identity for display and for the caller's policy: the EK certificate's subject DN,
     /// or a label for a pinned key, whether or not there is a certificate for it. `None` if the EK
-    /// wasn't resolved.
+    /// wasn't resolved. With `NotVerified`, it is what the Evidence's own EK certificate says,
+    /// when that certificate's key verifies the signature: no one has vouched for it.
     pub ek_identity: Option<String>,
     /// The EK certificate the countersignature was checked with, as DER. `None` if the EK wasn't
-    /// resolved, or is a pinned key with no certificate at hand. The caller applies any further
+    /// resolved, or is a pinned key with no certificate at hand. With `NotVerified`, the
+    /// certificate included in the Evidence, if its key verifies the signature. The caller applies any further
     /// certificate policy to it.
     ///
     /// For a pinned key no path is checked, only that the certificate is for that key and asserts
@@ -80,8 +82,9 @@ pub struct CountersignatureReport {
     /// The trust anchor the EK certificate validated to, for display. `None` for a pinned key.
     pub trust_anchor: Option<String>,
     /// What only PKIX Evidence (CMS) reports about a countersignature. `None` when `status` is
-    /// `NotVerified`: a countersignature that was not checked is reported only as present, since
-    /// nothing in it is to be believed.
+    /// `NotVerified`: a countersignature that was not trusted is reported only as present, and as
+    /// signed by the EK certificate in the Evidence if there is one, since nothing in it is to be
+    /// believed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format_specific_details: Option<PkixCountersignatureDetails>,
 }
@@ -117,7 +120,7 @@ impl Serialize for asn1::Attribute {
         let values: Vec<String> =
             self.attr_values.to_vec().into_iter().map(|value| codecs::base64::encode(value.as_bytes())).collect();
         let mut attribute = serializer.serialize_struct("Attribute", 2)?;
-        attribute.serialize_field("oid", &self.attr_type.to_string())?;
+        attribute.serialize_field("oid", &oids::describe_oid(&self.attr_type))?;
         attribute.serialize_field("values", &values)?;
         attribute.end()
     }
@@ -349,8 +352,10 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             .collect()
     }
 
-    /// The report on the countersignature `value` of `countersigned`. Without `ek_trust` it is only
-    /// listed, with no details.
+    /// The report on the countersignature `value` of `countersigned`. Without `ek_trust` it is
+    /// listed, `NotVerified`, with no details; if the Evidence includes the EK's certificate, the
+    /// certificate and its key are reported when they verify the signature, which does not make
+    /// either trusted.
     fn countersignature_report(
         &self,
         countersigned: &asn1::SignerInfo,
@@ -367,8 +372,8 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             trust_anchor: None,
             format_specific_details: None,
         };
-        // Without EK trust nothing in the countersignature is checked or reported: it is only there.
         let Some(ek_trust) = ek_trust else {
+            self.report_included_ek(countersigned, value, &mut report);
             return report;
         };
         let mut details = PkixCountersignatureDetails {
@@ -385,7 +390,7 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
             return report;
         };
         details.sid = Some(countersignature.sid.clone());
-        details.digest_algorithm = Some(countersignature.digest_algorithm.algorithm.to_string());
+        details.digest_algorithm = Some(oids::describe_oid(&countersignature.digest_algorithm.algorithm));
         details.algorithm = Some(algorithm_name(&countersignature));
         details.attrs = countersignature
             .signed_attrs
@@ -410,16 +415,63 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
         report
     }
 
-    /// Verifies `countersignature` over `countersigned`'s signature, finds its EK and establishes
-    /// trust in it. The AK trust store is never consulted.
-    fn check_countersignature(
+    /// Without EK trust: if the Evidence includes the certificate that the countersignature names,
+    /// checks the signature with it, and on success puts the certificate, its key and its subject
+    /// in `report`, as what the certificate says, not as what anyone has vouched for.
+    /// The status stays `NotVerified`, since nothing says that the EK is who it claims to be, and
+    /// the message says what was found. Anything that cannot be checked leaves `report` as it was.
+    fn report_included_ek(&self, countersigned: &asn1::SignerInfo, value: &Any, report: &mut CountersignatureReport) {
+        let Ok(countersignature) = cms_profile::decode_canonical::<asn1::SignerInfo>(value.as_bytes()) else {
+            return;
+        };
+        let Ok((message, signing_certificate)) = self.countersignature_message(countersigned, &countersignature)
+        else {
+            return;
+        };
+        let mut candidates = matching_certificates(&self.certificates, &countersignature.sid);
+        // An `issuerAndSerialNumber` identifies one certificate.
+        if let asn1::SignerIdentifier::IssuerAndSerialNumber(_) = countersignature.sid {
+            candidates.truncate(1);
+        }
+        if candidates.is_empty() || candidates.len() > MAX_SKID_CANDIDATES {
+            return;
+        }
+        if let Some(signing_certificate) = &signing_certificate {
+            match identified_certificate(signing_certificate, &candidates) {
+                Ok(certificate) => candidates = vec![certificate],
+                Err(_) => return,
+            }
+        }
+        let verified = candidates.into_iter().find_map(|certificate| {
+            let key = certificate_key(certificate, "The EK certificate's public key").ok()?;
+            check_signature_over(&countersignature, &key, &message).ok()?;
+            Some((certificate, key))
+        });
+        const NOT_VERIFIED: &str = "No EK trust was given, so the countersignature was not verified";
+        match verified {
+            Some((certificate, key)) => {
+                report.ek_identity = Some(certificate.subject_name().to_string());
+                report.ek_certificate = Some(certificate.der().to_vec());
+                report.ek_spki = Some(key.spki_der().to_vec());
+                report.status_msg = Some(format!(
+                    "{NOT_VERIFIED}. Its signature is valid under the EK certificate in the Evidence, which is not trusted"
+                ));
+            }
+            None => {
+                report.status_msg = Some(format!(
+                    "{NOT_VERIFIED}. Its signature is not valid under the EK certificate in the Evidence"
+                ));
+            }
+        }
+    }
+
+    /// The bytes that `countersignature` signs, and its `signing-certificate-v2` if it has one.
+    fn countersignature_message(
         &self,
         countersigned: &asn1::SignerInfo,
         countersignature: &asn1::SignerInfo,
-        ek_trust: &EkTrust<'_>,
-        time: u64,
-    ) -> Result<Endorsement, Outcome> {
-        let (message, signing_certificate) = match &countersignature.signed_attrs {
+    ) -> Result<(Vec<u8>, Option<asn1::SigningCertificateV2>), Outcome> {
+        Ok(match &countersignature.signed_attrs {
             Some(_) => {
                 check_countersignature_attributes(countersigned, countersignature)?;
                 let message = signed_attrs::signed_attrs_tbs(countersignature).map_err(|error| {
@@ -434,8 +486,19 @@ impl<'reg, S: VerificationState> PkixEvidence<'reg, S> {
                     "The countersignature has no signed attributes, which only Lenient decoding accepts",
                 ));
             }
-        };
+        })
+    }
 
+    /// Verifies `countersignature` over `countersigned`'s signature, finds its EK and establishes
+    /// trust in it. The AK trust store is never consulted.
+    fn check_countersignature(
+        &self,
+        countersigned: &asn1::SignerInfo,
+        countersignature: &asn1::SignerInfo,
+        ek_trust: &EkTrust<'_>,
+        time: u64,
+    ) -> Result<Endorsement, Outcome> {
+        let (message, signing_certificate) = self.countersignature_message(countersigned, countersignature)?;
         let mut candidates = matching_certificates(&self.certificates, &countersignature.sid);
         for provided in matching_certificates(ek_trust.ek_certificates, &countersignature.sid) {
             // A certificate that is both included and provided is one candidate.

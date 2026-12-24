@@ -498,12 +498,41 @@ fn without_ek_trust_countersignatures_are_listed_and_not_verified() {
         let [countersignature] = &report.countersignatures[..] else { panic!("{report:?}") };
         assert_eq!(countersignature.status, SignatureStatus::NotVerified);
         assert!(countersignature.status_msg.as_deref().unwrap().contains("No EK trust was given"));
-        // Nothing in an unchecked countersignature is reported: only that it is there.
+        // The EK certificate is in the Evidence and verifies the signature, so it is reported, but
+        // nothing is trusted, and nothing else of the countersignature is looked at.
+        assert!(countersignature.status_msg.as_deref().unwrap().contains("signature is valid under the EK certificate"));
+        assert_eq!(countersignature.ek_certificate.as_deref(), Some(common::countersigner().1.der()));
+        assert_eq!(countersignature.ek_spki, Some(countersigner_spki()));
+        assert_eq!(countersignature.ek_identity.as_deref(), Some("CN=Test Endorser"));
+        assert_eq!(countersignature.trust_anchor, None);
         assert_eq!(countersignature.format_specific_details, None);
-        assert_eq!((&countersignature.ek_identity, &countersignature.ek_spki), (&None, &None));
-        assert_eq!((&countersignature.ek_certificate, &countersignature.trust_anchor), (&None, &None));
         assert!(!serde_json::to_string(countersignature).unwrap().contains("format_specific_details"));
     }
+}
+
+#[test]
+fn without_ek_trust_an_included_certificate_that_does_not_verify_the_signature_is_not_reported() {
+    let (ek, certificate) = common::countersigner();
+    let mut evidence = certified_evidence(vec![common::int_ca()]);
+    evidence.countersign(&BadSigner(ek), Some(&certificate), None, None, &[]).unwrap();
+    let report = verify_with_ek_trust(evidence, None);
+    let [countersignature] = &report.countersignatures[..] else { panic!("{report:?}") };
+    assert_eq!(countersignature.status, SignatureStatus::NotVerified);
+    assert!(countersignature.status_msg.as_deref().unwrap().contains("signature is not valid under the EK certificate"));
+    assert_eq!((&countersignature.ek_certificate, &countersignature.ek_spki), (&None, &None));
+    assert_eq!(countersignature.ek_identity, None);
+}
+
+#[test]
+fn without_ek_trust_a_countersigner_without_a_certificate_has_nothing_to_report() {
+    let (ek, _) = common::countersigner();
+    let mut evidence = certified_evidence(vec![common::int_ca()]);
+    evidence.countersign(&ek, None, None, None, &[]).unwrap();
+    let report = verify_with_ek_trust(evidence, None);
+    let [countersignature] = &report.countersignatures[..] else { panic!("{report:?}") };
+    assert_eq!(countersignature.status, SignatureStatus::NotVerified);
+    assert_eq!(countersignature.status_msg.as_deref(), Some("No EK trust was given, so the countersignature was not verified"));
+    assert_eq!((&countersignature.ek_certificate, &countersignature.ek_spki), (&None, &None));
 }
 
 #[test]
@@ -833,13 +862,16 @@ fn the_json_form_says_whether_the_evidence_was_verified() {
     assert!(unverified["certificates"].as_array().unwrap().contains(&ak_certificate.into()));
     let signer_info = &unverified["signerInfo"];
     assert!(signer_info["sid"]["issuerAndSerialNumber"]["serialNumber"].is_string());
-    assert_eq!(signer_info["digestAlgorithm"], "2.16.840.1.101.3.4.2.1");
-    assert_eq!(signer_info["signatureAlgorithm"]["algorithm"], "1.2.840.10045.4.3.2");
+    assert_eq!(signer_info["digestAlgorithm"], "SHA-256 (2.16.840.1.101.3.4.2.1)");
+    assert_eq!(signer_info["signatureAlgorithm"]["algorithm"], "ECDSA with SHA-256 (1.2.840.10045.4.3.2)");
     // content-type, message-digest and signing-certificate-v2.
     assert_eq!(signer_info["signedAttrs"].as_array().unwrap().len(), 3);
+    // The profile's attributes are named, as well as given by OID.
+    let oids: Vec<_> = signer_info["signedAttrs"].as_array().unwrap().iter().map(|a| a["oid"].as_str().unwrap()).collect();
+    assert!(oids.contains(&"message-digest (1.2.840.113549.1.9.4)"));
     assert_eq!(signer_info["unsignedAttrs"], serde_json::json!([]));
     let countersignature = &signer_info["countersignatures"][0];
-    assert_eq!(countersignature["signatureAlgorithm"]["algorithm"], "1.2.840.10045.4.3.2");
+    assert_eq!(countersignature["signatureAlgorithm"]["algorithm"], "ECDSA with SHA-256 (1.2.840.10045.4.3.2)");
     // The vendor attribute's OCTET STRING, as base64 of its DER.
     let vendor = serde_json::json!({ "oid": "1.3.6.1.4.1.32473.7", "values": ["BATerb7v"] });
     assert!(countersignature["signedAttrs"].as_array().unwrap().contains(&vendor));

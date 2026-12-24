@@ -17,10 +17,11 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# `sample_hwmodel CLAIMS_FILE` prints the hwmodel of a sample claims file as it appears in the Evidence
-# attested from it. hwmodel is a bytes claim, which the file gives as base64.
-sample_hwmodel() {
-    sed -n 's/.*"hwmodel": *"\([^"]*\)".*/\1/p' "$1" | head -n 1 | base64 -d
+# `sample_marker CLAIMS_FILE` prints a string claim of a sample claims file, as it appears in the
+# Evidence attested from it: swname, or vendor for a file that has no swname. They are text claims,
+# so the Evidence holds the text as it is.
+sample_marker() {
+    sed -n 's/.*"\(swname\|vendor\)": *"\([^"]*\)".*/\2/p' "$1" | head -n 1
 }
 
 # `verify_sample_round_trip CA_DIR CLAIMS_FILE` attests CLAIMS_FILE and verifies the result.
@@ -145,14 +146,14 @@ test_exit_codes_and_a_report_on_stdout() {
 }
 
 test_tampered_claims_do_not_verify() {
-    local claims name offset hwmodel
+    local claims name offset marker
     make_test_ca "$TMP/ca"
     while read -r claims; do
         name=$(basename "$claims" .json)
-        hwmodel=$(sample_hwmodel "$claims")
+        marker=$(sample_marker "$claims")
         attest_sample "$TMP/ca" "$claims" >"$TMP/$name.der"
-        offset=$(offset_of "$TMP/$name.der" "$hwmodel")
-        [ -n "$offset" ] || fail "$name Evidence should contain the hwmodel '$hwmodel'"
+        offset=$(offset_of "$TMP/$name.der" "$marker")
+        [ -n "$offset" ] || fail "$name Evidence should contain the claim '$marker'"
         flip_byte "$TMP/$name.der" "$offset"
 
         expect_exit 1 "tampered $name must not verify" \

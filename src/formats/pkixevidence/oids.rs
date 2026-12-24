@@ -455,6 +455,44 @@ pub fn key_capability_name(oid: &ObjectIdentifier) -> Option<&'static str> {
     key_capabilities().iter().find(|capability| capability.oid == *oid).map(|capability| capability.name)
 }
 
+/// The name of a CMS attribute that this module knows, for display: those of the profile
+/// (`content-type`, `message-digest`, `signing-certificate-v2`) and the ones that a lenient decoder
+/// may meet (`signing-time`, `countersignature`). `None` for any other.
+pub(crate) fn attribute_name(oid: &ObjectIdentifier) -> Option<&'static str> {
+    [
+        (&*ID_CONTENT_TYPE, "content-type"),
+        (&*ID_MESSAGE_DIGEST, "message-digest"),
+        (&*ID_AA_SIGNING_CERTIFICATE_V2, "signing-certificate-v2"),
+        (&*ID_SIGNING_TIME, "signing-time"),
+        (&*ID_COUNTERSIGNATURE, "countersignature"),
+    ]
+    .into_iter()
+    .find(|(known, _)| *known == oid)
+    .map(|(_, name)| name)
+}
+
+/// The name of a digest algorithm that this module knows, for display.
+fn digest_algorithm_name(oid: &ObjectIdentifier) -> Option<&'static str> {
+    [(&*ID_SHA224, "SHA-224"), (&*ID_SHA256, "SHA-256"), (&*ID_SHA384, "SHA-384"), (&*ID_SHA512, "SHA-512")]
+        .into_iter()
+        .find(|(known, _)| *known == oid)
+        .map(|(_, name)| name)
+}
+
+/// An OID for display in JSON: `name (1.2.3)` if this library knows the name of the attribute,
+/// digest algorithm or signature algorithm, otherwise the dotted OID alone. The dotted OID is
+/// always there, and is the identity; the name is for the reader.
+pub(crate) fn describe_oid(oid: &ObjectIdentifier) -> String {
+    let dotted = oid.to_string();
+    let name = attribute_name(oid)
+        .or_else(|| digest_algorithm_name(oid))
+        .or_else(|| crate::crypto::signature_algorithm_name(&dotted));
+    match name {
+        Some(name) => format!("{name} ({dotted})"),
+        None => dotted,
+    }
+}
+
 /// Parses one value of the `key_purpose` claim: a capability name (see [`key_capability_by_name`])
 /// or, for a capability the draft does not define, a dotted OID.
 pub(crate) fn parse_key_purpose(value: &str) -> Result<ObjectIdentifier, PkixEvidenceError> {
@@ -511,6 +549,21 @@ mod key_capability_tests {
         // And back from the OID; a custom capability has no name.
         assert_eq!(key_capability_name(&ID_EVIDENCE_KEY_CAPABILITY_VERIFY_RECOVER), Some("verify-recover"));
         assert_eq!(key_capability_name(&parse_oid("1.2.3.4").unwrap()), None);
+    }
+
+    #[test]
+    fn attributes_are_named_when_known() {
+        assert_eq!(attribute_name(&ID_MESSAGE_DIGEST), Some("message-digest"));
+        assert_eq!(attribute_name(&ID_AA_SIGNING_CERTIFICATE_V2), Some("signing-certificate-v2"));
+        assert_eq!(attribute_name(&parse_oid("1.3.6.1.4.1.32473.7").unwrap()), None);
+    }
+
+    #[test]
+    fn oids_are_described_by_name_when_known() {
+        assert_eq!(describe_oid(&ID_MESSAGE_DIGEST), "message-digest (1.2.840.113549.1.9.4)");
+        assert_eq!(describe_oid(&ID_SHA384), "SHA-384 (2.16.840.1.101.3.4.2.2)");
+        assert_eq!(describe_oid(&parse_oid("2.16.840.1.101.3.4.3.17").unwrap()), "ML-DSA-44 (2.16.840.1.101.3.4.3.17)");
+        assert_eq!(describe_oid(&parse_oid("1.3.6.1.4.1.32473.7").unwrap()), "1.3.6.1.4.1.32473.7");
     }
 
     #[test]

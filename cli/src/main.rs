@@ -288,11 +288,6 @@ enum EndorseCommands {
         /// the Evidence. May be repeated.
         cert_chain_file: Vec<String>,
 
-        #[arg(long = "attr", value_name = "OID=HEX")]
-        /// An extra signed attribute of the countersignature: its dotted OID and one DER-encoded value in
-        /// hexadecimal. May be repeated, with a different OID each time.
-        attrs: Vec<String>,
-
         #[arg(short = 'x', conflicts_with_all = ["base64", "pem"])]
         /// Encode the output as lowercase hexadecimal. Without -x, -b or -p the output has the input's encoding.
         hex: bool,
@@ -481,7 +476,6 @@ fn main() {
                     sig_alg,
                     key_id,
                     cert_chain_file,
-                    attrs,
                     hex,
                     base64,
                     pem,
@@ -503,7 +497,6 @@ fn main() {
                 sig_alg: sig_alg.map(Into::into),
                 key_id: key_id.as_deref(),
                 chain_files: cert_chain_file,
-                attrs,
                 output_encoding,
             };
             if let Err(e) = countersign_cmd::run(&options) {

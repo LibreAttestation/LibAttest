@@ -199,7 +199,7 @@ openssl x509 -req -inform DER -in ek-same-ca/ek.csr -CA ca.crt -CAform DER -CAke
 # Verify first to ensure that the evidence you're counter-signing is correct and trusted, then endorse: `endorse countersign` itself verifies nothing.
 attesttool verify --ca-certs ca.crt -i evidence.der > /dev/null \
   && attesttool endorse countersign -i evidence.der --ek-key ek/ek.priv --ek-cert-file ek/ek.crt \
-       --cert-chain-file ek/ca.crt --attr 1.3.6.1.4.1.32473.1=0c026869 > endorsed.der
+       --cert-chain-file ek/ca.crt > endorsed.der
 
 # Verify it. The AK still chains to ca.crt; --ek-ca-certs is the trust anchor for the countersignature, here the
 # Endorser's own CA.
@@ -211,8 +211,7 @@ cat evidence.der| attesttool endorse countersign --ek-key ek-same-ca/ek.priv --e
 cat  endorsed-same-ca.der| attesttool verify --ca-certs ca.crt --ek-ca-certs ca.crt
 ```
 
-`--attr OID=HEX` adds a signed attribute, here the UTF8String "hi" under a documentation OID. Run `endorse countersign` once
-for each Endorser. The output has the input's encoding, unless `-x`, `-b` or `-p` is given.
+Run `endorse countersign` once for each Endorser. The output has the input's encoding, unless `-x`, `-b` or `-p` is given.
 
 ```bash
 # A second Endorser, with a bare key, adds its countersignature; the output is PEM.

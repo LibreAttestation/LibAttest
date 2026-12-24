@@ -228,8 +228,8 @@ impl Serialize for UnrecognizedItem {
                 "claim",
                 vec![("element_type", element_type.to_string()), ("claim_type", claim_type.to_string())],
             ),
-            Self::SignedAttribute(oid) => ("signed_attribute", vec![("oid", oid.to_string())]),
-            Self::UnsignedAttribute(oid) => ("unsigned_attribute", vec![("oid", oid.to_string())]),
+            Self::SignedAttribute(oid) => ("signed_attribute", vec![("oid", super::oids::describe_oid(oid))]),
+            Self::UnsignedAttribute(oid) => ("unsigned_attribute", vec![("oid", super::oids::describe_oid(oid))]),
         };
         let mut item = serializer.serialize_struct("UnrecognizedItem", fields.len() + 1)?;
         item.serialize_field("type", kind)?;
